@@ -67,16 +67,14 @@ object PlayerIdentityMatcher {
 
     fun buildStableInternalId(
         displayName: String,
-        espnId: String? = null,
-        apiFootballId: String? = null,
-        sportmonksId: String? = null,
-        theSportsDbId: String? = null
+        playerSourceId: String? = null,
+        theSportsDbId: String? = null,
+        wikidataId: String? = null
     ): String {
         return when {
-            !espnId.isNullOrBlank() && espnId.all { it.isDigit() } -> "espn_$espnId"
-            !apiFootballId.isNullOrBlank() && apiFootballId.all { it.isDigit() } -> "apifb_$apiFootballId"
-            !sportmonksId.isNullOrBlank() && sportmonksId.all { it.isDigit() } -> "sm_$sportmonksId"
+            !playerSourceId.isNullOrBlank() && playerSourceId.all { it.isDigit() } -> "lsf_p_$playerSourceId"
             !theSportsDbId.isNullOrBlank() -> "tsdb_$theSportsDbId"
+            !wikidataId.isNullOrBlank() -> "wd_$wikidataId"
             else -> "name_${normalizeName(displayName).replace(' ', '_')}"
         }
     }
@@ -112,11 +110,8 @@ object PlayerIdentityMatcher {
 
         // Provider-specific ID match
         val idMatched = when (candidate.provider) {
-            PortraitProviderId.ESPN -> !query.espnId.isNullOrBlank() && query.espnId == candidate.providerPlayerId
-            PortraitProviderId.API_FOOTBALL -> !query.apiFootballId.isNullOrBlank() && query.apiFootballId == candidate.providerPlayerId
-            PortraitProviderId.SPORTMONKS -> !query.sportmonksId.isNullOrBlank() && query.sportmonksId == candidate.providerPlayerId
+            PortraitProviderId.LIVESCORE_FOOTBALL -> !query.playerSourceId.isNullOrBlank() && query.playerSourceId == candidate.providerPlayerId
             PortraitProviderId.THESPORTSDB -> !query.theSportsDbId.isNullOrBlank() && query.theSportsDbId == candidate.providerPlayerId
-            PortraitProviderId.FOOTBALL_API_NET -> !query.footballApiNetId.isNullOrBlank() && query.footballApiNetId == candidate.providerPlayerId
             PortraitProviderId.WIKIMEDIA_WIKIDATA -> !query.wikidataId.isNullOrBlank() && query.wikidataId == candidate.providerPlayerId
         }
         if (idMatched) score += 60

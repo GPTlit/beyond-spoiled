@@ -18,13 +18,8 @@ import com.example.data.local.DownloadedMediaEntity
 import com.example.data.model.MediaItem
 import com.example.data.model.MediaType
 import com.example.data.stremio.AddonManager
-import com.example.live.data.api.ApiFootballQuotaManager
-import com.example.live.data.api.FootballApiNetProvider
-import com.example.live.data.api.FootballDataOrgProvider
-import com.example.live.data.api.OpenMatchdayProvider
+import com.example.live.data.api.LivescoreFootballProvider
 import com.example.live.data.api.PublicIptvOrgProvider
-import com.example.live.data.api.SportmonksFootballProvider
-import com.example.live.data.api.StatsBombOpenDataProvider
 import com.example.live.data.models.ChannelMapping
 import com.example.live.data.models.CompetitionCategory
 import com.example.live.data.models.FootballMatch
@@ -162,128 +157,54 @@ class BeyondLatestUpgradesTest {
     }
 
     @Test
-    fun `api football quota manager enforces 100 daily cap 90m kickoff window and caches confirmed lineups`() {
-        val quota = ApiFootballQuotaManager(dailyLimit = 100)
-        assertEquals(100, quota.remainingRequests())
-        assertTrue(quota.canSpendRequest(100))
+    fun `livescore football provider parses meta leagues paginated fixtures and clubs cleanly`() {
+        val provider = LivescoreFootballProvider()
 
-        val nowSec = 1_765_000_000L
-        val farUpcoming = FootballMatch(
-            id = "apifb_1",
-            competitionId = 39,
-            competitionName = "Premier League",
-            competitionCategory = CompetitionCategory.PREMIER_LEAGUE,
-            homeTeam = TeamInfo(1, "Arsenal"),
-            awayTeam = TeamInfo(2, "Chelsea"),
-            kickoffEpochSeconds = nowSec + 3 * 3600L,
-            dateKey = "2026-12-05",
-            status = MatchStatus.UPCOMING,
-            statusShort = "NS"
-        )
-        assertFalse(quota.shouldFetchLineupsEndpoint("1", farUpcoming, nowSec))
-
-        val nearKickoff = farUpcoming.copy(kickoffEpochSeconds = nowSec + 45 * 60L)
-        assertTrue(quota.shouldFetchLineupsEndpoint("1", nearKickoff, nowSec))
-
-        val elevenHome = (1..11).map {
-            MatchPlayer(id = "h$it", name = "Home $it", jerseyNumber = "$it", position = "MID", isStarter = true)
-        }
-        val elevenAway = (1..11).map {
-            MatchPlayer(id = "a$it", name = "Away $it", jerseyNumber = "$it", position = "MID", isStarter = true)
-        }
-        val homeLineup = TeamLineup(teamName = "Arsenal", starters = elevenHome, confirmationStatus = LineupConfirmationStatus.CONFIRMED)
-        val awayLineup = TeamLineup(teamName = "Chelsea", starters = elevenAway, confirmationStatus = LineupConfirmationStatus.CONFIRMED)
-        quota.cacheConfirmedLineupsIfReady("1", homeLineup to awayLineup)
-        assertFalse("Cached confirmed lineup should avoid redundant API call", quota.shouldFetchLineupsEndpoint("1", nearKickoff, nowSec))
-
-        quota.recordRequest(100)
-        assertEquals(0, quota.remainingRequests())
-        assertFalse(quota.canSpendRequest(1))
-    }
-
-    @Test
-    fun `open matchday and statsbomb and football data org providers obey source contracts`() {
-        assertFalse(OpenMatchdayProvider.SUPPORTS_LINEUPS)
-        assertFalse(StatsBombOpenDataProvider.IS_LIVE_FIXTURE_API)
-
-        val csv = """
-            Date,HomeTeam,AwayTeam,FTHG,FTAG,HS,AS,HST,AST,HC,AC,HF,AF,HY,AY,HR,AR,MW
-            29/11/2026,Real Madrid,Barcelona,3,1,16,11,8,4,7,5,10,14,2,3,0,1,15
-        """.trimIndent()
-        val omdRecords = OpenMatchdayProvider().parseCsvRecords(csv, CompetitionCategory.LA_LIGA)
-        assertEquals(1, omdRecords.size)
-        assertEquals("2026-11-29", omdRecords[0].dateKey)
-        assertEquals(15, omdRecords[0].matchday)
-        assertEquals(3, omdRecords[0].homeGoals)
-        assertTrue(omdRecords[0].stats.any { it.label == "Shots on Target" && it.homeValue == "8" })
-
-        val sbJson = """
-            [
-              {
-                "team_id": 217,
-                "team_name": "Barcelona",
-                "lineup": [
-                  {
-                    "player_id": 5503,
-                    "player_name": "Lionel Messi",
-                    "jersey_number": 10,
-                    "country": {"name": "Argentina"},
-                    "positions": [{"position": "Right Wing", "start_reason": "Starting XI"}]
-                  }
-                ]
-              }
-            ]
-        """.trimIndent()
-        val sbLineups = StatsBombOpenDataProvider().parseLineupsJson(sbJson, "2020-08-14")
-        assertEquals(1, sbLineups.size)
-        assertEquals(LineupConfirmationStatus.HISTORICAL_REFERENCE, sbLineups[0].confirmationStatus)
-        assertTrue(sbLineups[0].isProjected)
-
-        val fdJson = """
+        val metaJson = """
             {
-              "matches": [
+              "service": {"name": "livescoreFootball", "upstreamCallsDuringRequest": false},
+              "coverage": {"competitions": 35, "activeClubCompetitions": 35, "activeInternationalCompetitions": 0, "matches": 4120},
+              "lastSuccessfulSyncAt": "2026-12-03T01:15:00Z",
+              "generatedAt": "2026-12-03T01:20:00Z"
+            }
+        """.trimIndent()
+        val meta = provider.parseMetaJson(metaJson)
+        assertEquals(35, meta.activeClubCompetitions)
+        assertEquals(0, meta.activeInternationalCompetitions)
+        assertEquals(4120, meta.matchesCount)
+        assertFalse(meta.upstreamCallsDuringRequest)
+        assertEquals("2026-12-03T01:15:00Z", meta.lastSuccessfulSyncAt)
+
+        val fixturesJson = """
+            {
+              "league": {"slug": "esp.1", "name": "La Liga", "abbreviation": "LALIGA"},
+              "count": 25,
+              "pageIndex": 1,
+              "pageSize": 20,
+              "pageCount": 2,
+              "lastSyncedAt": "2026-12-03T01:15:00Z",
+              "events": [
                 {
-                  "id": 491234,
-                  "utcDate": "2026-12-03T20:00:00Z",
-                  "status": "TIMED",
-                  "matchday": 14,
-                  "competition": {"id": 2021, "name": "Premier League", "area": {"name": "England"}},
-                  "homeTeam": {"id": 57, "name": "Arsenal", "crest": "https://crests.football-data.org/57.png"},
-                  "awayTeam": {"id": 65, "name": "Manchester City", "crest": "https://crests.football-data.org/65.png"},
-                  "score": {"fullTime": {"home": null, "away": null}}
+                  "id": "491234",
+                  "date": "2026-12-03T20:00:00Z",
+                  "status": {"state": "pre", "shortDetail": "20:00", "completed": false},
+                  "venue": {"fullName": "Santiago Bernabeu"},
+                  "competitors": [
+                    {"homeAway": "home", "team": {"id": "86", "displayName": "Real Madrid", "logo": "https://cdn.worldcup26.ir/teams/86.png"}},
+                    {"homeAway": "away", "team": {"id": "83", "displayName": "Barcelona", "logo": "https://cdn.worldcup26.ir/teams/83.png"}}
+                  ]
                 }
               ]
             }
         """.trimIndent()
-        val fdMatches = FootballDataOrgProvider().parseMatchesResponse(fdJson, "2026-12-03")
-        assertEquals(1, fdMatches.size)
-        assertEquals("fdorg_491234", fdMatches[0].id)
-        assertEquals(CompetitionCategory.PREMIER_LEAGUE, fdMatches[0].competitionCategory)
-
-        val fbaJson = """
-            {
-              "data": [
-                {
-                  "id": "8899",
-                  "league_id": 140,
-                  "league_name": "La Liga",
-                  "date": "2026-12-03",
-                  "status": "LIVE",
-                  "home_team": {"id": 86, "name": "Real Madrid"},
-                  "away_team": {"id": 83, "name": "Barcelona"},
-                  "home_score": 2,
-                  "away_score": 1
-                }
-              ]
-            }
-        """.trimIndent()
-        val fbaMatches = FootballApiNetProvider().parseFixtures(fbaJson, "2026-12-03")
-        assertEquals(1, fbaMatches.size)
-        assertEquals(MatchStatus.LIVE, fbaMatches[0].status)
-        assertEquals("fbanet_8899", fbaMatches[0].id)
-
-        // Ensure Sportmonks provider instantiates cleanly
-        assertNotNull(SportmonksFootballProvider())
+        val page = provider.parseFixturesJson(fixturesJson, "esp.1")
+        assertEquals(25, page.count)
+        assertEquals(1, page.pageIndex)
+        assertEquals(2, page.pageCount)
+        assertEquals(1, page.matches.size)
+        assertEquals("lsf_esp.1_491234", page.matches[0].id)
+        assertEquals(CompetitionCategory.LA_LIGA, page.matches[0].competitionCategory)
+        assertEquals("Santiago Bernabeu", page.matches[0].venueName)
     }
 
     @Test

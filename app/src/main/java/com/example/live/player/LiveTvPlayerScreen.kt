@@ -175,12 +175,17 @@ fun LiveTvPlayerScreen(
     var showAudioDialog by remember { mutableStateOf(false) }
     var showSubtitleDialog by remember { mutableStateOf(false) }
     var showSourceDialog by remember { mutableStateOf(false) }
+    var showScheduleDialog by remember { mutableStateOf(false) }
     var audioTracks by remember { mutableStateOf<List<LiveTrackOption>>(emptyList()) }
     var subtitleTracks by remember { mutableStateOf<List<LiveTrackOption>>(emptyList()) }
 
     LaunchedEffect(activeStreamUrl) {
-        if (activeStreamUrl.startsWith("official://", ignoreCase = true)) {
-            onBack()
+        val (_, status) = com.example.live.data.api.ArabicSportsCatalog.classifyStreamUrl(activeStreamUrl)
+        if (activeStreamUrl.startsWith("official://", ignoreCase = true) ||
+            status == com.example.live.data.api.ArabicSportsCatalog.STATUS_UNSUPPORTED
+        ) {
+            isBuffering = false
+            playerError = "This source does not provide a direct in-app video stream (HTML/redirect URLs are blocked to keep playback inside Beyond)."
         }
     }
 
@@ -190,6 +195,7 @@ fun LiveTvPlayerScreen(
             showAudioDialog -> showAudioDialog = false
             showSubtitleDialog -> showSubtitleDialog = false
             showSourceDialog -> showSourceDialog = false
+            showScheduleDialog -> showScheduleDialog = false
             else -> onBack()
         }
     }
@@ -258,7 +264,10 @@ fun LiveTvPlayerScreen(
             .setLoadControl(loadControl)
             .build()
             .apply {
-                if (!activeStreamUrl.startsWith("official://", ignoreCase = true)) {
+                val (_, st) = com.example.live.data.api.ArabicSportsCatalog.classifyStreamUrl(activeStreamUrl)
+                if (!activeStreamUrl.startsWith("official://", ignoreCase = true) &&
+                    st != com.example.live.data.api.ArabicSportsCatalog.STATUS_UNSUPPORTED
+                ) {
                     val uri = Uri.parse(activeStreamUrl)
                     val mimeType = inferLiveMimeType(activeStreamUrl)
                     val mediaItemBuilder = MediaItem.Builder().setUri(uri)
@@ -631,6 +640,13 @@ fun LiveTvPlayerScreen(
                                 retryToken += 1
                             }
                         )
+                        if (nowNextEpg != null && (nowNextEpg.nowPlaying != null || nowNextEpg.upcomingSchedule.isNotEmpty())) {
+                            PlayerPillButton(
+                                icon = Icons.Rounded.LiveTv,
+                                label = "EPG Guide",
+                                onClick = { showScheduleDialog = true }
+                            )
+                        }
                         if (alternateSources.size > 1) {
                             PlayerPillButton(
                                 icon = Icons.Rounded.Dns,
@@ -858,7 +874,11 @@ fun LiveTvPlayerScreen(
         // Source Mirror Switcher Overlay
         if (showSourceDialog) {
             SourceMirrorOverlay(
-                sources = alternateSources,
+                sources = alternateSources.filter {
+                    it.sourceType != "OFFICIAL_LINK" &&
+                        it.sourceType != "UNSUPPORTED" &&
+                        it.validationStatus != com.example.live.data.api.StreamValidationService.STATUS_UNSUPPORTED
+                },
                 activeStreamUrl = activeStreamUrl,
                 onSelect = { src ->
                     if (!src.streamUrl.startsWith("official://", ignoreCase = true)) {
@@ -873,6 +893,120 @@ fun LiveTvPlayerScreen(
                 },
                 onDismiss = { showSourceDialog = false }
             )
+        }
+
+        // EPG Schedule Overlay
+        if (showScheduleDialog && nowNextEpg != null) {
+            PlayerEpgScheduleOverlay(
+                channelName = channel.name,
+                nowNextEpg = nowNextEpg,
+                onDismiss = { showScheduleDialog = false }
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlayerEpgScheduleOverlay(
+    channelName: String,
+    nowNextEpg: NowNextEpg,
+    onDismiss: () -> Unit
+) {
+    val entries = remember(nowNextEpg) {
+        buildList {
+            nowNextEpg.nowPlaying?.let { add("NOW" to it) }
+            nowNextEpg.upcomingSchedule.forEach { prog ->
+                if (prog.id != nowNextEpg.nowPlaying?.id) {
+                    add("NEXT" to prog)
+                }
+            }
+        }
+    }
+    val timeFmt = remember { java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xAA000000))
+            .clickable(onClick = onDismiss),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .width(360.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(Color(0xFF18181D))
+                .clickable(enabled = false) {}
+                .padding(18.dp)
+        ) {
+            Text(
+                text = "$channelName · Programme Guide",
+                color = Color.White,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!nowNextEpg.verifiedCompetitions.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "EPG Competitions: ${nowNextEpg.verifiedCompetitions}",
+                    color = AccentCyan,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            LazyColumn(
+                modifier = Modifier.height(250.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(entries, key = { it.second.id }) { (badge, prog) ->
+                    val startStr = timeFmt.format(java.util.Date(prog.startEpochMs))
+                    val stopStr = timeFmt.format(java.util.Date(prog.endEpochMs))
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(SurfaceCard)
+                            .padding(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "$startStr – $stopStr",
+                                color = Color(0xFF9CA3AF),
+                                fontSize = 11.sp
+                            )
+                            Text(
+                                text = badge,
+                                color = if (badge == "NOW") AccentCyan else Color(0xFFD1D5DB),
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = prog.title,
+                            color = Color.White,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        if (!prog.description.isNullOrBlank()) {
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = prog.description,
+                                color = Color(0xFF9CA3AF),
+                                fontSize = 11.5.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

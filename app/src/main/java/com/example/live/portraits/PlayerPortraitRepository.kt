@@ -22,10 +22,6 @@ class PlayerPortraitRepository(
     private val cache: PlayerPortraitCache,
     private val credentialVault: LiveCredentialVault,
     httpClient: OkHttpClient = defaultHttpClient,
-    private val espnSource: EspnAthletePortraitSource = EspnAthletePortraitSource(httpClient),
-    private val apiFootballSource: ApiFootballPortraitSource = ApiFootballPortraitSource(httpClient),
-    private val sportmonksSource: SportmonksPortraitSource = SportmonksPortraitSource(httpClient),
-    private val footballApiNetSource: FootballApiNetPortraitSource = FootballApiNetPortraitSource(httpClient),
     private val theSportsDbSource: TheSportsDbPortraitSource = TheSportsDbPortraitSource(httpClient),
     private val wikimediaSource: WikimediaWikidataPortraitSource = WikimediaWikidataPortraitSource(httpClient),
     private val clockMs: () -> Long = { System.currentTimeMillis() }
@@ -50,17 +46,16 @@ class PlayerPortraitRepository(
         val stableKey = query.internalPlayerId.ifBlank {
             PlayerIdentityMatcher.buildStableInternalId(
                 displayName = query.displayName,
-                espnId = query.espnId,
-                apiFootballId = query.apiFootballId,
-                sportmonksId = query.sportmonksId,
-                theSportsDbId = query.theSportsDbId
+                playerSourceId = query.playerSourceId,
+                theSportsDbId = query.theSportsDbId,
+                wikidataId = query.wikidataId
             )
         }
         val normalizedName = PlayerIdentityMatcher.normalizeName(query.displayName)
         val now = clockMs()
 
         if (!forceRefresh) {
-            val cached = findCachedEntry(stableKey, normalizedName, query)
+            val cached = findCachedEntry(stableKey, normalizedName)
             if (cached != null && cached.expiresAtMs > now) {
                 if (cached.status == PortraitStatus.VERIFIED.name &&
                     cache.isLocalCacheValid(cached.localThumbPath, cached.localFullPath)
@@ -95,7 +90,7 @@ class PlayerPortraitRepository(
             }
             deferred.complete(resolved)
             resolved
-        } catch (t: Throwable) {
+        } catch (_: Throwable) {
             val fallback = ResolvedPortrait(
                 internalPlayerId = stableKey,
                 displayName = query.displayName,
@@ -142,7 +137,7 @@ class PlayerPortraitRepository(
                 dateOfBirth = p.dateOfBirth,
                 jerseyNumber = p.jerseyNumber,
                 photoUrl = p.photoUrl,
-                espnId = p.id.takeIf { it.all(Char::isDigit) },
+                playerSourceId = p.id.takeIf { it.all(Char::isDigit) },
                 goals = p.goals,
                 assists = p.assists,
                 appearances = p.appearances
@@ -153,22 +148,13 @@ class PlayerPortraitRepository(
             internalPlayerId = "search_${normQuery.replace(' ', '_')}",
             displayName = trimmed
         )
-        val apiFbKey = credentialVault.getFootballApiKey()
-        val sportmonksToken = credentialVault.getSportmonksApiToken()
         val theSportsDbKey = credentialVault.getTheSportsDbApiKey()
 
         val remoteCandidates = coroutineScope {
-            val espnDef = async { runCatching { espnSource.searchCandidates(lookup) }.getOrDefault(emptyList()) }
-            val tsdbDef = async { runCatching { theSportsDbSource.searchCandidates(lookup, theSportsDbKey) }.getOrDefault(emptyList()) }
-            val apiFbDef = async {
-                if (apiFbKey.isNotBlank()) runCatching { apiFootballSource.searchCandidates(lookup, apiFbKey) }.getOrDefault(emptyList())
-                else emptyList()
+            val tsdbDef = async {
+                runCatching { theSportsDbSource.searchCandidates(lookup, theSportsDbKey) }.getOrDefault(emptyList())
             }
-            val smDef = async {
-                if (sportmonksToken.isNotBlank()) runCatching { sportmonksSource.searchCandidates(lookup, sportmonksToken) }.getOrDefault(emptyList())
-                else emptyList()
-            }
-            espnDef.await() + apiFbDef.await() + smDef.await() + tsdbDef.await()
+            tsdbDef.await()
         }.filter {
             PlayerIdentityMatcher.isSoccerSport(it.sport) &&
                 !PlayerIdentityMatcher.isPlaceholderUrl(it.imageUrl)
@@ -177,10 +163,8 @@ class PlayerPortraitRepository(
         val remoteResults = remoteCandidates.map { c ->
             val stableId = PlayerIdentityMatcher.buildStableInternalId(
                 displayName = c.fullName,
-                espnId = c.providerPlayerId.takeIf { c.provider == PortraitProviderId.ESPN },
-                apiFootballId = c.providerPlayerId.takeIf { c.provider == PortraitProviderId.API_FOOTBALL },
-                sportmonksId = c.providerPlayerId.takeIf { c.provider == PortraitProviderId.SPORTMONKS },
-                theSportsDbId = c.providerPlayerId.takeIf { c.provider == PortraitProviderId.THESPORTSDB }
+                theSportsDbId = c.providerPlayerId.takeIf { c.provider == PortraitProviderId.THESPORTSDB },
+                wikidataId = c.providerPlayerId.takeIf { c.provider == PortraitProviderId.WIKIMEDIA_WIKIDATA }
             )
             PlayerSearchResult(
                 internalPlayerId = stableId,
@@ -190,10 +174,8 @@ class PlayerPortraitRepository(
                 nationality = c.nationality,
                 dateOfBirth = c.dateOfBirth,
                 photoUrl = c.imageUrl,
-                espnId = c.providerPlayerId.takeIf { c.provider == PortraitProviderId.ESPN },
-                apiFootballId = c.providerPlayerId.takeIf { c.provider == PortraitProviderId.API_FOOTBALL },
-                sportmonksId = c.providerPlayerId.takeIf { c.provider == PortraitProviderId.SPORTMONKS },
-                theSportsDbId = c.providerPlayerId.takeIf { c.provider == PortraitProviderId.THESPORTSDB }
+                theSportsDbId = c.providerPlayerId.takeIf { c.provider == PortraitProviderId.THESPORTSDB },
+                wikidataId = c.providerPlayerId.takeIf { c.provider == PortraitProviderId.WIKIMEDIA_WIKIDATA }
             )
         }
 
@@ -204,24 +186,12 @@ class PlayerPortraitRepository(
 
     private suspend fun findCachedEntry(
         stableKey: String,
-        normalizedName: String,
-        query: PlayerLookupQuery
+        normalizedName: String
     ): PlayerPortraitEntity? {
         dao.findByInternalId(stableKey)?.let { return it }
-        query.espnId?.takeIf { it.isNotBlank() }?.let { id ->
-            dao.findByEspnId(id)?.let { return it }
-        }
-        query.apiFootballId?.takeIf { it.isNotBlank() }?.let { id ->
-            dao.findByApiFootballId(id)?.let { return it }
-        }
         if (normalizedName.isNotBlank()) {
             val byName = dao.findByNormalizedName(normalizedName)
-            val matched = byName.firstOrNull { entry ->
-                val clubOk = query.clubName.isNullOrBlank() || entry.clubName.isNullOrBlank() ||
-                    PlayerIdentityMatcher.normalizeName(entry.clubName) == PlayerIdentityMatcher.normalizeName(query.clubName)
-                clubOk
-            }
-            if (matched != null) return matched
+            if (byName.isNotEmpty()) return byName.first()
         }
         return null
     }
@@ -231,20 +201,13 @@ class PlayerPortraitRepository(
         normalizedName: String
     ): ResolvedPortrait {
         val now = clockMs()
-        var espnId = query.espnId
-        var apiFootballId = query.apiFootballId
-        var sportmonksId = query.sportmonksId
         var theSportsDbId = query.theSportsDbId
-        var footballApiNetId = query.footballApiNetId
         var wikidataId = query.wikidataId
 
         suspend fun tryStoreCandidate(candidate: ProviderCandidate): ResolvedPortrait? {
             when (candidate.provider) {
-                PortraitProviderId.ESPN -> espnId = espnId ?: candidate.providerPlayerId
-                PortraitProviderId.API_FOOTBALL -> apiFootballId = apiFootballId ?: candidate.providerPlayerId
-                PortraitProviderId.SPORTMONKS -> sportmonksId = sportmonksId ?: candidate.providerPlayerId
+                PortraitProviderId.LIVESCORE_FOOTBALL -> Unit
                 PortraitProviderId.THESPORTSDB -> theSportsDbId = theSportsDbId ?: candidate.providerPlayerId
-                PortraitProviderId.FOOTBALL_API_NET -> footballApiNetId = footballApiNetId ?: candidate.providerPlayerId
                 PortraitProviderId.WIKIMEDIA_WIKIDATA -> wikidataId = wikidataId ?: candidate.providerPlayerId
             }
 
@@ -263,11 +226,7 @@ class PlayerPortraitRepository(
                 dateOfBirth = query.dateOfBirth ?: candidate.dateOfBirth,
                 nationality = query.nationality ?: candidate.nationality,
                 clubName = query.clubName ?: candidate.clubName,
-                espnId = espnId,
-                apiFootballId = apiFootballId,
-                sportmonksId = sportmonksId,
                 theSportsDbId = theSportsDbId,
-                footballApiNetId = footballApiNetId,
                 wikidataId = wikidataId,
                 status = PortraitStatus.VERIFIED.name,
                 sourceProvider = candidate.provider.name,
@@ -283,69 +242,24 @@ class PlayerPortraitRepository(
             return entity.toDomain()
         }
 
-        // Fast path: if match summary/roster already supplied a direct photo URL, validate and store it
+        // Fast path: if livescoreFootball roster supplied a direct photo URL, validate and store it
         if (!PlayerIdentityMatcher.isPlaceholderUrl(query.existingPhotoUrl)) {
             val fastCandidate = ProviderCandidate(
-                provider = PortraitProviderId.ESPN,
-                providerPlayerId = query.espnId ?: query.internalPlayerId,
+                provider = PortraitProviderId.LIVESCORE_FOOTBALL,
+                providerPlayerId = query.playerSourceId ?: query.internalPlayerId,
                 fullName = query.displayName,
                 sport = "Soccer",
                 dateOfBirth = query.dateOfBirth,
                 nationality = query.nationality,
                 clubName = query.clubName,
                 imageUrl = query.existingPhotoUrl,
-                attribution = "ESPN",
+                attribution = "livescoreFootball",
                 isFreeLicense = true
             )
             tryStoreCandidate(fastCandidate)?.let { return it }
         }
 
-        // 1. ESPN Athlete Search & CDN
-        val espnBest = PlayerIdentityMatcher.selectBestCandidate(
-            query,
-            runCatching { espnSource.searchCandidates(query) }.getOrDefault(emptyList())
-        )
-        if (espnBest != null) {
-            tryStoreCandidate(espnBest)?.let { return it }
-        }
-
-        // 2. API-Football v3 (if API_FOOTBALL_KEY configured)
-        val apiFbKey = credentialVault.getFootballApiKey()
-        if (apiFbKey.isNotBlank()) {
-            val afBest = PlayerIdentityMatcher.selectBestCandidate(
-                query,
-                runCatching { apiFootballSource.searchCandidates(query, apiFbKey) }.getOrDefault(emptyList())
-            )
-            if (afBest != null) {
-                tryStoreCandidate(afBest)?.let { return it }
-            }
-        }
-
-        // 3. Sportmonks v3 (if SPORTMONKS_API_TOKEN configured)
-        val smToken = credentialVault.getSportmonksApiToken()
-        if (smToken.isNotBlank()) {
-            val smBest = PlayerIdentityMatcher.selectBestCandidate(
-                query,
-                runCatching { sportmonksSource.searchCandidates(query, smToken) }.getOrDefault(emptyList())
-            )
-            if (smBest != null) {
-                tryStoreCandidate(smBest)?.let { return it }
-            }
-        }
-
-        // 4. FootballAPI.net (if FOOTBALL_API_NET_KEY configured)
-        val fanKey = credentialVault.getFootballApiNetKey()
-        if (fanKey.isNotBlank()) {
-            val fanBest = PlayerIdentityMatcher.selectBestCandidate(
-                query,
-                runCatching { footballApiNetSource.searchCandidates(query, fanKey) }.getOrDefault(emptyList())
-            )
-            if (fanBest != null) {
-                tryStoreCandidate(fanBest)?.let { return it }
-            }
-        }
-
-        // 5. TheSportsDB v1 (supports configured key or public key "3")
+        // 1. TheSportsDB v1 (supports configured key or public key "3")
         val tsdbKey = credentialVault.getTheSportsDbApiKey()
         val tsdbBest = PlayerIdentityMatcher.selectBestCandidate(
             query,
@@ -355,7 +269,7 @@ class PlayerPortraitRepository(
             tryStoreCandidate(tsdbBest)?.let { return it }
         }
 
-        // 6. Secondary fallback: Wikimedia Commons & Wikidata
+        // 2. Secondary fallback: Wikimedia Commons & Wikidata
         val wikiBest = PlayerIdentityMatcher.selectBestCandidate(
             query,
             runCatching { wikimediaSource.searchCandidates(query) }.getOrDefault(emptyList())
@@ -372,11 +286,7 @@ class PlayerPortraitRepository(
             dateOfBirth = query.dateOfBirth,
             nationality = query.nationality,
             clubName = query.clubName,
-            espnId = espnId,
-            apiFootballId = apiFootballId,
-            sportmonksId = sportmonksId,
             theSportsDbId = theSportsDbId,
-            footballApiNetId = footballApiNetId,
             wikidataId = wikidataId,
             status = PortraitStatus.MISSING.name,
             fetchedAtMs = now,
@@ -399,11 +309,7 @@ class PlayerPortraitRepository(
             localFullPath = localFullPath,
             attribution = attribution,
             licenseName = licenseName,
-            espnId = espnId,
-            apiFootballId = apiFootballId,
-            sportmonksId = sportmonksId,
             theSportsDbId = theSportsDbId,
-            footballApiNetId = footballApiNetId,
             wikidataId = wikidataId
         )
     }

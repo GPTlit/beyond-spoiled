@@ -53,8 +53,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.live.data.api.ArabicSportsCatalog
 import com.example.live.domain.models.LiveSectionTab
 import com.example.live.ui.LiveViewModel
+import com.example.live.ui.components.ChannelDetailsSheetDialog
 import com.example.live.ui.components.LiveChannelGridButton
 import com.example.live.ui.components.LiveEmptySetupCard
 import com.example.ui.theme.BlackBackground
@@ -72,14 +74,19 @@ fun LiveHubScreen(
     val selectedTab by viewModel.selectedTab.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
     val selectedChannelCategory by viewModel.selectedChannelCategory.collectAsState()
+    val selectedCountryRegion by viewModel.selectedCountryRegion.collectAsState()
+    val selectedLanguageFilter by viewModel.selectedLanguageFilter.collectAsState()
+    val availableLanguageFilters by viewModel.availableLanguageFilters.collectAsState()
     val favoriteCompetitions by viewModel.favoriteCompetitions.collectAsState()
 
     val displayedChannels by viewModel.displayedLiveChannels.collectAsState()
     val totalChannelCount by viewModel.totalChannelCount.collectAsState()
     val channelCategories by viewModel.channelCategories.collectAsState()
+    val channelEpgMap by viewModel.channelEpgMap.collectAsState()
+    val inspectedChannel by viewModel.inspectedChannel.collectAsState()
+    val alternateSources by viewModel.activeChannelAlternateSources.collectAsState()
     val continuousFixtures by viewModel.continuousFixtures.collectAsState()
     val liveMatches by viewModel.liveMatchesWithChannels.collectAsState()
-    val hasFootballApiKey by viewModel.hasFootballApiKey.collectAsState()
     val isLoadingFixtures by viewModel.isLoadingFixtures.collectAsState()
     val fixtureError by viewModel.fixtureError.collectAsState()
     val isProviderBusy by viewModel.isProviderBusy.collectAsState()
@@ -315,7 +322,6 @@ fun LiveHubScreen(
             if (selectedTab == LiveSectionTab.LIVE_MATCHES) {
                 continuousFootballFixturesItems(
                     matches = continuousFixtures,
-                    hasFootballApiKey = hasFootballApiKey,
                     favoriteCompetitions = favoriteCompetitions,
                     isLoading = isLoadingFixtures,
                     errorMessage = fixtureError,
@@ -365,12 +371,66 @@ fun LiveHubScreen(
                     }
                 }
 
+                item(key = "live_channel_regions") {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(ArabicSportsCatalog.COUNTRY_REGION_FILTERS, key = { it }) { region ->
+                            val active = region.equals(selectedCountryRegion, ignoreCase = true)
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(if (active) Color.White else SurfaceCard)
+                                    .clickable { viewModel.selectCountryRegion(region) }
+                                    .padding(horizontal = 11.dp, vertical = 5.dp)
+                                    .testTag("region_filter_${region.lowercase().replace(' ', '_')}")
+                            ) {
+                                Text(
+                                    text = region,
+                                    color = if (active) Color.Black else TextSecondary,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (availableLanguageFilters.size > 2) {
+                    item(key = "live_channel_languages") {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(availableLanguageFilters, key = { it }) { lang ->
+                                val active = lang.equals(selectedLanguageFilter, ignoreCase = true)
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(if (active) Color.White else SurfaceCard)
+                                        .clickable { viewModel.selectLanguageFilter(lang) }
+                                        .padding(horizontal = 11.dp, vertical = 5.dp)
+                                        .testTag("language_filter_${lang.lowercase().replace(' ', '_')}")
+                                ) {
+                                    Text(
+                                        text = lang,
+                                        color = if (active) Color.Black else TextSecondary,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 if (displayedChannels.isEmpty()) {
                     item(key = "live_channels_empty") {
                         if (searchQuery.isNotBlank() && totalChannelCount > 0) {
                             LiveEmptySetupCard(
                                 title = "No Matching Channels",
-                                message = "No live channels matched \"${searchQuery.trim()}\" in $selectedChannelCategory.",
+                                message = "No live channels matched \"${searchQuery.trim()}\" in $selectedChannelCategory ($selectedCountryRegion).",
                                 actionLabel = "Clear Search",
                                 onActionClick = { viewModel.updateSearchQuery("") }
                             )
@@ -387,7 +447,7 @@ fun LiveHubScreen(
                     if (totalChannelCount > displayedChannels.size || searchQuery.isNotBlank()) {
                         item(key = "live_channels_scope_hint") {
                             val hintText = if (searchQuery.isBlank()) {
-                                "Featured ${displayedChannels.size} of $totalChannelCount channels · Search above for all channels"
+                                "Featured ${displayedChannels.size} of $totalChannelCount channels · Long-press for EPG & mirrors"
                             } else {
                                 "Showing ${displayedChannels.size} matches across $totalChannelCount channels"
                             }
@@ -417,6 +477,8 @@ fun LiveHubScreen(
                                 channel = pair[0],
                                 onClick = { viewModel.playLiveChannel(pair[0]) },
                                 onToggleFavorite = { viewModel.toggleFavorite(pair[0]) },
+                                nowNextEpg = channelEpgMap[pair[0].id],
+                                onLongClick = { viewModel.inspectChannel(pair[0]) },
                                 modifier = Modifier.weight(1f)
                             )
                             if (pair.size > 1) {
@@ -424,6 +486,8 @@ fun LiveHubScreen(
                                     channel = pair[1],
                                     onClick = { viewModel.playLiveChannel(pair[1]) },
                                     onToggleFavorite = { viewModel.toggleFavorite(pair[1]) },
+                                    nowNextEpg = channelEpgMap[pair[1].id],
+                                    onLongClick = { viewModel.inspectChannel(pair[1]) },
                                     modifier = Modifier.weight(1f)
                                 )
                             } else {
@@ -433,6 +497,18 @@ fun LiveHubScreen(
                     }
                 }
             }
+        }
+
+        val inspected = inspectedChannel
+        if (inspected != null) {
+            ChannelDetailsSheetDialog(
+                channel = inspected,
+                nowNextEpg = channelEpgMap[inspected.id],
+                alternateSources = alternateSources,
+                onPlayPrimary = { viewModel.playLiveChannel(inspected) },
+                onPlayMirror = { src -> viewModel.playVerifiedMirrorUrl(inspected, src) },
+                onDismiss = { viewModel.dismissChannelInspection() }
+            )
         }
     }
 }

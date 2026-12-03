@@ -196,7 +196,10 @@ fun CompetitionOverviewSheet(
                 CompetitionTab.SCORERS -> {
                     if (bundle.topScorers.isEmpty()) {
                         item {
-                            EmptySectionNote("Top scorers will populate once official competition player statistics sync.")
+                            EmptySectionNote(
+                                bundle.availabilityNote
+                                    ?: "League-wide top scorers are not exposed by livescoreFootball."
+                            )
                         }
                     } else {
                         itemsIndexed(bundle.topScorers, key = { idx, s -> "sc_${idx}_${s.playerId}_${s.name}" }) { idx, leader ->
@@ -213,7 +216,10 @@ fun CompetitionOverviewSheet(
                 CompetitionTab.ASSISTS -> {
                     if (bundle.topAssists.isEmpty()) {
                         item {
-                            EmptySectionNote("Top assist leaders will populate once official competition player statistics sync.")
+                            EmptySectionNote(
+                                bundle.availabilityNote
+                                    ?: "League-wide assist leaderboards are not exposed by livescoreFootball."
+                            )
                         }
                     } else {
                         itemsIndexed(bundle.topAssists, key = { idx, a -> "as_${idx}_${a.playerId}_${a.name}" }) { idx, leader ->
@@ -480,7 +486,7 @@ fun ClubOverviewSheet(
 
                     if (groupedSquad.isEmpty()) {
                         item {
-                            EmptySectionNote("Official club squad roster will load once available from ESPN club data.")
+                            EmptySectionNote("Official club squad roster will load once available from livescoreFootball club data.")
                         }
                     } else {
                         groupedSquad.forEach { (posGroup, players) ->

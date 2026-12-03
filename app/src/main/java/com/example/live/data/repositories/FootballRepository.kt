@@ -1,31 +1,32 @@
 package com.example.live.data.repositories
 
-import com.example.live.data.api.ApiFootballQuotaManager
-import com.example.live.data.api.FootballApiNetProvider
 import com.example.live.data.api.FootballApiResult
-import com.example.live.data.api.FootballDataOrgProvider
-import com.example.live.data.api.FootballDataProvider
-import com.example.live.data.api.OpenMatchdayProvider
-import com.example.live.data.api.PublicEspnFootballProvider
-import com.example.live.data.api.SportmonksFootballProvider
-import com.example.live.data.api.StatsBombOpenDataProvider
+import com.example.live.data.api.FootballRateLimitStatus
+import com.example.live.data.api.LivescoreClubSummaryItem
+import com.example.live.data.api.LivescoreFootballProvider
+import com.example.live.data.api.LivescorePlaySignal
+import com.example.live.data.api.LivescoreStandingsResult
 import com.example.live.data.database.CachedFixtureDao
 import com.example.live.data.database.CachedFixtureEntity
+import com.example.live.data.database.CachedFootballPayloadEntity
+import com.example.live.data.database.FootballCacheDao
 import com.example.live.data.database.LiveCredentialVault
 import com.example.live.data.models.CalendarDaySlot
 import com.example.live.data.models.ClubOverviewBundle
 import com.example.live.data.models.CompetitionCategory
 import com.example.live.data.models.CompetitionOverviewBundle
+import com.example.live.data.models.FootballFreshnessInfo
 import com.example.live.data.models.FootballMatch
-import com.example.live.data.models.LineupConfirmationStatus
+import com.example.live.data.models.LeagueCatalogItem
 import com.example.live.data.models.MatchDateFilter
 import com.example.live.data.models.MatchDetailBundle
 import com.example.live.data.models.MatchStatus
 import com.example.live.data.models.TeamInfo
-import com.example.live.data.models.TeamLineup
 import com.example.live.data.models.UpcomingRangeFilter
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,28 +34,41 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.max
 
 class FootballRepository(
     private val fixtureDao: CachedFixtureDao,
+    private val footballCacheDao: FootballCacheDao,
     private val credentialVault: LiveCredentialVault,
-    private val provider: FootballDataProvider,
-    private val fallbackProvider: FootballDataProvider = PublicEspnFootballProvider(),
-    private val quotaManager: ApiFootballQuotaManager = ApiFootballQuotaManager(),
-    private val footballDataOrgProvider: FootballDataOrgProvider = FootballDataOrgProvider(),
-    private val footballApiNetProvider: FootballApiNetProvider = FootballApiNetProvider(),
-    private val sportmonksProvider: SportmonksFootballProvider = SportmonksFootballProvider(),
-    private val openMatchdayProvider: OpenMatchdayProvider = OpenMatchdayProvider(),
-    @Suppress("unused")
-    private val statsBombProvider: StatsBombOpenDataProvider = StatsBombOpenDataProvider()
+    private val provider: LivescoreFootballProvider = LivescoreFootballProvider(),
+    private val clockMs: () -> Long = { System.currentTimeMillis() }
 ) {
     companion object {
+        private const val META_CACHE_KEY = "meta_soccer"
+        private const val LEAGUES_CACHE_KEY = "leagues_club_available"
+
+        private const val META_TTL_MS = 90_000L
+        private const val LEAGUES_TTL_MS = 30 * 60_000L
         private const val SCHEDULE_CACHE_TTL_MS = 10 * 60_000L
-        private const val LIVE_CACHE_TTL_MS = 60_000L
+        private const val LIVE_CACHE_TTL_MS = 35_000L
         private const val UPCOMING_MONTH_CACHE_TTL_MS = 25 * 60_000L
+        private const val STANDINGS_TTL_MS = 20 * 60_000L
+        private const val CLUB_TTL_MS = 12 * 60 * 60_000L
+        private const val MATCH_DETAIL_LIVE_TTL_MS = 45_000L
+        private const val MATCH_DETAIL_UPCOMING_TTL_MS = 10 * 60_000L
+        private const val MATCH_DETAIL_FINISHED_TTL_MS = 12 * 60 * 60_000L
+
+        private const val MAX_CONCURRENT_LEAGUE_CALLS = 4
+        private const val MAX_PRIORITIZED_LEAGUES_SYNC = 10
     }
 
     private val _isLoading = MutableStateFlow(false)
@@ -66,21 +80,21 @@ class FootballRepository(
     private val _errorMessage = MutableStateFlow<String?>(null)
     val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
 
+    private val _freshnessInfo = MutableStateFlow(FootballFreshnessInfo())
+    val freshnessInfo: StateFlow<FootballFreshnessInfo> = _freshnessInfo.asStateFlow()
+
     private var lastLiveRefreshMs: Long = 0L
     private var lastUpcomingMonthRefreshMs: Long = 0L
-    private val lastDateRefreshMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val lastDateRefreshMs = ConcurrentHashMap<String, Long>()
 
-    val hasApiKeyFlow: Flow<Boolean> = credentialVault.hasFootballApiKeyFlow
-    val hasFootballDataOrgKeyFlow: Flow<Boolean> = credentialVault.hasFootballDataOrgKeyFlow
-    val hasSportmonksTokenFlow: Flow<Boolean> = credentialVault.hasSportmonksTokenFlow
-    val hasFootballApiNetKeyFlow: Flow<Boolean> = credentialVault.hasFootballApiNetKeyFlow
+    @Volatile
+    private var rateLimitedUntilMs: Long = 0L
 
-    private val publicEspnProvider: PublicEspnFootballProvider
-        get() = (fallbackProvider as? PublicEspnFootballProvider) ?: PublicEspnFootballProvider()
+    private val inFlightMutex = Mutex()
+    private val inFlightRequests = HashMap<String, CompletableDeferred<Any?>>()
+    private val apiSemaphore = Semaphore(MAX_CONCURRENT_LEAGUE_CALLS)
 
-    fun dateKeyFor(filter: MatchDateFilter): String {
-        return dateKeyForOffset(filter.dayOffset)
-    }
+    fun dateKeyFor(filter: MatchDateFilter): String = dateKeyForOffset(filter.dayOffset)
 
     fun dateKeyForOffset(dayOffset: Int): String {
         val cal = Calendar.getInstance(TimeZone.getDefault()).apply {
@@ -224,319 +238,743 @@ class FootballRepository(
         }
     }
 
+    suspend fun refreshMeta(forceRefresh: Boolean = false): FootballFreshnessInfo {
+        return coalesce("meta_$forceRefresh") {
+            val now = clockMs()
+            val cached = footballCacheDao.getPayload(META_CACHE_KEY)
+            if (!forceRefresh && cached != null && cached.expiresAtMs > now) {
+                val parsed = provider.parseMetaJson(cached.jsonPayload)
+                _freshnessInfo.value = parsed
+                return@coalesce parsed
+            }
+            if (isRateLimitedNow(now)) {
+                return@coalesce cached?.let { provider.parseMetaJson(it.jsonPayload) } ?: _freshnessInfo.value
+            }
+
+            when (val res = provider.fetchMeta()) {
+                is FootballApiResult.Success -> {
+                    val payload = res.data
+                    recordRateLimit(payload.rateLimit)
+                    val ttl = computeTtlMs(payload.rateLimit.cacheControlMaxAgeSeconds, META_TTL_MS)
+                    footballCacheDao.upsertPayload(
+                        CachedFootballPayloadEntity(
+                            cacheKey = META_CACHE_KEY,
+                            payloadType = "META",
+                            jsonPayload = payload.rawJson,
+                            lastSyncedAt = payload.lastSyncedAt,
+                            fetchedAtMs = now,
+                            expiresAtMs = now + ttl
+                        )
+                    )
+                    _freshnessInfo.value = payload.data
+                    payload.data
+                }
+                is FootballApiResult.Error -> {
+                    handleApiError(res)
+                    val fallback = cached?.let { provider.parseMetaJson(it.jsonPayload) } ?: _freshnessInfo.value
+                    fallback.copy(errorNote = res.message).also { _freshnessInfo.value = it }
+                }
+                is FootballApiResult.MissingApiKey -> _freshnessInfo.value
+            }
+        }
+    }
+
+    suspend fun getAvailableLeagues(forceRefresh: Boolean = false): List<LeagueCatalogItem> {
+        return coalesce("leagues_$forceRefresh") {
+            val now = clockMs()
+            val cached = footballCacheDao.getPayload(LEAGUES_CACHE_KEY)
+            if (!forceRefresh && cached != null && cached.expiresAtMs > now) {
+                return@coalesce provider.parseLeaguesJson(cached.jsonPayload)
+            }
+            if (isRateLimitedNow(now)) {
+                return@coalesce cached?.let { provider.parseLeaguesJson(it.jsonPayload) }.orEmpty()
+            }
+
+            when (val res = provider.fetchLeagues(kind = "club", availableOnly = true)) {
+                is FootballApiResult.Success -> {
+                    val payload = res.data
+                    recordRateLimit(payload.rateLimit)
+                    val ttl = computeTtlMs(payload.rateLimit.cacheControlMaxAgeSeconds, LEAGUES_TTL_MS)
+                    footballCacheDao.upsertPayload(
+                        CachedFootballPayloadEntity(
+                            cacheKey = LEAGUES_CACHE_KEY,
+                            payloadType = "LEAGUES",
+                            jsonPayload = payload.rawJson,
+                            lastSyncedAt = payload.lastSyncedAt,
+                            fetchedAtMs = now,
+                            expiresAtMs = now + ttl
+                        )
+                    )
+                    payload.data
+                }
+                is FootballApiResult.Error -> {
+                    handleApiError(res)
+                    cached?.let { provider.parseLeaguesJson(it.jsonPayload) }.orEmpty()
+                }
+                is FootballApiResult.MissingApiKey -> emptyList()
+            }
+        }
+    }
+
     suspend fun refreshFixturesForDate(
         dateFilter: MatchDateFilter,
         forceRefresh: Boolean = false
     ) {
         val dateKey = dateKeyFor(dateFilter)
-        val cachedCount = fixtureDao.countFixturesForDate(dateKey)
-        val lastFetched = lastDateRefreshMs[dateKey] ?: 0L
-        val ttl = if (dateFilter == MatchDateFilter.TODAY) 4 * 60_000L else SCHEDULE_CACHE_TTL_MS
-        if (!forceRefresh && cachedCount > 0 && lastFetched > 0L && (System.currentTimeMillis() - lastFetched) < ttl) {
-            return
-        }
-
-        val apiKey = credentialVault.getFootballApiKey()
-        val fdOrgKey = credentialVault.getFootballDataOrgKey()
-        val activeProvider = if (apiKey.isNotBlank()) provider else fallbackProvider
-
-        _isLoading.value = true
-        _errorMessage.value = null
-        try {
-            val tz = TimeZone.getDefault().id
-            val primaryRes = activeProvider.fetchFixturesByDate(dateKey, tz, apiKey)
-            val supplemental = if (fdOrgKey.isNotBlank()) {
-                when (val fdRes = footballDataOrgProvider.fetchFixturesByDate(dateKey, tz, fdOrgKey)) {
-                    is FootballApiResult.Success -> fdRes.data
-                    else -> emptyList()
-                }
-            } else {
-                emptyList()
+        coalesce("date_${dateKey}_$forceRefresh") {
+            val cachedCount = fixtureDao.countFixturesForDate(dateKey)
+            val lastFetched = lastDateRefreshMs[dateKey] ?: 0L
+            val ttl = if (dateFilter == MatchDateFilter.TODAY) 4 * 60_000L else SCHEDULE_CACHE_TTL_MS
+            val now = clockMs()
+            if (!forceRefresh && cachedCount > 0 && lastFetched > 0L && (now - lastFetched) < ttl) {
+                return@coalesce
             }
+            if (isRateLimitedNow(now)) return@coalesce
 
-            when (primaryRes) {
-                is FootballApiResult.Success -> {
-                    val merged = deduplicateMatches(primaryRes.data + supplemental)
-                    val now = System.currentTimeMillis()
-                    lastDateRefreshMs[dateKey] = now
+            _isLoading.value = true
+            _errorMessage.value = null
+            try {
+                refreshMeta(forceRefresh = false)
+                val slugs = resolvePrioritizedLeagueSlugs()
+                val compactDate = dateKey.replace("-", "")
+                val collected = mutableListOf<FootballMatch>()
+                var firstError: FootballApiResult.Error? = null
+
+                coroutineScope {
+                    slugs.map { slug ->
+                        async(Dispatchers.IO) {
+                            apiSemaphore.withPermit {
+                                val sbRes = provider.fetchScoreboard(slug, compactDate)
+                                when (sbRes) {
+                                    is FootballApiResult.Success -> {
+                                        recordRateLimit(sbRes.data.rateLimit)
+                                        sbRes.data.data
+                                    }
+                                    is FootballApiResult.Error -> {
+                                        handleApiError(sbRes)
+                                        if (firstError == null) firstError = sbRes
+                                        emptyList()
+                                    }
+                                    is FootballApiResult.MissingApiKey -> emptyList()
+                                }
+                            }
+                        }
+                    }.awaitAll().forEach { collected.addAll(it) }
+                }
+
+                val filteredForDate = deduplicateMatches(
+                    collected.filter { it.dateKey == dateKey || it.dateKey.isBlank() }
+                        .map { if (it.dateKey.isBlank()) it.copy(dateKey = dateKey) else it }
+                )
+
+                if (filteredForDate.isNotEmpty() || firstError == null) {
+                    val savedAt = clockMs()
+                    lastDateRefreshMs[dateKey] = savedAt
                     fixtureDao.clearFixturesForDate(dateKey)
-                    if (merged.isNotEmpty()) {
-                        fixtureDao.upsertFixtures(merged.map { it.toEntity(now) })
+                    if (filteredForDate.isNotEmpty()) {
+                        fixtureDao.upsertFixtures(filteredForDate.map { it.toEntity(savedAt) })
                     }
+                } else if (cachedCount == 0) {
+                    _errorMessage.value = firstError?.message
                 }
-                is FootballApiResult.MissingApiKey -> {
-                    if (supplemental.isNotEmpty()) {
-                        val now = System.currentTimeMillis()
-                        lastDateRefreshMs[dateKey] = now
-                        fixtureDao.clearFixturesForDate(dateKey)
-                        fixtureDao.upsertFixtures(supplemental.map { it.toEntity(now) })
-                    }
-                }
-                is FootballApiResult.Error -> {
-                    if (supplemental.isNotEmpty()) {
-                        val now = System.currentTimeMillis()
-                        lastDateRefreshMs[dateKey] = now
-                        fixtureDao.clearFixturesForDate(dateKey)
-                        fixtureDao.upsertFixtures(supplemental.map { it.toEntity(now) })
-                    } else {
-                        _errorMessage.value = primaryRes.message
-                    }
-                }
+            } finally {
+                _isLoading.value = false
             }
-        } finally {
-            _isLoading.value = false
-        }
-    }
-
-    suspend fun refreshUpcomingTwoMonths(forceRefresh: Boolean = false) {
-        val now = System.currentTimeMillis()
-        if (!forceRefresh && lastUpcomingMonthRefreshMs > 0L &&
-            (now - lastUpcomingMonthRefreshMs) < UPCOMING_MONTH_CACHE_TTL_MS
-        ) {
-            return
-        }
-        val (startKey, endKey) = fullTwoMonthBounds()
-        _isLoadingUpcoming.value = true
-        try {
-            val fdOrgKey = credentialVault.getFootballDataOrgKey()
-            coroutineScope {
-                val espnDef = async(Dispatchers.IO) {
-                    publicEspnProvider.fetchFixturesByDateRange(startKey, endKey)
-                }
-                val fdOrgDef = if (fdOrgKey.isNotBlank()) {
-                    async(Dispatchers.IO) {
-                        footballDataOrgProvider.fetchFixturesInRange(startKey, endKey, TimeZone.getDefault().id, fdOrgKey)
-                    }
-                } else {
-                    null
-                }
-
-                val res = espnDef.await()
-                val fdMatches = when (val fd = fdOrgDef?.await()) {
-                    is FootballApiResult.Success -> fd.data
-                    else -> emptyList()
-                }
-
-                when (res) {
-                    is FootballApiResult.Success -> {
-                        val merged = deduplicateMatches(res.data + fdMatches)
-                        lastUpcomingMonthRefreshMs = System.currentTimeMillis()
-                        if (merged.isNotEmpty()) {
-                            fixtureDao.upsertFixtures(merged.map { it.toEntity(lastUpcomingMonthRefreshMs) })
-                        }
-                        _errorMessage.value = null
-                    }
-                    is FootballApiResult.MissingApiKey -> Unit
-                    is FootballApiResult.Error -> {
-                        if (fdMatches.isNotEmpty()) {
-                            lastUpcomingMonthRefreshMs = System.currentTimeMillis()
-                            fixtureDao.upsertFixtures(fdMatches.map { it.toEntity(lastUpcomingMonthRefreshMs) })
-                            _errorMessage.value = null
-                        } else if (lastUpcomingMonthRefreshMs == 0L) {
-                            _errorMessage.value = res.message
-                        }
-                    }
-                }
-            }
-        } finally {
-            _isLoadingUpcoming.value = false
         }
     }
 
     suspend fun refreshLiveFixtures(forceRefresh: Boolean = false) {
-        val now = System.currentTimeMillis()
-        if (!forceRefresh && (now - lastLiveRefreshMs) < LIVE_CACHE_TTL_MS) {
-            return
-        }
-        val apiKey = credentialVault.getFootballApiKey()
-        val fdOrgKey = credentialVault.getFootballDataOrgKey()
-        val activeProvider = if (apiKey.isNotBlank()) provider else fallbackProvider
-
-        _isLoading.value = true
-        try {
-            val tz = TimeZone.getDefault().id
-            val res = activeProvider.fetchLiveFixtures(tz, apiKey)
-            val fdLive = if (fdOrgKey.isNotBlank()) {
-                when (val fd = footballDataOrgProvider.fetchLiveFixtures(tz, fdOrgKey)) {
-                    is FootballApiResult.Success -> fd.data
-                    else -> emptyList()
-                }
-            } else {
-                emptyList()
+        coalesce("live_$forceRefresh") {
+            val now = clockMs()
+            if (!forceRefresh && lastLiveRefreshMs > 0L && (now - lastLiveRefreshMs) < LIVE_CACHE_TTL_MS) {
+                return@coalesce
             }
+            if (isRateLimitedNow(now)) return@coalesce
 
-            when (res) {
-                is FootballApiResult.Success -> {
-                    val merged = deduplicateMatches(res.data + fdLive)
-                    lastLiveRefreshMs = System.currentTimeMillis()
-                    fixtureDao.markStaleLiveAsFinished((lastLiveRefreshMs / 1000L) - 3 * 3600L)
-                    if (merged.isNotEmpty()) {
-                        fixtureDao.upsertFixtures(merged.map { it.toEntity(lastLiveRefreshMs) })
-                    }
+            _isLoading.value = true
+            try {
+                val slugs = resolvePrioritizedLeagueSlugs()
+                val liveCollected = mutableListOf<FootballMatch>()
+                var firstError: FootballApiResult.Error? = null
+
+                coroutineScope {
+                    slugs.map { slug ->
+                        async(Dispatchers.IO) {
+                            apiSemaphore.withPermit {
+                                val res = provider.fetchFixturesPage(
+                                    leagueSlug = slug,
+                                    status = "live",
+                                    page = 1,
+                                    limit = 50
+                                )
+                                when (res) {
+                                    is FootballApiResult.Success -> {
+                                        recordRateLimit(res.data.rateLimit)
+                                        res.data.data.matches
+                                    }
+                                    is FootballApiResult.Error -> {
+                                        handleApiError(res)
+                                        if (firstError == null) firstError = res
+                                        emptyList()
+                                    }
+                                    is FootballApiResult.MissingApiKey -> emptyList()
+                                }
+                            }
+                        }
+                    }.awaitAll().forEach { liveCollected.addAll(it) }
+                }
+
+                val deduped = deduplicateMatches(liveCollected)
+                val savedAt = clockMs()
+                lastLiveRefreshMs = savedAt
+                fixtureDao.markStaleLiveAsFinished((savedAt / 1000L) - 3 * 3600L)
+                if (deduped.isNotEmpty()) {
+                    fixtureDao.upsertFixtures(deduped.map { it.toEntity(savedAt) })
                     _errorMessage.value = null
+                } else if (firstError != null) {
+                    _errorMessage.value = firstError?.message
                 }
-                is FootballApiResult.MissingApiKey -> Unit
-                is FootballApiResult.Error -> {
-                    if (fdLive.isNotEmpty()) {
-                        lastLiveRefreshMs = System.currentTimeMillis()
-                        fixtureDao.markStaleLiveAsFinished((lastLiveRefreshMs / 1000L) - 3 * 3600L)
-                        fixtureDao.upsertFixtures(fdLive.map { it.toEntity(lastLiveRefreshMs) })
-                        _errorMessage.value = null
-                    } else {
-                        _errorMessage.value = res.message
+            } finally {
+                _isLoading.value = false
+            }
+        }
+    }
+
+    suspend fun refreshUpcomingTwoMonths(forceRefresh: Boolean = false) {
+        coalesce("upcoming_2m_$forceRefresh") {
+            val now = clockMs()
+            if (!forceRefresh && lastUpcomingMonthRefreshMs > 0L &&
+                (now - lastUpcomingMonthRefreshMs) < UPCOMING_MONTH_CACHE_TTL_MS
+            ) {
+                return@coalesce
+            }
+            if (isRateLimitedNow(now)) return@coalesce
+
+            val (startKey, endKey) = fullTwoMonthBounds()
+            val fromCompact = startKey.replace("-", "")
+            val toCompact = endKey.replace("-", "")
+
+            _isLoadingUpcoming.value = true
+            try {
+                val slugs = resolvePrioritizedLeagueSlugs()
+                val collected = mutableListOf<FootballMatch>()
+                var firstError: FootballApiResult.Error? = null
+
+                coroutineScope {
+                    slugs.map { slug ->
+                        async(Dispatchers.IO) {
+                            apiSemaphore.withPermit {
+                                val res = provider.fetchAllFixturePages(
+                                    leagueSlug = slug,
+                                    fromYyyymmdd = fromCompact,
+                                    toYyyymmdd = toCompact,
+                                    status = "all",
+                                    pageLimit = 150,
+                                    maxPages = 2
+                                )
+                                when (res) {
+                                    is FootballApiResult.Success -> res.data
+                                    is FootballApiResult.Error -> {
+                                        handleApiError(res)
+                                        if (firstError == null) firstError = res
+                                        emptyList()
+                                    }
+                                    is FootballApiResult.MissingApiKey -> emptyList()
+                                }
+                            }
+                        }
+                    }.awaitAll().forEach { collected.addAll(it) }
+                }
+
+                val merged = deduplicateMatches(collected)
+                if (merged.isNotEmpty()) {
+                    val savedAt = clockMs()
+                    lastUpcomingMonthRefreshMs = savedAt
+                    fixtureDao.upsertFixtures(merged.map { it.toEntity(savedAt) })
+                    _errorMessage.value = null
+                } else if (firstError != null && lastUpcomingMonthRefreshMs == 0L) {
+                    _errorMessage.value = firstError?.message
+                }
+            } finally {
+                _isLoadingUpcoming.value = false
+            }
+        }
+    }
+
+    suspend fun fetchMatchDetails(
+        match: FootballMatch,
+        forceRefresh: Boolean = false
+    ): Result<MatchDetailBundle> {
+        return coalesce("detail_${match.id}_$forceRefresh") {
+            val now = clockMs()
+            val leagueSlug = resolveLeagueSlugForMatch(match)
+                ?: return@coalesce Result.failure(
+                    IllegalStateException("This competition (${match.competitionName}) is not active in livescoreFootball.")
+                )
+            val rawEventId = LivescoreFootballProvider.extractRawEventId(match.id)
+            val summaryCacheKey = "summary_${leagueSlug}_$rawEventId"
+            val playsCacheKey = "plays_${leagueSlug}_$rawEventId"
+
+            val cachedSummary = footballCacheDao.getPayload(summaryCacheKey)
+            val cachedPlays = footballCacheDao.getPayload(playsCacheKey)
+            val defaultDetailTtl = when (match.status) {
+                MatchStatus.LIVE -> MATCH_DETAIL_LIVE_TTL_MS
+                MatchStatus.FINISHED -> MATCH_DETAIL_FINISHED_TTL_MS
+                else -> MATCH_DETAIL_UPCOMING_TTL_MS
+            }
+
+            val summaryJson: String?
+            val playsList: List<LivescorePlaySignal>
+            var errorMessage: String? = null
+
+            if (!forceRefresh && cachedSummary != null && cachedSummary.expiresAtMs > now) {
+                summaryJson = cachedSummary.jsonPayload
+                playsList = cachedPlays?.let { provider.parsePlaysJson(it.jsonPayload) }.orEmpty()
+            } else if (isRateLimitedNow(now) && cachedSummary != null) {
+                summaryJson = cachedSummary.jsonPayload
+                playsList = cachedPlays?.let { provider.parsePlaysJson(it.jsonPayload) }.orEmpty()
+            } else {
+                val (summaryRes, playsRes) = coroutineScope {
+                    val sDef = async(Dispatchers.IO) { provider.fetchMatchSummary(leagueSlug, rawEventId) }
+                    val pDef = async(Dispatchers.IO) {
+                        if (cachedPlays != null && cachedPlays.expiresAtMs > now && !forceRefresh) {
+                            null
+                        } else {
+                            provider.fetchMatchPlays(leagueSlug, rawEventId, page = 1, limit = 300, importantOnly = true)
+                        }
+                    }
+                    sDef.await() to pDef.await()
+                }
+
+                when (summaryRes) {
+                    is FootballApiResult.Success -> {
+                        recordRateLimit(summaryRes.data.rateLimit)
+                        val ttl = computeTtlMs(summaryRes.data.rateLimit.cacheControlMaxAgeSeconds, defaultDetailTtl)
+                        footballCacheDao.upsertPayload(
+                            CachedFootballPayloadEntity(
+                                cacheKey = summaryCacheKey,
+                                payloadType = "SUMMARY",
+                                jsonPayload = summaryRes.data.rawJson,
+                                lastSyncedAt = summaryRes.data.lastSyncedAt,
+                                fetchedAtMs = now,
+                                expiresAtMs = now + ttl
+                            )
+                        )
+                        summaryJson = summaryRes.data.rawJson
+                    }
+                    is FootballApiResult.Error -> {
+                        handleApiError(summaryRes)
+                        errorMessage = summaryRes.message
+                        summaryJson = cachedSummary?.jsonPayload
+                    }
+                    is FootballApiResult.MissingApiKey -> {
+                        summaryJson = cachedSummary?.jsonPayload
                     }
                 }
+
+                playsList = when (playsRes) {
+                    is FootballApiResult.Success -> {
+                        recordRateLimit(playsRes.data.rateLimit)
+                        val ttl = computeTtlMs(playsRes.data.rateLimit.cacheControlMaxAgeSeconds, defaultDetailTtl)
+                        footballCacheDao.upsertPayload(
+                            CachedFootballPayloadEntity(
+                                cacheKey = playsCacheKey,
+                                payloadType = "PLAYS",
+                                jsonPayload = playsRes.data.rawJson,
+                                lastSyncedAt = playsRes.data.lastSyncedAt,
+                                fetchedAtMs = now,
+                                expiresAtMs = now + ttl
+                            )
+                        )
+                        playsRes.data.data
+                    }
+                    else -> cachedPlays?.let { provider.parsePlaysJson(it.jsonPayload) }.orEmpty()
+                }
             }
-        } finally {
-            _isLoading.value = false
+
+            if (summaryJson == null) {
+                return@coalesce Result.failure(
+                    IllegalStateException(errorMessage ?: "Match details unavailable right now.")
+                )
+            }
+
+            // Enrich with standings and club coaches (cached in Room, fetched only if missing/expired)
+            val (standingsRes, homeCoach, awayCoach) = coroutineScope {
+                val stDef = async(Dispatchers.IO) { fetchStandingsCached(leagueSlug, forceRefresh = false).rows }
+                val hcDef = async(Dispatchers.IO) {
+                    if (match.homeTeam.id > 0) {
+                        fetchClubOverviewCached(
+                            leagueSlug = leagueSlug,
+                            category = match.competitionCategory,
+                            teamId = match.homeTeam.id,
+                            teamName = match.homeTeam.name,
+                            teamLogoUrl = match.homeTeam.logoUrl,
+                            upcomingMatches = emptyList()
+                        )?.coachName
+                    } else null
+                }
+                val acDef = async(Dispatchers.IO) {
+                    if (match.awayTeam.id > 0) {
+                        fetchClubOverviewCached(
+                            leagueSlug = leagueSlug,
+                            category = match.competitionCategory,
+                            teamId = match.awayTeam.id,
+                            teamName = match.awayTeam.name,
+                            teamLogoUrl = match.awayTeam.logoUrl,
+                            upcomingMatches = emptyList()
+                        )?.coachName
+                    } else null
+                }
+                Triple(stDef.await(), hcDef.await(), acDef.await())
+            }
+
+            val bundle = provider.parseMatchDetailJson(
+                summaryJson = summaryJson,
+                match = match,
+                plays = playsList,
+                standingsRows = standingsRes,
+                homeCoachName = homeCoach,
+                awayCoachName = awayCoach
+            )
+            Result.success(bundle)
         }
     }
 
-    suspend fun fetchMatchDetails(match: FootballMatch): Result<MatchDetailBundle> {
-        quotaManager.getCachedMatchDetail(match.id)?.let { cached ->
-            return Result.success(cached)
+    suspend fun fetchCompetitionOverview(category: CompetitionCategory): CompetitionOverviewBundle {
+        val (start, end) = fullTwoMonthBounds()
+        val cachedMatches = fixtureDao.observeFixturesInDateRange(start, end).first()
+            .map { it.toDomain() }
+            .filter { category == CompetitionCategory.ALL || it.competitionCategory == category }
+            .sortedBy { it.kickoffEpochSeconds }
+
+        val slug = resolveLeagueSlugForCategory(category)
+        if (slug == null) {
+            return CompetitionOverviewBundle(
+                category = category,
+                competitionName = category.displayName,
+                upcomingMatches = cachedMatches,
+                availabilityNote = "International & continental cups are currently inactive in livescoreFootball (0 active international competitions)."
+            )
         }
 
-        val apiKey = credentialVault.getFootballApiKey()
-        val fdOrgKey = credentialVault.getFootballDataOrgKey()
-        val fbNetKey = credentialVault.getFootballApiNetKey()
-        val smToken = credentialVault.getSportmonksApiToken()
+        val leagues = getAvailableLeagues(forceRefresh = false)
+        val catalogItem = leagues.firstOrNull { it.slug == slug }
+        val standingsRes = fetchStandingsCached(slug, forceRefresh = false)
 
-        val activeProvider: FootballDataProvider
-        val activeKey: String
-        when {
-            match.id.startsWith("apifb_") && apiKey.isNotBlank() -> {
-                activeProvider = provider
-                activeKey = apiKey
-            }
-            match.id.startsWith("fdorg_") && fdOrgKey.isNotBlank() -> {
-                activeProvider = footballDataOrgProvider
-                activeKey = fdOrgKey
-            }
-            match.id.startsWith("fbanet_") && fbNetKey.isNotBlank() -> {
-                activeProvider = footballApiNetProvider
-                activeKey = fbNetKey
-            }
-            else -> {
-                activeProvider = fallbackProvider
-                activeKey = apiKey
-            }
-        }
-
-        val primaryResult = activeProvider.fetchMatchDetails(match, activeKey)
-        val baseBundle = when (primaryResult) {
-            is FootballApiResult.Success -> primaryResult.data
-            is FootballApiResult.MissingApiKey -> return Result.failure(IllegalStateException("API key required"))
-            is FootballApiResult.Error -> {
-                val secondaryFallback = if (activeProvider !== fallbackProvider) {
-                    fallbackProvider.fetchMatchDetails(match, apiKey)
-                } else {
-                    null
-                }
-                if (secondaryFallback is FootballApiResult.Success) {
-                    secondaryFallback.data
-                } else {
-                    return Result.failure(IllegalStateException(primaryResult.message))
-                }
-            }
-        }
-
-        val merged = coroutineScope {
-            val needConfirmedHome = baseBundle.homeLineup?.confirmationStatus != LineupConfirmationStatus.CONFIRMED ||
-                baseBundle.homeLineup?.starters.isNullOrEmpty()
-            val needConfirmedAway = baseBundle.awayLineup?.confirmationStatus != LineupConfirmationStatus.CONFIRMED ||
-                baseBundle.awayLineup?.starters.isNullOrEmpty()
-
-            val smDef = if ((needConfirmedHome || needConfirmedAway) && smToken.isNotBlank()) {
-                async(Dispatchers.IO) {
-                    runCatching {
-                        sportmonksProvider.fetchMatchDetailsByTeams(match, smToken)
-                    }.getOrNull()
-                }
-            } else null
-
-            val fdDef = if (fdOrgKey.isNotBlank() &&
-                activeProvider !== footballDataOrgProvider &&
-                (baseBundle.overallStandings.isEmpty() || baseBundle.headToHead == null || baseBundle.roundLabel.isNullOrBlank())
-            ) {
-                async(Dispatchers.IO) {
-                    runCatching {
-                        footballDataOrgProvider.fetchMatchDetails(match, fdOrgKey)
-                    }.getOrNull()
-                }
-            } else null
-
-            // Open Matchday CSV gives historical match stats/round only — SUPPORTS_LINEUPS is false
-            val omdDef = if (match.status == MatchStatus.FINISHED &&
-                !OpenMatchdayProvider.SUPPORTS_LINEUPS &&
-                (baseBundle.stats.isEmpty() || baseBundle.roundLabel.isNullOrBlank())
-            ) {
-                async(Dispatchers.IO) {
-                    runCatching { openMatchdayProvider.findMatchStatsAndRound(match) }.getOrNull()
-                }
-            } else null
-
-            var acc = baseBundle
-            val providersUsed = acc.dataProviders.toMutableList()
-
-            val smRes = smDef?.await()
-            if (smRes is FootballApiResult.Success) {
-                val b = smRes.data
-                val nextHome = chooseHigherPriorityLineup(acc.homeLineup, b.homeLineup)
-                val nextAway = chooseHigherPriorityLineup(acc.awayLineup, b.awayLineup)
-                acc = acc.copy(
-                    homeLineup = nextHome,
-                    awayLineup = nextAway,
-                    venue = acc.venue ?: b.venue
-                )
-                providersUsed.addAll(b.dataProviders)
-            }
-
-            val fdRes = fdDef?.await()
-            if (fdRes is FootballApiResult.Success) {
-                val b = fdRes.data
-                acc = acc.copy(
-                    roundLabel = acc.roundLabel ?: b.roundLabel,
-                    overallStandings = acc.overallStandings.ifEmpty { b.overallStandings },
-                    headToHead = acc.headToHead ?: b.headToHead,
-                    venue = acc.venue ?: b.venue,
-                    topScorers = acc.topScorers.ifEmpty { b.topScorers }
-                )
-                providersUsed.addAll(b.dataProviders)
-            }
-
-            val omdRec = omdDef?.await()
-            if (omdRec != null) {
-                acc = acc.copy(
-                    roundLabel = acc.roundLabel ?: omdRec.matchday?.let { "Matchday $it" },
-                    stats = acc.stats.ifEmpty { omdRec.stats }
-                )
-                providersUsed.add("Open Matchday")
-            }
-
-            acc.copy(dataProviders = providersUsed.distinct())
-        }
-
-        quotaManager.cacheMatchDetailIfStable(match, merged)
-        return Result.success(merged)
+        return CompetitionOverviewBundle(
+            category = category,
+            competitionName = catalogItem?.name ?: standingsRes.leagueName ?: category.displayName,
+            logoUrl = catalogItem?.logoUrl ?: cachedMatches.firstNotNullOfOrNull { it.competitionLogoUrl },
+            standings = standingsRes.rows,
+            topScorers = emptyList(),
+            topAssists = emptyList(),
+            upcomingMatches = cachedMatches,
+            leagueSlug = slug,
+            lastSyncedAt = standingsRes.lastSyncedAt ?: catalogItem?.lastSyncedAt,
+            availabilityNote = "League-wide top scorers & assist leaderboards are not exposed by livescoreFootball."
+        )
     }
 
-    private fun chooseHigherPriorityLineup(
-        current: TeamLineup?,
-        candidate: TeamLineup?
-    ): TeamLineup? {
-        if (candidate == null || candidate.starters.isEmpty()) return current
-        if (current == null || current.starters.isEmpty()) return candidate
-        fun rank(status: LineupConfirmationStatus): Int = when (status) {
-            LineupConfirmationStatus.CONFIRMED -> 3
-            LineupConfirmationStatus.HISTORICAL_REFERENCE -> 2
-            LineupConfirmationStatus.PROBABLE -> 1
-            LineupConfirmationStatus.UNAVAILABLE -> 0
+    suspend fun fetchClubOverview(
+        category: CompetitionCategory,
+        teamId: Int,
+        teamName: String,
+        teamLogoUrl: String?
+    ): ClubOverviewBundle {
+        val (start, end) = fullTwoMonthBounds()
+        val allCached = fixtureDao.observeFixturesInDateRange(start, end).first().map { it.toDomain() }
+        val clubMatches = allCached.filter {
+            it.homeTeam.id == teamId || it.awayTeam.id == teamId ||
+                it.homeTeam.name.equals(teamName, ignoreCase = true) ||
+                it.awayTeam.name.equals(teamName, ignoreCase = true)
+        }.sortedBy { it.kickoffEpochSeconds }
+
+        val inferredSlug = clubMatches.firstNotNullOfOrNull { it.resolvedLeagueSlug() }
+            ?: resolveLeagueSlugForCategory(category)
+
+        if (inferredSlug != null && teamId > 0) {
+            fetchClubOverviewCached(
+                leagueSlug = inferredSlug,
+                category = category,
+                teamId = teamId,
+                teamName = teamName,
+                teamLogoUrl = teamLogoUrl,
+                upcomingMatches = clubMatches
+            )?.let { return it }
         }
-        return if (rank(candidate.confirmationStatus) > rank(current.confirmationStatus)) {
-            candidate
+
+        // Fallback: try finding club by name inside league's /clubs directory
+        if (inferredSlug != null && teamName.isNotBlank()) {
+            val clubs = fetchClubsListCached(inferredSlug)
+            val matchedClub = clubs.firstOrNull {
+                it.name.equals(teamName, ignoreCase = true) ||
+                    it.shortName.equals(teamName, ignoreCase = true)
+            }
+            if (matchedClub != null) {
+                fetchClubOverviewCached(
+                    leagueSlug = inferredSlug,
+                    category = category,
+                    teamId = matchedClub.id,
+                    teamName = teamName,
+                    teamLogoUrl = teamLogoUrl ?: matchedClub.logoUrl,
+                    upcomingMatches = clubMatches
+                )?.let { return it }
+            }
+        }
+
+        return ClubOverviewBundle(
+            teamId = teamId,
+            teamName = teamName,
+            teamLogoUrl = teamLogoUrl,
+            competitionCategory = category,
+            competitionName = category.displayName,
+            upcomingMatches = clubMatches
+        )
+    }
+
+    suspend fun clearCachedFixtures() {
+        lastLiveRefreshMs = 0L
+        lastUpcomingMonthRefreshMs = 0L
+        lastDateRefreshMs.clear()
+        fixtureDao.clearAllFixtures()
+        footballCacheDao.clearAll()
+    }
+
+    private suspend fun fetchStandingsCached(
+        leagueSlug: String,
+        forceRefresh: Boolean
+    ): LivescoreStandingsResult {
+        return coalesce("standings_${leagueSlug}_$forceRefresh") {
+            val now = clockMs()
+            val cacheKey = "standings_$leagueSlug"
+            val cached = footballCacheDao.getPayload(cacheKey)
+            if (!forceRefresh && cached != null && cached.expiresAtMs > now) {
+                return@coalesce provider.parseStandingsJson(cached.jsonPayload)
+            }
+            if (isRateLimitedNow(now)) {
+                return@coalesce cached?.let { provider.parseStandingsJson(it.jsonPayload) }
+                    ?: LivescoreStandingsResult(emptyList())
+            }
+
+            when (val res = provider.fetchStandings(leagueSlug)) {
+                is FootballApiResult.Success -> {
+                    recordRateLimit(res.data.rateLimit)
+                    val ttl = computeTtlMs(res.data.rateLimit.cacheControlMaxAgeSeconds, STANDINGS_TTL_MS)
+                    footballCacheDao.upsertPayload(
+                        CachedFootballPayloadEntity(
+                            cacheKey = cacheKey,
+                            payloadType = "STANDINGS",
+                            jsonPayload = res.data.rawJson,
+                            lastSyncedAt = res.data.lastSyncedAt,
+                            fetchedAtMs = now,
+                            expiresAtMs = now + ttl
+                        )
+                    )
+                    res.data.data
+                }
+                is FootballApiResult.Error -> {
+                    handleApiError(res)
+                    cached?.let { provider.parseStandingsJson(it.jsonPayload) }
+                        ?: LivescoreStandingsResult(emptyList())
+                }
+                is FootballApiResult.MissingApiKey -> LivescoreStandingsResult(emptyList())
+            }
+        }
+    }
+
+    private suspend fun fetchClubsListCached(leagueSlug: String): List<LivescoreClubSummaryItem> {
+        return coalesce("clubs_list_$leagueSlug") {
+            val now = clockMs()
+            val cacheKey = "clubs_list_$leagueSlug"
+            val cached = footballCacheDao.getPayload(cacheKey)
+            if (cached != null && cached.expiresAtMs > now) {
+                return@coalesce provider.parseClubsJson(cached.jsonPayload)
+            }
+            if (isRateLimitedNow(now)) {
+                return@coalesce cached?.let { provider.parseClubsJson(it.jsonPayload) }.orEmpty()
+            }
+            when (val res = provider.fetchClubs(leagueSlug)) {
+                is FootballApiResult.Success -> {
+                    recordRateLimit(res.data.rateLimit)
+                    footballCacheDao.upsertPayload(
+                        CachedFootballPayloadEntity(
+                            cacheKey = cacheKey,
+                            payloadType = "CLUBS_LIST",
+                            jsonPayload = res.data.rawJson,
+                            fetchedAtMs = now,
+                            expiresAtMs = now + CLUB_TTL_MS
+                        )
+                    )
+                    res.data.data
+                }
+                is FootballApiResult.Error -> {
+                    handleApiError(res)
+                    cached?.let { provider.parseClubsJson(it.jsonPayload) }.orEmpty()
+                }
+                is FootballApiResult.MissingApiKey -> emptyList()
+            }
+        }
+    }
+
+    private suspend fun fetchClubOverviewCached(
+        leagueSlug: String,
+        category: CompetitionCategory,
+        teamId: Int,
+        teamName: String,
+        teamLogoUrl: String?,
+        upcomingMatches: List<FootballMatch>
+    ): ClubOverviewBundle? {
+        val rawBundle = coalesce("club_${leagueSlug}_$teamId") {
+            val now = clockMs()
+            val cacheKey = "club_${leagueSlug}_$teamId"
+            val cached = footballCacheDao.getPayload(cacheKey)
+            if (cached != null && cached.expiresAtMs > now) {
+                return@coalesce provider.parseClubDetailJson(
+                    rawJson = cached.jsonPayload,
+                    category = category,
+                    fallbackTeamId = teamId,
+                    fallbackTeamName = teamName,
+                    fallbackTeamLogoUrl = teamLogoUrl,
+                    upcomingMatches = upcomingMatches
+                )
+            }
+            if (isRateLimitedNow(now)) {
+                return@coalesce cached?.let {
+                    provider.parseClubDetailJson(
+                        rawJson = it.jsonPayload,
+                        category = category,
+                        fallbackTeamId = teamId,
+                        fallbackTeamName = teamName,
+                        fallbackTeamLogoUrl = teamLogoUrl,
+                        upcomingMatches = upcomingMatches
+                    )
+                }
+            }
+
+            when (val res = provider.fetchClubDetail(leagueSlug, teamId, category, teamName, teamLogoUrl, upcomingMatches)) {
+                is FootballApiResult.Success -> {
+                    recordRateLimit(res.data.rateLimit)
+                    footballCacheDao.upsertPayload(
+                        CachedFootballPayloadEntity(
+                            cacheKey = cacheKey,
+                            payloadType = "CLUB_DETAIL",
+                            jsonPayload = res.data.rawJson,
+                            lastSyncedAt = res.data.lastSyncedAt,
+                            fetchedAtMs = now,
+                            expiresAtMs = now + CLUB_TTL_MS
+                        )
+                    )
+                    res.data.data
+                }
+                is FootballApiResult.Error -> {
+                    handleApiError(res)
+                    cached?.let {
+                        provider.parseClubDetailJson(
+                            rawJson = it.jsonPayload,
+                            category = category,
+                            fallbackTeamId = teamId,
+                            fallbackTeamName = teamName,
+                            fallbackTeamLogoUrl = teamLogoUrl,
+                            upcomingMatches = upcomingMatches
+                        )
+                    }
+                }
+                is FootballApiResult.MissingApiKey -> null
+            }
+        }
+        return rawBundle?.copy(upcomingMatches = upcomingMatches)
+    }
+
+    private suspend fun resolvePrioritizedLeagueSlugs(): List<String> {
+        val favorites = runCatching { credentialVault.favoriteCompetitionsFlow.first() }.getOrDefault(emptySet())
+        val catalog = getAvailableLeagues(forceRefresh = false)
+        val activeSlugs = catalog.filter { it.active }.map { it.slug }.toSet()
+
+        val favSlugs = favorites.mapNotNull { it.defaultSlug }
+        val combined = (favSlugs + LivescoreFootballProvider.PRIORITIZED_LEAGUE_SLUGS).distinct()
+        val resolved = if (activeSlugs.isNotEmpty()) {
+            val matching = combined.filter { it in activeSlugs }
+            if (matching.isNotEmpty()) matching else catalog.filter { it.active }.map { it.slug }
         } else {
-            current
+            combined
+        }
+        return resolved.take(MAX_PRIORITIZED_LEAGUES_SYNC)
+    }
+
+    private suspend fun resolveLeagueSlugForCategory(category: CompetitionCategory): String? {
+        val catalog = getAvailableLeagues(forceRefresh = false)
+        val slug = category.defaultSlug ?: return null
+        if (catalog.isEmpty()) {
+            return if (category == CompetitionCategory.CHAMPIONS_LEAGUE || category == CompetitionCategory.EUROPA_LEAGUE) {
+                null
+            } else {
+                slug
+            }
+        }
+        return catalog.firstOrNull { it.slug.equals(slug, ignoreCase = true) && it.active }?.slug
+    }
+
+    private suspend fun resolveLeagueSlugForMatch(match: FootballMatch): String? {
+        match.leagueSlug?.takeIf { it.isNotBlank() }?.let { return it }
+        LivescoreFootballProvider.extractLeagueSlugFromMatchId(match.id)?.let { return it }
+        return resolveLeagueSlugForCategory(match.competitionCategory)
+    }
+
+    private fun isRateLimitedNow(nowMs: Long): Boolean = nowMs < rateLimitedUntilMs
+
+    private fun recordRateLimit(status: FootballRateLimitStatus) {
+        status.remaining?.let { rem ->
+            val current = _freshnessInfo.value
+            _freshnessInfo.value = current.copy(
+                rateLimitRemaining = rem,
+                rateLimitLimit = status.limit ?: current.rateLimitLimit
+            )
+            if (rem <= 2) {
+                rateLimitedUntilMs = clockMs() + 15_000L
+            }
+        }
+    }
+
+    private fun handleApiError(err: FootballApiResult.Error) {
+        if (err.isRateLimited) {
+            val backoffSec = (err.retryAfterSeconds ?: 20L).coerceIn(5L, 120L)
+            rateLimitedUntilMs = clockMs() + backoffSec * 1000L
+        }
+    }
+
+    private fun computeTtlMs(cacheControlMaxAgeSeconds: Long?, defaultTtlMs: Long): Long {
+        val ccMs = cacheControlMaxAgeSeconds?.let { it * 1000L } ?: 0L
+        return max(defaultTtlMs, ccMs)
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private suspend fun <T> coalesce(key: String, block: suspend () -> T): T {
+        var isOwner = false
+        val deferred = inFlightMutex.withLock {
+            val existing = inFlightRequests[key]
+            if (existing != null) {
+                existing as CompletableDeferred<T>
+            } else {
+                isOwner = true
+                CompletableDeferred<Any?>().also { inFlightRequests[key] = it } as CompletableDeferred<T>
+            }
+        }
+
+        if (!isOwner) {
+            return deferred.await()
+        }
+
+        return try {
+            val result = block()
+            deferred.complete(result)
+            result
+        } catch (t: Throwable) {
+            deferred.completeExceptionally(t)
+            throw t
+        } finally {
+            inFlightMutex.withLock {
+                inFlightRequests.remove(key)
+            }
         }
     }
 
@@ -558,40 +996,6 @@ class FootballRepository(
         return name.lowercase(Locale.US)
             .replace(Regex("\\b(fc|cf|sc|ac|as|afc|ssc|cd|ud|rcd|real|club)\\b"), "")
             .replace(Regex("[^a-z0-9]"), "")
-    }
-
-    suspend fun fetchCompetitionOverview(category: CompetitionCategory): CompetitionOverviewBundle {
-        val (start, end) = fullTwoMonthBounds()
-        val cachedMatches = fixtureDao.observeFixturesInDateRange(start, end).first()
-            .map { it.toDomain() }
-            .filter { category == CompetitionCategory.ALL || it.competitionCategory == category }
-            .sortedBy { it.kickoffEpochSeconds }
-        return publicEspnProvider.fetchCompetitionOverview(category, cachedMatches)
-    }
-
-    suspend fun fetchClubOverview(
-        category: CompetitionCategory,
-        teamId: Int,
-        teamName: String,
-        teamLogoUrl: String?
-    ): ClubOverviewBundle {
-        val (start, end) = fullTwoMonthBounds()
-        val clubMatches = fixtureDao.observeFixturesInDateRange(start, end).first()
-            .map { it.toDomain() }
-            .filter {
-                it.homeTeam.id == teamId || it.awayTeam.id == teamId ||
-                    it.homeTeam.name.equals(teamName, ignoreCase = true) ||
-                    it.awayTeam.name.equals(teamName, ignoreCase = true)
-            }
-            .sortedBy { it.kickoffEpochSeconds }
-        return publicEspnProvider.fetchClubOverview(category, teamId, teamName, teamLogoUrl, clubMatches)
-    }
-
-    suspend fun clearCachedFixtures() {
-        lastLiveRefreshMs = 0L
-        lastUpcomingMonthRefreshMs = 0L
-        lastDateRefreshMs.clear()
-        fixtureDao.clearAllFixtures()
     }
 
     private fun formatDateKey(cal: Calendar): String {
@@ -618,7 +1022,8 @@ class FootballRepository(
             elapsedMinutes = elapsedMinutes,
             homeScore = homeScore,
             awayScore = awayScore,
-            venueName = venueName
+            venueName = venueName,
+            leagueSlug = leagueSlug ?: LivescoreFootballProvider.extractLeagueSlugFromMatchId(id)
         )
     }
 
@@ -644,7 +1049,8 @@ class FootballRepository(
             homeScore = homeScore,
             awayScore = awayScore,
             venueName = venueName,
-            fetchedAtMs = fetchedAtMs
+            fetchedAtMs = fetchedAtMs,
+            leagueSlug = resolvedLeagueSlug()
         )
     }
 }

@@ -12,35 +12,70 @@ object LiveChannelDirectoryFilter {
     fun matchesCategory(channel: LiveChannel, selectedCategory: String): Boolean {
         return when {
             selectedCategory.equals("All", ignoreCase = true) -> true
+            selectedCategory.equals("Arabic Sports", ignoreCase = true) ->
+                channel.isArabic && (channel.isSports || channel.isFootball || ArabicSportsCatalog.isHighlightedArabicSports(channel))
+            selectedCategory.equals("International Sports", ignoreCase = true) ->
+                !channel.isArabic && (channel.isSports || channel.isFootball)
+            selectedCategory.equals("Working", ignoreCase = true) ->
+                channel.playbackStatus == ArabicSportsCatalog.STATUS_WORKING
+            selectedCategory.equals("Unavailable", ignoreCase = true) ->
+                channel.playbackStatus == ArabicSportsCatalog.STATUS_UNAVAILABLE ||
+                    channel.playbackStatus == ArabicSportsCatalog.STATUS_UNSUPPORTED ||
+                    !channel.isPlayableInApp
             selectedCategory.equals("Football", ignoreCase = true) -> channel.isFootball
             selectedCategory.equals("Sports", ignoreCase = true) -> channel.isSports || channel.isFootball
             selectedCategory.equals("Favorites", ignoreCase = true) -> channel.isFavorite
             selectedCategory.equals("Recent", ignoreCase = true) -> channel.lastWatchedAtMs > 0L
+            ArabicSportsCatalog.COUNTRY_REGION_FILTERS.any { it.equals(selectedCategory, ignoreCase = true) } ->
+                matchesRegion(channel, selectedCategory)
             else -> channel.category.equals(selectedCategory, ignoreCase = true)
         }
+    }
+
+    fun matchesRegion(channel: LiveChannel, selectedRegion: String): Boolean {
+        if (selectedRegion.isBlank() || selectedRegion.equals("All Regions", ignoreCase = true)) return true
+        val bucket = ArabicSportsCatalog.countryRegionBucket(channel.countryCode, channel.isArabic)
+        return bucket.equals(selectedRegion, ignoreCase = true) ||
+            channel.countryName?.equals(selectedRegion, ignoreCase = true) == true
+    }
+
+    fun matchesLanguage(channel: LiveChannel, selectedLanguage: String): Boolean {
+        if (selectedLanguage.isBlank() || selectedLanguage.equals("All Languages", ignoreCase = true)) return true
+        if (selectedLanguage.equals("Arabic", ignoreCase = true)) {
+            return channel.isArabic ||
+                channel.languageCode.equals("ara", ignoreCase = true) ||
+                channel.languageName.equals("Arabic", ignoreCase = true)
+        }
+        return channel.languageName.equals(selectedLanguage, ignoreCase = true) ||
+            channel.languageCode.equals(selectedLanguage, ignoreCase = true)
     }
 
     fun selectDisplayedChannels(
         allChannels: List<LiveChannel>,
         selectedCategory: String,
         searchQuery: String,
+        selectedRegion: String = "All Regions",
+        selectedLanguage: String = "All Languages",
         featuredLimit: Int = FEATURED_CHANNEL_DISPLAY_LIMIT,
         searchLimit: Int = SEARCH_CHANNEL_DISPLAY_LIMIT
     ): List<LiveChannel> {
         if (allChannels.isEmpty()) return emptyList()
         val q = searchQuery.trim().lowercase(Locale.US)
+        val allowNonPlayableByDefault = selectedCategory.equals("Unavailable", ignoreCase = true) ||
+            selectedCategory.equals("Favorites", ignoreCase = true) ||
+            selectedCategory.equals("Recent", ignoreCase = true)
 
         if (q.isEmpty()) {
             if (selectedCategory.equals("Recent", ignoreCase = true)) {
                 return allChannels.asSequence()
-                    .filter { it.lastWatchedAtMs > 0L }
+                    .filter { it.lastWatchedAtMs > 0L && matchesRegion(it, selectedRegion) && matchesLanguage(it, selectedLanguage) }
                     .sortedByDescending { it.lastWatchedAtMs }
                     .take(featuredLimit)
                     .toList()
             }
             if (selectedCategory.equals("Favorites", ignoreCase = true)) {
                 return allChannels.asSequence()
-                    .filter { it.isFavorite }
+                    .filter { it.isFavorite && matchesRegion(it, selectedRegion) && matchesLanguage(it, selectedLanguage) }
                     .sortedBy { it.name }
                     .take(searchLimit)
                     .toList()
@@ -49,13 +84,17 @@ object LiveChannelDirectoryFilter {
             val scored = ArrayList<Pair<Int, LiveChannel>>(minOf(allChannels.size, 256))
             for (ch in allChannels) {
                 if (!matchesCategory(ch, selectedCategory)) continue
+                if (!matchesRegion(ch, selectedRegion)) continue
+                if (!matchesLanguage(ch, selectedLanguage)) continue
+                if (!allowNonPlayableByDefault && ch.playbackStatus == ArabicSportsCatalog.STATUS_UNSUPPORTED) continue
                 scored.add(featuredTier(ch) to ch)
             }
             if (scored.isEmpty()) return emptyList()
 
             scored.sortWith(
                 compareBy<Pair<Int, LiveChannel>> { it.first }
-                    .thenBy { it.second.streamUrl.startsWith("official://") }
+                    .thenBy { !it.second.isPlayableInApp }
+                    .thenByDescending { it.second.playbackStatus == ArabicSportsCatalog.STATUS_WORKING }
                     .thenBy { it.second.logoUrl.isNullOrBlank() }
                     .thenBy { it.second.name }
             )
@@ -66,13 +105,24 @@ object LiveChannelDirectoryFilter {
         val spacedQ = " $q"
         for (ch in allChannels) {
             if (!matchesCategory(ch, selectedCategory)) continue
+            if (!matchesRegion(ch, selectedRegion)) continue
+            if (!matchesLanguage(ch, selectedLanguage)) continue
+            if (!allowNonPlayableByDefault && ch.playbackStatus == ArabicSportsCatalog.STATUS_UNSUPPORTED) continue
+
             val nameLower = ch.name.lowercase(Locale.US)
+            val origLower = ch.originalName?.lowercase(Locale.US).orEmpty()
+            val countryLower = ch.countryName?.lowercase(Locale.US).orEmpty()
+            val langLower = ch.languageName?.lowercase(Locale.US).orEmpty()
+
             val rank = when {
-                nameLower == q -> 0
-                nameLower.startsWith(q) -> 1
-                nameLower.contains(spacedQ) -> 2
-                nameLower.contains(q) -> 3
-                ch.category.lowercase(Locale.US).contains(q) -> 4
+                nameLower == q || origLower == q -> 0
+                nameLower.startsWith(q) || origLower.startsWith(q) -> 1
+                nameLower.contains(spacedQ) || origLower.contains(spacedQ) -> 2
+                nameLower.contains(q) || origLower.contains(q) -> 3
+                ch.category.lowercase(Locale.US).contains(q) ||
+                    countryLower.contains(q) ||
+                    langLower.contains(q) ||
+                    ch.sourceRepo.lowercase(Locale.US).contains(q) -> 4
                 else -> continue
             }
             matches.add(rank to ch)
@@ -82,8 +132,9 @@ object LiveChannelDirectoryFilter {
         matches.sortWith(
             compareBy<Pair<Int, LiveChannel>> { it.first }
                 .thenByDescending { it.second.isFavorite }
+                .thenByDescending { it.second.playbackStatus == ArabicSportsCatalog.STATUS_WORKING }
+                .thenBy { !it.second.isPlayableInApp }
                 .thenBy { it.second.logoUrl.isNullOrBlank() }
-                .thenBy { it.second.streamUrl.startsWith("official://") }
                 .thenBy { it.second.name }
         )
         return matches.asSequence().take(searchLimit).map { it.second }.toList()
@@ -124,10 +175,13 @@ object LiveChannelDirectoryFilter {
     private fun featuredTier(ch: LiveChannel): Int {
         if (ch.isFavorite) return -100
         if (ch.lastWatchedAtMs > 0L) return -50
+        if (ch.playbackStatus == ArabicSportsCatalog.STATUS_UNAVAILABLE) return 200
+        if (ch.playbackStatus == ArabicSportsCatalog.STATUS_WORKING && ArabicSportsCatalog.isHighlightedArabicSports(ch)) return 5
         if (ArabicSportsCatalog.isArabicBeinChannel(ch)) return 10
         if (ArabicSportsCatalog.isHighlightedArabicSports(ch)) return 20
         if (ArabicSportsCatalog.isFamousNonSportsChannel(ch.name, ch.tvgId, ch.category)) return 30
         val hasLogo = !ch.logoUrl.isNullOrBlank()
+        if (ch.isArabic && (ch.isFootball || ch.isSports)) return 35
         if (ch.isFootball && hasLogo) return 40
         if (ch.isSports && hasLogo) return 50
         if (hasLogo) return 60

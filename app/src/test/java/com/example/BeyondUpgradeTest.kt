@@ -11,17 +11,11 @@ import com.example.data.download.DownloadForegroundService
 import com.example.data.download.RealDownloadManager
 import com.example.data.local.AppDatabase
 import com.example.live.data.api.ArabicSportsCatalog
-import com.example.live.data.api.FootballApiResult
-import com.example.live.data.api.FootballDataProvider
+import com.example.live.data.api.LivescoreFootballProvider
 import com.example.live.data.api.PublicIptvOrgProvider
 import com.example.live.data.database.LiveCredentialVault
 import com.example.live.data.database.LiveDatabase
-import com.example.live.data.models.CompetitionCategory
-import com.example.live.data.models.FootballMatch
 import com.example.live.data.models.MatchDateFilter
-import com.example.live.data.models.MatchDetailBundle
-import com.example.live.data.models.MatchStatus
-import com.example.live.data.models.TeamInfo
 import com.example.live.data.repositories.FootballRepository
 import com.example.widget.BeyondAppWidgetProvider
 import kotlinx.coroutines.flow.first
@@ -211,69 +205,78 @@ class BeyondUpgradeTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val db = LiveDatabase.getInstance(context)
         val vault = LiveCredentialVault(context)
-        val todayKey = FootballRepository(db.fixtureDao(), vault, object : FootballDataProvider {
-            override suspend fun fetchFixturesByDate(dateIso: String, timezoneId: String, apiKey: String) =
-                FootballApiResult.Success(emptyList<FootballMatch>())
-            override suspend fun fetchLiveFixtures(timezoneId: String, apiKey: String) =
-                FootballApiResult.Success(emptyList<FootballMatch>())
-            override suspend fun fetchMatchDetails(match: FootballMatch, apiKey: String) =
-                FootballApiResult.Error("none")
-        }).dateKeyFor(MatchDateFilter.TODAY)
 
-        val stubProvider = object : FootballDataProvider {
-            override suspend fun fetchFixturesByDate(dateIso: String, timezoneId: String, apiKey: String) =
-                FootballApiResult.Success(
-                    listOf(
-                        FootballMatch(
-                            id = "espn_eng.1_9001",
-                            competitionId = 39,
-                            competitionName = "Premier League",
-                            competitionCategory = CompetitionCategory.PREMIER_LEAGUE,
-                            homeTeam = TeamInfo(1, "Arsenal"),
-                            awayTeam = TeamInfo(2, "Liverpool"),
-                            kickoffEpochSeconds = System.currentTimeMillis() / 1000L,
-                            dateKey = dateIso,
-                            status = MatchStatus.LIVE,
-                            statusShort = "54'",
-                            elapsedMinutes = 54,
-                            homeScore = 1,
-                            awayScore = 1
-                        )
-                    )
-                )
+        val server = java.net.ServerSocket(0, 8, java.net.InetAddress.getByName("127.0.0.1"))
+        val port = server.localPort
+        val todayIso = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }.format(java.util.Date())
+        val serverThread = Thread {
+            while (!server.isClosed) {
+                val sock = try {
+                    server.accept()
+                } catch (_: Exception) {
+                    break
+                }
+                Thread {
+                    sock.use { s ->
+                        val reader = s.getInputStream().bufferedReader()
+                        val reqLine = reader.readLine() ?: return@use
+                        while (true) {
+                            val line = reader.readLine()
+                            if (line.isNullOrEmpty()) break
+                        }
+                        val path = reqLine.split(" ").getOrNull(1).orEmpty().substringBefore('?')
+                        val json = when {
+                            path == "/get/soccer/meta" -> """
+                                {"service":{"name":"livescoreFootball","upstreamCallsDuringRequest":false},"coverage":{"competitions":1,"activeClubCompetitions":1,"activeInternationalCompetitions":0,"matches":1}}
+                            """.trimIndent()
+                            path == "/get/soccer/leagues" -> """
+                                {"leagues":[{"slug":"eng.1","id":"39","name":"Premier League","country":"England","kind":"club","active":true}]}
+                            """.trimIndent()
+                            path == "/get/soccer/eng.1/scoreboard" || path == "/get/soccer/eng.1/fixtures" -> """
+                                {
+                                  "league":{"id":"39","name":"Premier League","slug":"eng.1"},
+                                  "events":[{
+                                    "id":"9001",
+                                    "date":"$todayIso",
+                                    "status":{"state":"in","shortDetail":"54'","clock":3240,"completed":false},
+                                    "competitors":[
+                                      {"homeAway":"home","score":"1","team":{"id":"1","displayName":"Arsenal"}},
+                                      {"homeAway":"away","score":"1","team":{"id":"2","displayName":"Liverpool"}}
+                                    ]
+                                  }]
+                                }
+                            """.trimIndent()
+                            else -> """{"events":[]}"""
+                        }
+                        val bytes = json.toByteArray(Charsets.UTF_8)
+                        val out = s.getOutputStream()
+                        out.write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray())
+                        out.write(bytes)
+                        out.flush()
+                    }
+                }.start()
+            }
+        }.apply { isDaemon = true; start() }
 
-            override suspend fun fetchLiveFixtures(timezoneId: String, apiKey: String) =
-                FootballApiResult.Success(
-                    listOf(
-                        FootballMatch(
-                            id = "espn_eng.1_9001",
-                            competitionId = 39,
-                            competitionName = "Premier League",
-                            competitionCategory = CompetitionCategory.PREMIER_LEAGUE,
-                            homeTeam = TeamInfo(1, "Arsenal"),
-                            awayTeam = TeamInfo(2, "Liverpool"),
-                            kickoffEpochSeconds = System.currentTimeMillis() / 1000L,
-                            dateKey = todayKey,
-                            status = MatchStatus.LIVE,
-                            statusShort = "54'",
-                            elapsedMinutes = 54,
-                            homeScore = 1,
-                            awayScore = 1
-                        )
-                    )
-                )
+        try {
+            val repo = FootballRepository(
+                fixtureDao = db.fixtureDao(),
+                footballCacheDao = db.footballCacheDao(),
+                credentialVault = vault,
+                provider = LivescoreFootballProvider(baseUrl = "http://127.0.0.1:$port")
+            )
+            repo.clearCachedFixtures()
+            repo.refreshFixturesForDate(MatchDateFilter.TODAY, forceRefresh = true)
+            repo.refreshLiveFixtures(forceRefresh = true)
 
-            override suspend fun fetchMatchDetails(match: FootballMatch, apiKey: String): FootballApiResult<MatchDetailBundle> =
-                FootballApiResult.Error("unused")
+            val liveList = repo.observeLiveFixtures().first()
+            assertEquals(1, liveList.size)
+            assertEquals("Arsenal", liveList.first().homeTeam.name)
+        } finally {
+            server.close()
+            serverThread.interrupt()
         }
-
-        val repo = FootballRepository(db.fixtureDao(), vault, stubProvider, stubProvider)
-        repo.clearCachedFixtures()
-        repo.refreshFixturesForDate(MatchDateFilter.TODAY, forceRefresh = false)
-        repo.refreshLiveFixtures(forceRefresh = false)
-
-        val liveList = repo.observeLiveFixtures().first()
-        assertEquals(1, liveList.size)
-        assertEquals("Arsenal", liveList.first().homeTeam.name)
     }
 }

@@ -27,6 +27,7 @@ import com.example.live.data.database.EpgProgrammeEntity
 import com.example.live.data.database.LiveCredentialVault
 import com.example.live.data.database.LiveDatabase
 import com.example.live.data.database.UnifiedChannelEntity
+import com.example.live.data.models.FootballFreshnessInfo
 import com.example.live.data.models.LivePlaybackPreferences
 import com.example.live.ui.LiveViewModel
 import com.example.live.ui.screens.LiveSettingsScreen
@@ -158,9 +159,8 @@ class StartupStabilityTest {
     }
 
     @Test
-    fun `live settings optional provider key dialogs open and save tokens cleanly`() {
-        var savedSportmonks: String? = null
-        var savedFootballApiNet: String? = null
+    fun `live settings displays livescoreFootball freshness status card and triggers manual sync`() {
+        var syncTriggered = false
 
         composeRule.setContent {
             BeyondSpoiledTheme {
@@ -169,9 +169,7 @@ class StartupStabilityTest {
                     channels = emptyList(),
                     mappings = emptyList(),
                     preferences = LivePlaybackPreferences(),
-                    hasFootballApiKey = false,
                     isBusy = false,
-                    onSaveFootballApiKey = {},
                     onAddM3uUrl = { _, _, _, _ -> },
                     onImportLocalM3u = { _, _ -> },
                     onAddXtream = { _, _, _, _ -> },
@@ -186,28 +184,27 @@ class StartupStabilityTest {
                     onUpdatePreferences = { _, _, _, _ -> },
                     onRefreshAll = {},
                     onClearCaches = {},
-                    onSaveSportmonksToken = { savedSportmonks = it },
-                    onSaveFootballApiNetKey = { savedFootballApiNet = it },
+                    footballFreshnessInfo = FootballFreshnessInfo(
+                        lastSuccessfulSyncAt = "2026-12-03T01:15:00Z",
+                        activeClubCompetitions = 35,
+                        activeInternationalCompetitions = 0,
+                        matchesCount = 4120,
+                        rateLimitRemaining = 118,
+                        rateLimitLimit = 120
+                    ),
+                    onSyncFootballDataNow = { syncTriggered = true },
                     onBack = {}
                 )
             }
         }
 
         composeRule.onNodeWithTag("live_settings_list")
-            .performScrollToNode(hasTestTag("settings_sportmonks_token_button"))
-        composeRule.onNodeWithTag("settings_sportmonks_token_button").performClick()
-        composeRule.onNodeWithText("Sportmonks v3 API Token").assertIsDisplayed()
-        composeRule.onNodeWithText("api_token").performTextInput("sm_tok_123")
-        composeRule.onNodeWithText("Save").performClick()
-        assertEquals("sm_tok_123", savedSportmonks)
-
-        composeRule.onNodeWithTag("live_settings_list")
-            .performScrollToNode(hasTestTag("settings_football_api_net_button"))
-        composeRule.onNodeWithTag("settings_football_api_net_button").performClick()
-        composeRule.onNodeWithText("FootballAPI.net API Key").assertIsDisplayed()
-        composeRule.onNodeWithText("API Key").performTextInput("fan_key_456")
-        composeRule.onNodeWithText("Save").performClick()
-        assertEquals("fan_key_456", savedFootballApiNet)
+            .performScrollToNode(hasTestTag("settings_football_source_card"))
+        composeRule.onNodeWithTag("settings_football_source_card").assertIsDisplayed()
+        composeRule.onNodeWithText("livescoreFootball Snapshot API (worldcup26.ir)").assertIsDisplayed()
+        composeRule.onNodeWithText("2026-12-03T01:15:00Z", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_football_source_card").performClick()
+        assertTrue(syncTriggered)
     }
 
     @Test

@@ -16,14 +16,35 @@ data class LiveProviderEntity(
     val lastError: String? = null
 )
 
-@Entity(tableName = "live_channels")
+@Entity(
+    tableName = "live_channels",
+    indices = [
+        Index(value = ["providerId"]),
+        Index(value = ["countryCode"]),
+        Index(value = ["languageCode"]),
+        Index(value = ["playbackStatus"]),
+        Index(value = ["isArabic"])
+    ]
+)
 data class LiveChannelEntity(
     @PrimaryKey val id: String,
     val providerId: String,
     val name: String,
+    val originalName: String? = null,
     val logoUrl: String? = null,
     val streamUrl: String,
     val category: String = "General",
+    val countryCode: String? = null,
+    val countryName: String? = null,
+    val languageCode: String? = null,
+    val languageName: String? = null,
+    val streamFormat: String = "HLS",
+    val sourceRepo: String = "Manual",
+    val verifiedCompetitions: String? = null,
+    val playbackStatus: String = "UNVERIFIED",
+    val lastHealthCheckMs: Long = 0L,
+    val latencyMs: Long = 0L,
+    val isArabic: Boolean = false,
     val tvgId: String? = null,
     val isSports: Boolean = false,
     val isFootball: Boolean = false,
@@ -32,6 +53,22 @@ data class LiveChannelEntity(
     val referer: String? = null,
     val headersJson: String? = null,
     val lastWatchedAtMs: Long = 0L
+)
+
+@Entity(tableName = "repo_sync_diagnostics")
+data class RepoSyncDiagnosticEntity(
+    @PrimaryKey val repoId: String,
+    val repoLabel: String,
+    val endpointsCsv: String = "",
+    val status: String = "OK",
+    val discoveredCount: Int = 0,
+    val arabicCount: Int = 0,
+    val sportsCount: Int = 0,
+    val workingCount: Int = 0,
+    val unavailableCount: Int = 0,
+    val unsupportedCount: Int = 0,
+    val errorMessage: String? = null,
+    val lastSyncedMs: Long = 0L
 )
 
 @Entity(tableName = "channel_mappings")
@@ -73,7 +110,24 @@ data class CachedFixtureEntity(
     val homeScore: Int?,
     val awayScore: Int?,
     val venueName: String?,
-    val fetchedAtMs: Long
+    val fetchedAtMs: Long,
+    val leagueSlug: String? = null
+)
+
+@Entity(
+    tableName = "football_api_cache",
+    indices = [
+        Index(value = ["payloadType"]),
+        Index(value = ["expiresAtMs"])
+    ]
+)
+data class CachedFootballPayloadEntity(
+    @PrimaryKey val cacheKey: String,
+    val payloadType: String,
+    val jsonPayload: String,
+    val lastSyncedAt: String? = null,
+    val fetchedAtMs: Long,
+    val expiresAtMs: Long
 )
 
 @Entity(
@@ -143,7 +197,7 @@ data class ChannelSourceEntity(
     val channelName: String,
     val streamUrl: String,
     val sourceRepo: String,
-    val sourceType: String, // HLS, DASH, TS, OFFICIAL_LINK
+    val sourceType: String, // HLS, DASH, TS, OFFICIAL_LINK, UNSUPPORTED
     val userAgent: String? = null,
     val referer: String? = null,
     val validationStatus: String = "UNVERIFIED",
@@ -174,4 +228,3 @@ data class EpgProgrammeEntity(
     val isFootballMatch: Boolean = false,
     val iconUrl: String? = null
 )
-

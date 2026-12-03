@@ -1,8 +1,10 @@
 package com.example.live.ui.components
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -55,9 +58,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.example.live.data.api.ArabicSportsCatalog
+import com.example.live.data.database.ChannelSourceEntity
 import com.example.live.data.models.CompetitionCategory
 import com.example.live.data.models.LiveChannel
 import com.example.live.data.models.MatchStatus
+import com.example.live.data.repositories.NowNextEpg
 import com.example.live.domain.models.MatchWithChannels
 import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.ButtonDarkGray
@@ -193,15 +199,18 @@ fun LiveChannelCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LiveChannelGridButton(
     channel: LiveChannel,
     onClick: () -> Unit,
     onToggleFavorite: () -> Unit,
+    nowNextEpg: NowNextEpg? = null,
+    onLongClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val monogram = remember(channel.name) {
-        com.example.live.data.api.ArabicSportsCatalog.buildChannelMonogram(channel.name)
+        ArabicSportsCatalog.buildChannelMonogram(channel.name)
     }
     val context = androidx.compose.ui.platform.LocalContext.current
     val logoRequest = remember(channel.logoUrl, context) {
@@ -213,14 +222,33 @@ fun LiveChannelGridButton(
                 .build()
         }
     }
+    val isWorking = channel.playbackStatus == ArabicSportsCatalog.STATUS_WORKING
+    val isUnavailable = channel.playbackStatus == ArabicSportsCatalog.STATUS_UNAVAILABLE ||
+        channel.playbackStatus == ArabicSportsCatalog.STATUS_UNSUPPORTED ||
+        !channel.isPlayableInApp
+    val verifiedComp = channel.verifiedCompetitions?.takeIf { it.isNotBlank() }
+        ?: nowNextEpg?.verifiedCompetitions?.takeIf { it.isNotBlank() }
+    val subtitleText = remember(channel.countryCode, channel.streamFormat, nowNextEpg?.nowPlaying?.title, verifiedComp) {
+        when {
+            !verifiedComp.isNullOrBlank() -> verifiedComp
+            !nowNextEpg?.nowPlaying?.title.isNullOrBlank() -> nowNextEpg!!.nowPlaying!!.title
+            else -> listOfNotNull(
+                channel.countryCode?.takeIf { it.isNotBlank() },
+                channel.streamFormat.takeIf { it.isNotBlank() && it != "OFFICIAL_LINK" }
+            ).joinToString(" · ")
+        }
+    }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .height(126.dp)
+            .height(if (subtitleText.isNotBlank()) 136.dp else 126.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(if (channel.isFavorite) Color(0xFF232329) else SurfaceCard)
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
             .padding(10.dp)
             .testTag("live_channel_card_${channel.id}"),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -254,6 +282,34 @@ fun LiveChannelGridButton(
                 )
             }
 
+            if (isWorking) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(7.dp)
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF4ADE80))
+                )
+            } else if (isUnavailable) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(5.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(Color(0xCC141418))
+                        .padding(horizontal = 5.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = "Unavailable",
+                        color = Color(0xFFA1A1AA),
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
+            }
+
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
@@ -273,11 +329,11 @@ fun LiveChannelGridButton(
             }
         }
 
-        Spacer(modifier = Modifier.height(7.dp))
+        Spacer(modifier = Modifier.height(6.dp))
 
         Text(
             text = channel.name,
-            color = TextPrimary,
+            color = if (isUnavailable) Color(0xFFA1A1AA) else TextPrimary,
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
             textAlign = TextAlign.Center,
@@ -285,7 +341,249 @@ fun LiveChannelGridButton(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.fillMaxWidth()
         )
+
+        if (subtitleText.isNotBlank()) {
+            Text(
+                text = subtitleText,
+                color = TextSecondary,
+                fontSize = 10.sp,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
     }
+}
+
+@Composable
+fun ChannelDetailsSheetDialog(
+    channel: LiveChannel,
+    nowNextEpg: NowNextEpg?,
+    alternateSources: List<ChannelSourceEntity>,
+    onPlayPrimary: () -> Unit,
+    onPlayMirror: (ChannelSourceEntity) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val playableMirrors = remember(alternateSources) {
+        alternateSources.filter {
+            it.sourceType != "OFFICIAL_LINK" &&
+                it.sourceType != "UNSUPPORTED" &&
+                it.validationStatus != ArabicSportsCatalog.STATUS_UNSUPPORTED &&
+                !it.streamUrl.startsWith("official://", ignoreCase = true)
+        }
+    }
+    val timeFmt = remember { java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = DarkSurface,
+        title = {
+            Column {
+                Text(
+                    text = channel.name,
+                    color = TextPrimary,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (!channel.originalName.isNullOrBlank() &&
+                    !channel.originalName.equals(channel.name, ignoreCase = true)
+                ) {
+                    Text(
+                        text = channel.originalName,
+                        color = TextSecondary,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        },
+        text = {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                item {
+                    val metaLine = listOfNotNull(
+                        channel.countryName ?: channel.countryCode,
+                        channel.languageName ?: channel.languageCode?.uppercase(),
+                        channel.category,
+                        channel.streamFormat.takeIf { it != "OFFICIAL_LINK" },
+                        channel.sourceRepo
+                    ).joinToString(" · ")
+                    Text(
+                        text = metaLine,
+                        color = TextSecondary,
+                        fontSize = 12.sp
+                    )
+                }
+
+                item {
+                    val statusLabel = when (channel.playbackStatus) {
+                        ArabicSportsCatalog.STATUS_WORKING -> "Verified Working In-App Stream"
+                        ArabicSportsCatalog.STATUS_UNVERIFIED -> "Unverified In-App Stream (tap Watch to test)"
+                        ArabicSportsCatalog.STATUS_UNSUPPORTED -> "Unsupported external link (blocked from player)"
+                        else -> "Stream Currently Unavailable (no direct working feed)"
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(SurfaceCard)
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = statusLabel,
+                            color = if (channel.playbackStatus == ArabicSportsCatalog.STATUS_WORKING) {
+                                Color(0xFF4ADE80)
+                            } else {
+                                Color.White
+                            },
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (channel.latencyMs > 1L) {
+                            Text(
+                                text = "${channel.latencyMs}ms",
+                                color = TextSecondary,
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
+                }
+
+                val verifiedComps = channel.verifiedCompetitions?.takeIf { it.isNotBlank() }
+                    ?: nowNextEpg?.verifiedCompetitions?.takeIf { it.isNotBlank() }
+                if (!verifiedComps.isNullOrBlank()) {
+                    item {
+                        Text(
+                            text = "EPG Verified Competitions: $verifiedComps",
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+
+                if (nowNextEpg != null && (nowNextEpg.nowPlaying != null || nowNextEpg.upcomingSchedule.isNotEmpty())) {
+                    item {
+                        Text(
+                            text = "PROGRAMME GUIDE",
+                            color = TextSecondary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    val scheduleList = buildList {
+                        nowNextEpg.nowPlaying?.let { add("NOW" to it) }
+                        nowNextEpg.upcomingSchedule.forEach { prog ->
+                            if (prog.id != nowNextEpg.nowPlaying?.id) add("NEXT" to prog)
+                        }
+                    }.take(4)
+                    items(scheduleList, key = { "dlg_epg_${it.second.id}" }) { (tag, prog) ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(SurfaceCard)
+                                .padding(8.dp)
+                        ) {
+                            Text(
+                                text = "$tag · ${timeFmt.format(java.util.Date(prog.startEpochMs))} – ${timeFmt.format(java.util.Date(prog.endEpochMs))}",
+                                color = TextSecondary,
+                                fontSize = 10.5.sp
+                            )
+                            Text(
+                                text = prog.title,
+                                color = TextPrimary,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+
+                if (playableMirrors.isNotEmpty()) {
+                    item {
+                        Text(
+                            text = "IN-APP STREAM MIRRORS (${playableMirrors.size})",
+                            color = TextSecondary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    items(playableMirrors.take(6), key = { it.sourceId }) { src ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(SurfaceCard)
+                                .clickable { onPlayMirror(src) }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${src.sourceRepo} · ${src.sourceType}",
+                                    color = TextPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = src.validationStatus,
+                                    color = if (src.validationStatus == ArabicSportsCatalog.STATUS_WORKING) {
+                                        Color(0xFF4ADE80)
+                                    } else {
+                                        TextSecondary
+                                    },
+                                    fontSize = 10.5.sp
+                                )
+                            }
+                            Text(
+                                text = "Play",
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (channel.isPlayableInApp && channel.playbackStatus != ArabicSportsCatalog.STATUS_UNAVAILABLE) {
+                Button(
+                    onClick = onPlayPrimary,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)
+                ) {
+                    Text("Watch In App", fontWeight = FontWeight.Bold)
+                }
+            } else if (playableMirrors.isNotEmpty()) {
+                Button(
+                    onClick = { onPlayMirror(playableMirrors.first()) },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)
+                ) {
+                    Text("Play Mirror", fontWeight = FontWeight.Bold)
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close", color = TextSecondary)
+            }
+        }
+    )
 }
 
 @Composable
@@ -674,123 +972,6 @@ fun LiveEmptySetupCard(
             Text(actionLabel, fontWeight = FontWeight.Bold)
         }
     }
-}
-
-@Composable
-fun ApiFootballKeyDialog(
-    hasExistingKey: Boolean,
-    onDismiss: () -> Unit,
-    onSave: (String) -> Unit
-) {
-    var apiKey by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = DarkSurface,
-        title = {
-            Text(
-                text = "API-Football v3 Key",
-                color = TextPrimary,
-                fontWeight = FontWeight.Bold
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = if (hasExistingKey) {
-                        "An API key is stored encrypted on-device. Enter a new API-Football v3 key to replace it, or save blank to clear."
-                    } else {
-                        "Enter your API-Football v3 key (v3.football.api-sports.io) to load live football fixtures, scores, and competition schedules."
-                    },
-                    color = TextSecondary,
-                    fontSize = 13.sp
-                )
-                OutlinedTextField(
-                    value = apiKey,
-                    onValueChange = { apiKey = it },
-                    label = { Text("x-apisports-key") },
-                    singleLine = true,
-                    colors = liveDialogTextFieldColors(),
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    onSave(apiKey)
-                    onDismiss()
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = AccentCyan, contentColor = Color.Black)
-            ) {
-                Text("Save", fontWeight = FontWeight.Bold)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = TextSecondary)
-            }
-        }
-    )
-}
-
-@Composable
-fun OptionalProviderKeyDialog(
-    title: String,
-    fieldLabel: String,
-    description: String,
-    hasExistingKey: Boolean,
-    onDismiss: () -> Unit,
-    onSave: (String) -> Unit
-) {
-    var apiKey by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = DarkSurface,
-        title = {
-            Text(
-                text = title,
-                color = TextPrimary,
-                fontWeight = FontWeight.Bold
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = if (hasExistingKey) {
-                        "$description\n\nA key is currently stored encrypted on-device. Save blank to clear."
-                    } else {
-                        description
-                    },
-                    color = TextSecondary,
-                    fontSize = 13.sp
-                )
-                OutlinedTextField(
-                    value = apiKey,
-                    onValueChange = { apiKey = it },
-                    label = { Text(fieldLabel) },
-                    singleLine = true,
-                    colors = liveDialogTextFieldColors(),
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    onSave(apiKey)
-                    onDismiss()
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)
-            ) {
-                Text("Save", fontWeight = FontWeight.Bold)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = TextSecondary)
-            }
-        }
-    )
 }
 
 @Composable

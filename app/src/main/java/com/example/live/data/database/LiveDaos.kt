@@ -58,6 +58,18 @@ interface LiveChannelDao {
     @Query("UPDATE live_channels SET lastWatchedAtMs = :timestampMs WHERE id = :channelId")
     suspend fun updateLastWatched(channelId: String, timestampMs: Long)
 
+    @Query("""
+        UPDATE live_channels
+        SET playbackStatus = :status, lastHealthCheckMs = :checkedAtMs, latencyMs = :latencyMs
+        WHERE streamUrl = :streamUrl
+    """)
+    suspend fun updateChannelHealthByUrl(
+        streamUrl: String,
+        status: String,
+        checkedAtMs: Long,
+        latencyMs: Long
+    )
+
     @Query("DELETE FROM live_channels WHERE providerId = :providerId")
     suspend fun deleteChannelsForProvider(providerId: String)
 
@@ -66,6 +78,21 @@ interface LiveChannelDao {
 
     @Query("DELETE FROM live_channels")
     suspend fun clearAllChannels()
+}
+
+@Dao
+interface RepoSyncDiagnosticDao {
+    @Query("SELECT * FROM repo_sync_diagnostics ORDER BY repoLabel ASC")
+    fun observeDiagnostics(): Flow<List<RepoSyncDiagnosticEntity>>
+
+    @Query("SELECT * FROM repo_sync_diagnostics ORDER BY repoLabel ASC")
+    suspend fun getDiagnosticsSnapshot(): List<RepoSyncDiagnosticEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDiagnostics(items: List<RepoSyncDiagnosticEntity>)
+
+    @Query("DELETE FROM repo_sync_diagnostics")
+    suspend fun clearAll()
 }
 
 @Dao
@@ -120,6 +147,24 @@ interface CachedFixtureDao {
 
     @Query("DELETE FROM cached_fixtures")
     suspend fun clearAllFixtures()
+}
+
+@Dao
+interface FootballCacheDao {
+    @Query("SELECT * FROM football_api_cache WHERE cacheKey = :cacheKey LIMIT 1")
+    suspend fun getPayload(cacheKey: String): CachedFootballPayloadEntity?
+
+    @Query("SELECT * FROM football_api_cache WHERE cacheKey = :cacheKey LIMIT 1")
+    fun observePayload(cacheKey: String): Flow<CachedFootballPayloadEntity?>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPayload(entity: CachedFootballPayloadEntity)
+
+    @Query("DELETE FROM football_api_cache WHERE expiresAtMs < :nowMs")
+    suspend fun deleteExpired(nowMs: Long)
+
+    @Query("DELETE FROM football_api_cache")
+    suspend fun clearAll()
 }
 
 @Dao

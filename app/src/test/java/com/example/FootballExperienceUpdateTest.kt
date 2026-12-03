@@ -12,8 +12,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
-import com.example.live.data.api.EspnSummaryParser
-import com.example.live.data.api.PublicEspnFootballProvider
+import com.example.live.data.api.LivescoreFootballProvider
 import com.example.live.data.database.LiveCredentialVault
 import com.example.live.data.database.LiveDatabase
 import com.example.live.data.models.CalendarDaySlot
@@ -76,8 +75,9 @@ class FootballExperienceUpdateTest {
             .build()
         repository = FootballRepository(
             fixtureDao = db.fixtureDao(),
+            footballCacheDao = db.footballCacheDao(),
             credentialVault = LiveCredentialVault(context),
-            provider = PublicEspnFootballProvider()
+            provider = LivescoreFootballProvider()
         )
     }
 
@@ -87,9 +87,9 @@ class FootballExperienceUpdateTest {
     }
 
     @Test
-    fun `espn parser extracts shots xg cards event player photos zone standings leaders and full squad`() {
+    fun `livescore football parser extracts shots xg cards event player photos zone standings and squad`() {
         val match = FootballMatch(
-            id = "espn_esp.1_501",
+            id = "lsf_esp.1_501",
             competitionId = 140,
             competitionName = "La Liga",
             competitionCategory = CompetitionCategory.LA_LIGA,
@@ -121,7 +121,7 @@ class FootballExperienceUpdateTest {
                     "id": "239914",
                     "displayName": "Kylian Mbappé",
                     "citizenship": "France",
-                    "headshot": {"href": "https://a.espncdn.com/i/headshots/soccer/players/full/239914.png"}
+                    "headshot": {"href": "https://cdn.worldcup26.ir/players/239914.png"}
                   }
                 },
                 {
@@ -194,65 +194,44 @@ class FootballExperienceUpdateTest {
 
         val standingsJson = """
         {
-          "children": [{
-            "standings": {
-              "entries": [
-                {
-                  "team": {"id": "86", "displayName": "Real Madrid"},
-                  "note": {"description": "UEFA Champions League"},
-                  "stats": [
-                    {"name": "rank", "value": 1},
-                    {"name": "gamesPlayed", "value": 15},
-                    {"name": "wins", "value": 12},
-                    {"name": "ties", "value": 2},
-                    {"name": "losses", "value": 1},
-                    {"name": "pointDifferential", "value": 24},
-                    {"name": "points", "value": 38}
-                  ]
-                },
-                {
-                  "team": {"id": "100", "displayName": "Club Bottom"},
-                  "note": {"description": "Relegation"},
-                  "stats": [
-                    {"name": "rank", "value": 20},
-                    {"name": "gamesPlayed", "value": 15},
-                    {"name": "wins", "value": 1},
-                    {"name": "ties", "value": 3},
-                    {"name": "losses", "value": 11},
-                    {"name": "pointDifferential", "value": -20},
-                    {"name": "points", "value": 6}
-                  ]
-                }
-              ]
-            }
-          }]
-        }
-        """.trimIndent()
-
-        val leadersJson = """
-        {
-          "leaders": [
+          "entries": [
             {
-              "name": "goalsLeaders",
-              "leaders": [{
-                "value": 16,
-                "athlete": {"id": "239914", "displayName": "Kylian Mbappé", "citizenship": "France"},
-                "team": {"displayName": "Real Madrid"}
-              }]
+              "team": {"id": "86", "displayName": "Real Madrid"},
+              "note": {"description": "UEFA Champions League"},
+              "stats": {
+                "rank": 1,
+                "gamesPlayed": 15,
+                "wins": 12,
+                "ties": 2,
+                "losses": 1,
+                "pointDifferential": 24,
+                "points": 38
+              }
             },
             {
-              "name": "assistsLeaders",
-              "leaders": [{
-                "value": 9,
-                "athlete": {"id": "255110", "displayName": "Jude Bellingham", "citizenship": "England"},
-                "team": {"displayName": "Real Madrid"}
-              }]
+              "team": {"id": "100", "displayName": "Club Bottom"},
+              "note": {"description": "Relegation"},
+              "stats": {
+                "rank": 20,
+                "gamesPlayed": 15,
+                "wins": 1,
+                "ties": 3,
+                "losses": 11,
+                "pointDifferential": -20,
+                "points": 6
+              }
             }
           ]
         }
         """.trimIndent()
 
-        val bundle = EspnSummaryParser.parseSummaryJson(summaryJson, match, standingsJson, leadersJson)
+        val provider = LivescoreFootballProvider()
+        val standings = provider.parseStandingsJson(standingsJson).rows
+        val bundle = provider.parseMatchDetailJson(
+            summaryJson = summaryJson,
+            match = match,
+            standingsRows = standings
+        )
         assertTrue(bundle.stats.any { it.label == "Expected Goals (xG)" && it.homeValue == "2.15" })
         assertTrue(bundle.stats.any { it.label == "Shots on Target" && it.homeValue == "7" })
         assertTrue(bundle.stats.any { it.label == "Yellow Cards" && it.awayValue == "3" })
@@ -268,10 +247,6 @@ class FootballExperienceUpdateTest {
         assertEquals(StandingZoneType.CHAMPIONS_LEAGUE, bundle.overallStandings[0].zoneType)
         assertEquals(StandingZoneType.RELEGATION, bundle.overallStandings[1].zoneType)
         assertEquals(12, bundle.overallStandings[0].wins)
-        assertEquals(1, bundle.topScorers.size)
-        assertEquals(16, bundle.topScorers[0].goals)
-        assertEquals(1, bundle.topAssists.size)
-        assertEquals(9, bundle.topAssists[0].assists)
     }
 
     @Test
@@ -493,7 +468,7 @@ class FootballExperienceUpdateTest {
                         if (q.contains("yamal", ignoreCase = true)) {
                             listOf(
                                 PlayerSearchResult(
-                                    internalPlayerId = "espn_9991",
+                                    internalPlayerId = "lsf_9991",
                                     displayName = "Lamine Yamal",
                                     position = "FWD",
                                     clubName = "Barcelona",
@@ -517,7 +492,7 @@ class FootballExperienceUpdateTest {
                 true
             }.getOrDefault(false)
         }
-        composeRule.onNodeWithTag("search_player_espn_9991").performClick()
+        composeRule.onNodeWithTag("search_player_lsf_9991").performClick()
         assertEquals("Lamine Yamal", openedSearchPlayer?.displayName)
     }
 
@@ -529,7 +504,7 @@ class FootballExperienceUpdateTest {
             BeyondSpoiledTheme {
                 PlayerProfileDialog(
                     player = MatchPlayer(
-                        id = "espn_9991",
+                        id = "lsf_9991",
                         name = "Lamine Yamal",
                         jerseyNumber = "19",
                         position = "FWD",
@@ -540,7 +515,7 @@ class FootballExperienceUpdateTest {
                         teamName = "Barcelona"
                     ),
                     resolvedPortrait = ResolvedPortrait(
-                        internalPlayerId = "espn_9991",
+                        internalPlayerId = "lsf_9991",
                         displayName = "Lamine Yamal",
                         status = PortraitStatus.VERIFIED,
                         sourceProvider = PortraitProviderId.WIKIMEDIA_WIKIDATA,

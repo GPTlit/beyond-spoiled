@@ -205,11 +205,19 @@ fun BeyondApp(
     if (liveChannel != null) {
         val pickerChannels by liveViewModel.pickerChannels.collectAsState()
         val livePlaybackPrefs by liveViewModel.playbackPreferences.collectAsState()
+        val channelEpgMap by liveViewModel.channelEpgMap.collectAsState()
+        val alternateSources by liveViewModel.activeChannelAlternateSources.collectAsState()
         LiveTvPlayerScreen(
             channel = liveChannel,
             allChannels = pickerChannels,
             preferences = livePlaybackPrefs,
             isInPipMode = isInPipMode,
+            nowNextEpg = channelEpgMap[liveChannel.id],
+            alternateSources = alternateSources,
+            onReportSourceSuccess = { url -> liveViewModel.reportSourceSuccess(url) },
+            onReportSourceFailure = { ch, url, reason ->
+                liveViewModel.reportSourceFailure(ch, url, reason)
+            },
             onSelectChannel = { next -> liveViewModel.playLiveChannel(next) },
             onToggleFavorite = { ch -> liveViewModel.toggleFavorite(ch) },
             onSearchChannels = { q -> liveViewModel.searchLiveChannels(q) },
@@ -246,29 +254,24 @@ fun BeyondApp(
         val pickerChannels by liveViewModel.pickerChannels.collectAsState()
         val liveMappings by liveViewModel.mappings.collectAsState()
         val livePlaybackPrefs by liveViewModel.playbackPreferences.collectAsState()
-        val hasFootballApiKey by liveViewModel.hasFootballApiKey.collectAsState()
-        val hasFootballDataOrgKey by liveViewModel.hasFootballDataOrgKey.collectAsState()
-        val hasSportmonksToken by liveViewModel.hasSportmonksToken.collectAsState()
-        val hasFootballApiNetKey by liveViewModel.hasFootballApiNetKey.collectAsState()
+        val footballFreshnessInfo by liveViewModel.footballFreshnessInfo.collectAsState()
         val isLiveProviderBusy by liveViewModel.isProviderBusy.collectAsState()
         val favoriteCompetitions by liveViewModel.favoriteCompetitions.collectAsState()
+        val repoDiagnostics by liveViewModel.repoDiagnostics.collectAsState()
         LiveSettingsScreen(
             providers = liveProviders,
             channels = pickerChannels,
             mappings = liveMappings,
             preferences = livePlaybackPrefs,
-            hasFootballApiKey = hasFootballApiKey,
-            hasFootballDataOrgKey = hasFootballDataOrgKey,
-            hasSportmonksToken = hasSportmonksToken,
-            hasFootballApiNetKey = hasFootballApiNetKey,
             isBusy = isLiveProviderBusy,
             favoriteCompetitions = favoriteCompetitions,
+            footballFreshnessInfo = footballFreshnessInfo,
+            repoDiagnostics = repoDiagnostics,
             onToggleFavoriteCompetition = { liveViewModel.toggleFavoriteCompetition(it) },
+            onSyncFootballDataNow = { liveViewModel.syncFootballDataNow() },
+            onValidateStreamsNow = { liveViewModel.validateStreamsNow() },
+            onSyncEpgNow = { liveViewModel.syncEpgNow() },
             onSearchChannels = { q -> liveViewModel.searchLiveChannels(q) },
-            onSaveFootballApiKey = { liveViewModel.saveFootballApiKey(it) },
-            onSaveFootballDataOrgKey = { liveViewModel.saveFootballDataOrgKey(it) },
-            onSaveSportmonksToken = { liveViewModel.saveSportmonksToken(it) },
-            onSaveFootballApiNetKey = { liveViewModel.saveFootballApiNetKey(it) },
             onAddM3uUrl = { name, url, ua, ref -> liveViewModel.addRemoteM3uProvider(name, url, ua, ref) },
             onImportLocalM3u = { name, uri -> liveViewModel.importLocalM3u(name, uri) },
             onAddXtream = { name, url, user, pass -> liveViewModel.addXtreamProvider(name, url, user, pass) },

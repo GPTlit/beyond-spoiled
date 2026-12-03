@@ -44,7 +44,6 @@ import java.util.TimeZone
 
 fun LazyListScope.continuousFootballFixturesItems(
     matches: List<MatchWithChannels>,
-    hasFootballApiKey: Boolean,
     favoriteCompetitions: Set<CompetitionCategory>,
     isLoading: Boolean,
     errorMessage: String?,
@@ -88,6 +87,8 @@ fun LazyListScope.continuousFootballFixturesItems(
 
     @Suppress("UNUSED_VARIABLE")
     val unusedFavorites = favoriteCompetitions
+    @Suppress("UNUSED_VARIABLE")
+    val unusedOpenSettings = onOpenSettings
 
     when {
         isLoading && matches.isEmpty() -> {
@@ -114,13 +115,9 @@ fun LazyListScope.continuousFootballFixturesItems(
                 ) {
                     LiveEmptySetupCard(
                         title = "No Fixtures Available",
-                        message = if (!hasFootballApiKey) {
-                            "Tap Refresh to fetch today's & upcoming matches, or configure favorite tournaments and keys in Live Settings."
-                        } else {
-                            "No matches found right now. Tap Refresh to sync schedules."
-                        },
-                        actionLabel = if (!hasFootballApiKey) "Live Settings" else "Refresh Fixtures",
-                        onActionClick = if (!hasFootballApiKey) onOpenSettings else onRefresh
+                        message = "Tap Refresh to sync today's & upcoming matches from livescoreFootball (worldcup26.ir).",
+                        actionLabel = "Refresh Fixtures",
+                        onActionClick = onRefresh
                     )
                 }
             }

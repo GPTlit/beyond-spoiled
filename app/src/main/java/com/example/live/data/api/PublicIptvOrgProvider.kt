@@ -143,14 +143,38 @@ class PublicIptvOrgProvider(
                 isFootball = isFootball
             )
 
+            val countryCode = ArabicSportsCatalog.normalizeCountryCode(
+                raw = meta?.country,
+                tvgId = stream.channelId,
+                category = rawCategory,
+                name = displayName
+            )
+            val isArabic = ArabicSportsCatalog.detectIsArabic(
+                name = displayName,
+                countryCode = countryCode,
+                category = rawCategory,
+                tvgId = stream.channelId
+            )
+            val langCode = if (isArabic) "ara" else null
+            val (streamFormat, playbackStatus) = ArabicSportsCatalog.classifyStreamUrl(stream.url)
+
             result.add(
                 LiveChannel(
                     id = stableId(providerId, stream.channelId, stream.url),
                     providerId = providerId,
                     name = displayName,
+                    originalName = displayName.takeIf { ArabicSportsCatalog.containsArabicScript(it) },
                     logoUrl = logosMap[stream.channelId],
                     streamUrl = stream.url,
                     category = normalizedCategory,
+                    countryCode = countryCode,
+                    countryName = ArabicSportsCatalog.countryDisplayName(countryCode),
+                    languageCode = langCode,
+                    languageName = ArabicSportsCatalog.languageDisplayName(langCode),
+                    streamFormat = streamFormat,
+                    sourceRepo = GitHubIptvDiscoveryService.REPO_IPTV_ORG,
+                    playbackStatus = playbackStatus,
+                    isArabic = isArabic,
                     tvgId = stream.channelId.takeIf { it.isNotBlank() },
                     isSports = isSports,
                     isFootball = isFootball,
@@ -196,7 +220,7 @@ class PublicIptvOrgProvider(
             client.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return emptyList()
                 val stream = resp.body?.byteStream() ?: return emptyList()
-                M3uParser.parse(stream, PUBLIC_PROVIDER_ID)
+                M3uParser.parse(stream, PUBLIC_PROVIDER_ID, sourceRepo = GitHubIptvDiscoveryService.REPO_IPTV_ORG)
             }
         } catch (_: Exception) {
             emptyList()

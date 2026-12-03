@@ -44,10 +44,6 @@ class LiveCredentialVault(private val context: Context) {
         private const val GCM_TAG_BITS = 128
         private const val IV_LENGTH_BYTES = 12
 
-        private val KEY_FOOTBALL_API = stringPreferencesKey("enc_football_api_key")
-        private val KEY_FOOTBALL_DATA_ORG = stringPreferencesKey("enc_football_data_org_key")
-        private val KEY_SPORTMONKS_TOKEN = stringPreferencesKey("enc_sportmonks_token")
-        private val KEY_FOOTBALL_API_NET = stringPreferencesKey("enc_football_api_net_key")
         private val KEY_THESPORTSDB_KEY = stringPreferencesKey("enc_thesportsdb_key")
         private val KEY_PREF_USER_AGENT = stringPreferencesKey("pref_user_agent")
         private val KEY_PREF_AUTO_RECONNECT = booleanPreferencesKey("pref_auto_reconnect")
@@ -129,41 +125,9 @@ class LiveCredentialVault(private val context: Context) {
         return sanitizeSecretValue(raw)
     }
 
-    val hasFootballApiKeyFlow: Flow<Boolean> = context.liveVaultDataStore.data.map { prefs ->
-        !prefs[KEY_FOOTBALL_API].isNullOrBlank() || readBuildConfigField("API_FOOTBALL_KEY").isNotBlank()
-    }
-
-    val hasFootballDataOrgKeyFlow: Flow<Boolean> = context.liveVaultDataStore.data.map { prefs ->
-        !prefs[KEY_FOOTBALL_DATA_ORG].isNullOrBlank() || readBuildConfigField("FOOTBALL_DATA_ORG_KEY").isNotBlank()
-    }
-
-    val hasSportmonksTokenFlow: Flow<Boolean> = context.liveVaultDataStore.data.map { prefs ->
-        !prefs[KEY_SPORTMONKS_TOKEN].isNullOrBlank() || readBuildConfigField("SPORTMONKS_API_TOKEN").isNotBlank()
-    }
-
-    val hasFootballApiNetKeyFlow: Flow<Boolean> = context.liveVaultDataStore.data.map { prefs ->
-        !prefs[KEY_FOOTBALL_API_NET].isNullOrBlank() || readBuildConfigField("FOOTBALL_API_NET_KEY").isNotBlank()
-    }
-
     val hasTheSportsDbKeyFlow: Flow<Boolean> = context.liveVaultDataStore.data.map { prefs ->
         !prefs[KEY_THESPORTSDB_KEY].isNullOrBlank() || readBuildConfigField("THESPORTSDB_API_KEY").isNotBlank()
     }
-
-    suspend fun getFootballApiKey(): String = getSecret(KEY_FOOTBALL_API, "API_FOOTBALL_KEY")
-
-    suspend fun setFootballApiKey(apiKey: String) = setSecret(KEY_FOOTBALL_API, apiKey)
-
-    suspend fun getFootballDataOrgKey(): String = getSecret(KEY_FOOTBALL_DATA_ORG, "FOOTBALL_DATA_ORG_KEY")
-
-    suspend fun setFootballDataOrgKey(apiKey: String) = setSecret(KEY_FOOTBALL_DATA_ORG, apiKey)
-
-    suspend fun getSportmonksApiToken(): String = getSecret(KEY_SPORTMONKS_TOKEN, "SPORTMONKS_API_TOKEN")
-
-    suspend fun setSportmonksApiToken(token: String) = setSecret(KEY_SPORTMONKS_TOKEN, token)
-
-    suspend fun getFootballApiNetKey(): String = getSecret(KEY_FOOTBALL_API_NET, "FOOTBALL_API_NET_KEY")
-
-    suspend fun setFootballApiNetKey(apiKey: String) = setSecret(KEY_FOOTBALL_API_NET, apiKey)
 
     suspend fun getTheSportsDbApiKey(): String = getSecret(KEY_THESPORTSDB_KEY, "THESPORTSDB_API_KEY")
 

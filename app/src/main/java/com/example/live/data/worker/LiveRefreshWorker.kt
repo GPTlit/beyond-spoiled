@@ -8,7 +8,7 @@ import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import com.example.live.data.api.ApiFootballProvider
+import com.example.live.data.api.LivescoreFootballProvider
 import com.example.live.data.database.LiveCredentialVault
 import com.example.live.data.database.LiveDatabase
 import com.example.live.data.models.MatchDateFilter
@@ -27,8 +27,9 @@ class LiveRefreshWorker(
             val vault = LiveCredentialVault(applicationContext)
             val footballRepo = FootballRepository(
                 fixtureDao = db.fixtureDao(),
+                footballCacheDao = db.footballCacheDao(),
                 credentialVault = vault,
-                provider = ApiFootballProvider()
+                provider = LivescoreFootballProvider()
             )
             val iptvRepo = IptvRepository(
                 context = applicationContext,

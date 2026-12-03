@@ -9,20 +9,27 @@ enum class CompetitionCategory(
     val displayName: String,
     val shortName: String,
     val primaryApiId: Int?,
-    val priorityRank: Int
+    val priorityRank: Int,
+    val defaultSlug: String? = null
 ) {
-    ALL("All Competitions", "All", null, 0),
-    LA_LIGA("Spanish La Liga", "La Liga", 140, 1),
-    PREMIER_LEAGUE("English Premier League", "Premier League", 39, 2),
-    CHAMPIONS_LEAGUE("UEFA Champions League", "UCL", 2, 3),
-    SAUDI_PRO_LEAGUE("Saudi Pro League", "Saudi Pro", 307, 4),
-    SERIE_A("Italian Serie A", "Serie A", 135, 5),
-    BUNDESLIGA("German Bundesliga", "Bundesliga", 78, 6),
-    LIGUE_1("French Ligue 1", "Ligue 1", 61, 7),
-    EUROPA_LEAGUE("UEFA Europa League", "Europa", 3, 8),
-    OTHER("Other Competitions", "Other", null, 9);
+    ALL("All Competitions", "All", null, 0, null),
+    LA_LIGA("Spanish La Liga", "La Liga", 140, 1, "esp.1"),
+    PREMIER_LEAGUE("English Premier League", "Premier League", 39, 2, "eng.1"),
+    CHAMPIONS_LEAGUE("UEFA Champions League", "UCL", 2, 3, "uefa.champions"),
+    SAUDI_PRO_LEAGUE("Saudi Pro League", "Saudi Pro", 307, 4, "ksa.1"),
+    SERIE_A("Italian Serie A", "Serie A", 135, 5, "ita.1"),
+    BUNDESLIGA("German Bundesliga", "Bundesliga", 78, 6, "ger.1"),
+    LIGUE_1("French Ligue 1", "Ligue 1", 61, 7, "fra.1"),
+    EUROPA_LEAGUE("UEFA Europa League", "Europa", 3, 8, "uefa.europa"),
+    OTHER("Other Competitions", "Other", null, 9, null);
 
     companion object {
+        fun fromSlug(slug: String, leagueName: String = "", country: String = ""): CompetitionCategory {
+            val normalized = slug.trim().lowercase(Locale.US)
+            entries.firstOrNull { it.defaultSlug == normalized }?.let { return it }
+            return fromLeague(0, leagueName, country)
+        }
+
         fun fromLeague(leagueId: Int, leagueName: String, country: String): CompetitionCategory {
             val lowerName = leagueName.lowercase(Locale.US)
             val lowerCountry = country.lowercase(Locale.US)
@@ -30,7 +37,7 @@ enum class CompetitionCategory(
                 leagueId == 307 || (lowerCountry.contains("saudi") && lowerName.contains("pro")) ||
                     lowerName.contains("saudi pro") || lowerName.contains("roshn saudi") -> SAUDI_PRO_LEAGUE
                 leagueId == 39 || (lowerCountry.contains("england") && lowerName.contains("premier league")) -> PREMIER_LEAGUE
-                leagueId == 140 || (lowerCountry.contains("spain") && lowerName.contains("la liga")) -> LA_LIGA
+                leagueId == 140 || (lowerCountry.contains("spain") && (lowerName.contains("la liga") || lowerName.contains("laliga"))) -> LA_LIGA
                 leagueId == 2 || lowerName.contains("uefa champions league") ||
                     (lowerCountry.contains("world") && lowerName.contains("champions league")) -> CHAMPIONS_LEAGUE
                 leagueId == 78 || (lowerCountry.contains("germany") && lowerName.contains("bundesliga")) -> BUNDESLIGA
@@ -42,6 +49,34 @@ enum class CompetitionCategory(
         }
     }
 }
+
+data class LeagueCatalogItem(
+    val slug: String,
+    val id: String,
+    val name: String,
+    val abbreviation: String = name,
+    val country: String = "",
+    val kind: String = "club",
+    val logoUrl: String? = null,
+    val seasonYear: Int? = null,
+    val active: Boolean = true,
+    val lastSyncedAt: String? = null
+)
+
+data class FootballFreshnessInfo(
+    val sourceName: String = "livescoreFootball (worldcup26.ir)",
+    val sourceRepoUrl: String = "https://github.com/rezarahiminia/livescoreFootball",
+    val lastSuccessfulSyncAt: String? = null,
+    val generatedAt: String? = null,
+    val competitionsCount: Int = 0,
+    val activeClubCompetitions: Int = 0,
+    val activeInternationalCompetitions: Int = 0,
+    val matchesCount: Int = 0,
+    val upstreamCallsDuringRequest: Boolean = false,
+    val rateLimitRemaining: Int? = null,
+    val rateLimitLimit: Int? = 120,
+    val errorNote: String? = null
+)
 
 enum class MatchDateFilter(val label: String, val dayOffset: Int) {
     YESTERDAY("Yesterday", -1),
@@ -94,8 +129,11 @@ data class FootballMatch(
     val elapsedMinutes: Int? = null,
     val homeScore: Int? = null,
     val awayScore: Int? = null,
-    val venueName: String? = null
+    val venueName: String? = null,
+    val leagueSlug: String? = null
 ) {
+    fun resolvedLeagueSlug(): String? = leagueSlug?.takeIf { it.isNotBlank() } ?: competitionCategory.defaultSlug
+
     val isLive: Boolean
         get() = status == MatchStatus.LIVE
 

@@ -8,17 +8,20 @@ import com.example.live.data.models.LiveChannel
 import com.example.live.data.parsers.XmltvEpgParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.ByteArrayInputStream
+import java.io.InputStream
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import java.util.zip.GZIPInputStream
 
 data class NowNextEpg(
     val nowPlaying: EpgProgrammeEntity? = null,
-    val nextUp: EpgProgrammeEntity? = null
+    val nextUp: EpgProgrammeEntity? = null,
+    val upcomingSchedule: List<EpgProgrammeEntity> = emptyList(),
+    val verifiedCompetitions: String? = null
 ) {
     fun progressFraction(nowMs: Long = System.currentTimeMillis()): Float {
         val cur = nowPlaying ?: return 0f
@@ -36,6 +39,7 @@ data class EpgSyncReport(
 class BeinEpgRepository(
     private val epgDao: EpgProgrammeDao,
     private val credentialVault: LiveCredentialVault,
+    private val epgSources: List<Pair<String, String>> = EPG_SOURCES,
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
@@ -46,6 +50,7 @@ class BeinEpgRepository(
         val EPG_SOURCES = listOf(
             "al7omed/bein-epg" to "https://al7omed.github.io/bein-epg/guide.xml",
             "al7omed/bein-epg (main raw)" to "https://raw.githubusercontent.com/al7omed/bein-epg/main/guide.xml",
+            "dearbulut/iptv EPG (gzip)" to "https://dearbulut.github.io/iptv/epg/guide.xml.gz",
             "open-epg Qatar Sports" to "https://www.open-epg.com/files/qatar1.xml"
         )
         private const val EPG_STALE_MS = 3 * 60 * 60_000L
@@ -76,12 +81,12 @@ class BeinEpgRepository(
 
     suspend fun syncNow(): EpgSyncReport = withContext(Dispatchers.IO) {
         var lastError: String? = null
-        for ((label, url) in EPG_SOURCES) {
+        for ((label, url) in epgSources) {
             try {
                 val req = Request.Builder()
                     .url(url)
                     .header("User-Agent", "BeyondLive/1.0 (Android; XMLTV)")
-                    .header("Accept", "application/xml, text/xml, */*")
+                    .header("Accept", "application/xml, text/xml, application/gzip, */*")
                     .build()
                 client.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) {
@@ -93,7 +98,14 @@ class BeinEpgRepository(
                         lastError = "$label returned empty XMLTV feed"
                         return@use
                     }
-                    val parsed = XmltvEpgParser.parse(ByteArrayInputStream(bytes))
+                    val isGzip = url.endsWith(".gz", ignoreCase = true) ||
+                        (bytes.size >= 2 && bytes[0] == 0x1f.toByte() && bytes[1] == 0x8b.toByte())
+                    val xmlStream: InputStream = if (isGzip) {
+                        GZIPInputStream(ByteArrayInputStream(bytes))
+                    } else {
+                        ByteArrayInputStream(bytes)
+                    }
+                    val parsed = xmlStream.use { XmltvEpgParser.parse(it) }
                     if (parsed.programmes.isNotEmpty()) {
                         epgDao.clearAll()
                         epgDao.insertAll(parsed.programmes)
@@ -139,9 +151,21 @@ class BeinEpgRepository(
                 .sortedBy { it.startEpochMs }
             if (list.isNotEmpty()) {
                 val nowProg = list.firstOrNull { nowMs in it.startEpochMs..it.endEpochMs }
-                val nextProg = list.firstOrNull { it.startEpochMs > nowMs }
+                val upcoming = list.filter { it.startEpochMs > nowMs }.take(8)
+                val nextProg = upcoming.firstOrNull()
                 if (nowProg != null || nextProg != null) {
-                    map[ch.id] = NowNextEpg(nowPlaying = nowProg, nextUp = nextProg)
+                    val compText = ArabicSportsCatalog.extractVerifiedCompetitionsFromText(
+                        nowProg?.title,
+                        nowProg?.description,
+                        nextProg?.title,
+                        nextProg?.description
+                    )
+                    map[ch.id] = NowNextEpg(
+                        nowPlaying = nowProg,
+                        nextUp = nextProg,
+                        upcomingSchedule = upcoming,
+                        verifiedCompetitions = compText
+                    )
                 }
             }
         }

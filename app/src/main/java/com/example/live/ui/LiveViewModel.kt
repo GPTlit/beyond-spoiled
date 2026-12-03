@@ -4,14 +4,16 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.live.data.api.ApiFootballProvider
+import com.example.live.data.api.LivescoreFootballProvider
 import com.example.live.data.database.LiveCredentialVault
 import com.example.live.data.database.LiveDatabase
 import com.example.live.data.models.CalendarDaySlot
+import com.example.live.data.database.ChannelSourceEntity
 import com.example.live.data.models.ChannelMapping
 import com.example.live.data.models.ClubOverviewBundle
 import com.example.live.data.models.CompetitionCategory
 import com.example.live.data.models.CompetitionOverviewBundle
+import com.example.live.data.models.FootballFreshnessInfo
 import com.example.live.data.models.FootballMatch
 import com.example.live.data.models.LiveChannel
 import com.example.live.data.models.LivePlaybackPreferences
@@ -21,9 +23,12 @@ import com.example.live.data.models.MatchDetailBundle
 import com.example.live.data.models.MatchPlayer
 import com.example.live.data.models.MatchStatus
 import com.example.live.data.models.PlayerStatLeader
+import com.example.live.data.models.RepoSyncDiagnostic
 import com.example.live.data.models.UpcomingRangeFilter
+import com.example.live.data.repositories.BeinEpgRepository
 import com.example.live.data.repositories.FootballRepository
 import com.example.live.data.repositories.IptvRepository
+import com.example.live.data.repositories.NowNextEpg
 import com.example.live.data.worker.LiveRefreshWorker
 import com.example.live.domain.models.LiveSectionTab
 import com.example.live.domain.models.MatchWithChannels
@@ -73,8 +78,9 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
 
     val footballRepository = FootballRepository(
         fixtureDao = database.fixtureDao(),
+        footballCacheDao = database.footballCacheDao(),
         credentialVault = credentialVault,
-        provider = ApiFootballProvider()
+        provider = LivescoreFootballProvider()
     )
 
     val iptvRepository = IptvRepository(
@@ -82,6 +88,11 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
         providerDao = database.providerDao(),
         channelDao = database.channelDao(),
         mappingDao = database.mappingDao(),
+        credentialVault = credentialVault
+    )
+
+    val epgRepository = BeinEpgRepository(
+        epgDao = database.epgProgrammeDao(),
         credentialVault = credentialVault
     )
 
@@ -104,6 +115,12 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _selectedChannelCategory = MutableStateFlow("All")
     val selectedChannelCategory: StateFlow<String> = _selectedChannelCategory.asStateFlow()
+
+    private val _selectedCountryRegion = MutableStateFlow("All Regions")
+    val selectedCountryRegion: StateFlow<String> = _selectedCountryRegion.asStateFlow()
+
+    private val _selectedLanguageFilter = MutableStateFlow("All Languages")
+    val selectedLanguageFilter: StateFlow<String> = _selectedLanguageFilter.asStateFlow()
 
     private val _upcomingRangeFilter = MutableStateFlow(UpcomingRangeFilter.THIS_MONTH)
     val upcomingRangeFilter: StateFlow<UpcomingRangeFilter> = _upcomingRangeFilter.asStateFlow()
@@ -130,6 +147,12 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _activeLiveChannel = MutableStateFlow<LiveChannel?>(null)
     val activeLiveChannel: StateFlow<LiveChannel?> = _activeLiveChannel.asStateFlow()
+
+    private val _inspectedChannel = MutableStateFlow<LiveChannel?>(null)
+    val inspectedChannel: StateFlow<LiveChannel?> = _inspectedChannel.asStateFlow()
+
+    private val _activeChannelAlternateSources = MutableStateFlow<List<ChannelSourceEntity>>(emptyList())
+    val activeChannelAlternateSources: StateFlow<List<ChannelSourceEntity>> = _activeChannelAlternateSources.asStateFlow()
 
     private val _isLiveSettingsOpen = MutableStateFlow(false)
     val isLiveSettingsOpen: StateFlow<Boolean> = _isLiveSettingsOpen.asStateFlow()
@@ -179,6 +202,21 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
         initialValue = emptyList()
     )
 
+    val channelEpgMap: StateFlow<Map<String, NowNextEpg>> = epgRepository
+        .observeChannelNowNextMap(allChannels)
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyMap()
+        )
+
+    val repoDiagnostics: StateFlow<List<RepoSyncDiagnostic>> = iptvRepository.repoDiagnostics.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
     val mappings: StateFlow<List<ChannelMapping>> = iptvRepository.mappings.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
@@ -191,29 +229,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
         initialValue = LivePlaybackPreferences()
     )
 
-    val hasFootballApiKey: StateFlow<Boolean> = footballRepository.hasApiKeyFlow.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = false
-    )
-
-    val hasFootballDataOrgKey: StateFlow<Boolean> = footballRepository.hasFootballDataOrgKeyFlow.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = false
-    )
-
-    val hasSportmonksToken: StateFlow<Boolean> = footballRepository.hasSportmonksTokenFlow.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = false
-    )
-
-    val hasFootballApiNetKey: StateFlow<Boolean> = footballRepository.hasFootballApiNetKeyFlow.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = false
-    )
+    val footballFreshnessInfo: StateFlow<FootballFreshnessInfo> = footballRepository.freshnessInfo
 
     val favoriteCompetitions: StateFlow<Set<CompetitionCategory>> = credentialVault.favoriteCompetitionsFlow.stateIn(
         scope = viewModelScope,
@@ -235,17 +251,44 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
     val displayedLiveChannels: StateFlow<List<LiveChannel>> = combine(
         allChannels,
         _selectedChannelCategory,
+        _selectedCountryRegion,
+        _selectedLanguageFilter,
         _searchQuery
-    ) { channels, category, query ->
+    ) { channels, category, region, lang, query ->
         LiveChannelDirectoryFilter.selectDisplayedChannels(
             allChannels = channels,
             selectedCategory = category,
-            searchQuery = query
+            searchQuery = query,
+            selectedRegion = region,
+            selectedLanguage = lang
         )
     }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = emptyList()
+    )
+
+    val availableLanguageFilters: StateFlow<List<String>> = allChannels.map { list ->
+        val langs = list.mapNotNull { ch ->
+            when {
+                ch.isArabic || ch.languageCode.equals("ara", ignoreCase = true) -> "Arabic"
+                !ch.languageName.isNullOrBlank() -> ch.languageName
+                else -> null
+            }
+        }.distinct().sorted()
+        val ordered = buildList {
+            add("All Languages")
+            if ("Arabic" in langs) add("Arabic")
+            if ("English" in langs) add("English")
+            if ("French" in langs) add("French")
+            if ("Spanish" in langs) add("Spanish")
+            langs.forEach { if (it !in this) add(it) }
+        }
+        ordered.take(10)
+    }.flowOn(Dispatchers.Default).stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = listOf("All Languages", "Arabic", "English")
     )
 
     val pickerChannels: StateFlow<List<LiveChannel>> = combine(
@@ -287,6 +330,13 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     val channelCategories: StateFlow<List<String>> = allChannels.map { list ->
+        val hasArabicSports = list.any { it.isArabic && (it.isSports || it.isFootball) }
+        val hasIntlSports = list.any { !it.isArabic && (it.isSports || it.isFootball) }
+        val hasWorking = list.any { it.playbackStatus == com.example.live.data.api.ArabicSportsCatalog.STATUS_WORKING }
+        val hasUnavailable = list.any {
+            it.playbackStatus == com.example.live.data.api.ArabicSportsCatalog.STATUS_UNAVAILABLE ||
+                !it.isPlayableInApp
+        }
         val preferredOrder = listOf(
             "Football", "Sports", "Movies", "Entertainment", "Kids", "News", "Documentary"
         )
@@ -297,17 +347,20 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
         val orderedKnown = preferredOrder.filter { pref ->
             present.any { it.equals(pref, ignoreCase = true) }
         }
-        val extra = present.filterNot { cat ->
-            preferredOrder.any { it.equals(cat, ignoreCase = true) } ||
-                cat.equals("All", ignoreCase = true) ||
-                cat.equals("Favorites", ignoreCase = true) ||
-                cat.equals("Recent", ignoreCase = true)
-        }.sorted()
-        (listOf("All") + orderedKnown + extra + listOf("Favorites", "Recent")).distinct()
+        buildList {
+            add("All")
+            if (hasArabicSports) add("Arabic Sports")
+            if (hasIntlSports) add("International Sports")
+            if (hasWorking) add("Working")
+            addAll(orderedKnown)
+            add("Favorites")
+            add("Recent")
+            if (hasUnavailable) add("Unavailable")
+        }.distinct()
     }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
-        initialValue = listOf("All", "Football", "Sports", "Movies", "Entertainment", "Kids", "News", "Favorites")
+        initialValue = listOf("All", "Arabic Sports", "International Sports", "Working", "Movies", "News", "Favorites")
     )
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -581,6 +634,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             kotlinx.coroutines.delay(900L)
             iptvRepository.ensurePublicIptvSourceIfNeeded(forceRestore = false)
+            epgRepository.refreshIfStale()
         }
     }
 
@@ -679,6 +733,14 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
         _selectedChannelCategory.value = category
     }
 
+    fun selectCountryRegion(region: String) {
+        _selectedCountryRegion.value = if (_selectedCountryRegion.value == region) "All Regions" else region
+    }
+
+    fun selectLanguageFilter(language: String) {
+        _selectedLanguageFilter.value = if (_selectedLanguageFilter.value == language) "All Languages" else language
+    }
+
     fun openMatchDetail(matchId: String) {
         _selectedMatchId.value = matchId
         _matchDetailBundle.value = null
@@ -746,7 +808,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
                     dateOfBirth = dob,
                     nationality = nat,
                     clubName = club,
-                    espnId = id.takeIf { it.isNotBlank() && it.all(Char::isDigit) },
+                    playerSourceId = id.takeIf { it.isNotBlank() && it.all(Char::isDigit) },
                     existingPhotoUrl = existingUrl
                 )
             }
@@ -874,7 +936,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
                             displayName = l.name,
                             nationality = l.nationality,
                             clubName = l.teamName,
-                            espnId = l.playerId.takeIf { it.all(Char::isDigit) },
+                            playerSourceId = l.playerId.takeIf { it.all(Char::isDigit) },
                             existingPhotoUrl = l.photoUrl
                         )
                     }
@@ -923,7 +985,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
                         dateOfBirth = p.dateOfBirth,
                         nationality = p.nationality,
                         clubName = teamName,
-                        espnId = p.id.takeIf { it.all(Char::isDigit) },
+                        playerSourceId = p.id.takeIf { it.all(Char::isDigit) },
                         existingPhotoUrl = p.photoUrl
                     )
                 }
@@ -963,7 +1025,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
                     dateOfBirth = player.dateOfBirth,
                     nationality = player.nationality,
                     clubName = player.teamName,
-                    espnId = player.id.takeIf { it.isNotBlank() && it.all(Char::isDigit) },
+                    playerSourceId = player.id.takeIf { it.isNotBlank() && it.all(Char::isDigit) },
                     existingPhotoUrl = player.photoUrl
                 )
             )
@@ -1000,7 +1062,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
     fun openPlayerProfileFromSearch(result: PlayerSearchResult) {
         openPlayerProfile(
             MatchPlayer(
-                id = result.espnId ?: result.internalPlayerId,
+                id = result.playerSourceId ?: result.internalPlayerId,
                 name = result.displayName,
                 jerseyNumber = result.jerseyNumber.orEmpty(),
                 position = result.position,
@@ -1044,7 +1106,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
     private fun stablePortraitKey(id: String, name: String): String {
         return PlayerIdentityMatcher.buildStableInternalId(
             displayName = name,
-            espnId = id.takeIf { it.isNotBlank() && it.all(Char::isDigit) }
+            playerSourceId = id.takeIf { it.isNotBlank() && it.all(Char::isDigit) }
         )
     }
 
@@ -1065,14 +1127,68 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun playLiveChannel(channel: LiveChannel) {
+        if (!channel.isPlayableInApp || channel.playbackStatus == com.example.live.data.api.ArabicSportsCatalog.STATUS_UNAVAILABLE) {
+            inspectChannel(channel)
+            return
+        }
+        _inspectedChannel.value = null
         _activeLiveChannel.value = channel
         viewModelScope.launch {
             iptvRepository.markChannelWatched(channel.id)
+            _activeChannelAlternateSources.value = iptvRepository.getAlternateSourcesForChannel(channel)
         }
+    }
+
+    fun playVerifiedMirrorUrl(channel: LiveChannel, source: ChannelSourceEntity) {
+        if (source.sourceType == "OFFICIAL_LINK" ||
+            source.sourceType == "UNSUPPORTED" ||
+            source.validationStatus == com.example.live.data.api.StreamValidationService.STATUS_UNSUPPORTED
+        ) {
+            _statusMessage.value = "Mirror is not playable inside Beyond Player"
+            return
+        }
+        _inspectedChannel.value = null
+        val mirrorChannel = channel.copy(
+            streamUrl = source.streamUrl,
+            userAgent = source.userAgent ?: channel.userAgent,
+            referer = source.referer ?: channel.referer,
+            sourceRepo = source.sourceRepo
+        )
+        _activeLiveChannel.value = mirrorChannel
+        viewModelScope.launch {
+            iptvRepository.markChannelWatched(channel.id)
+            _activeChannelAlternateSources.value = iptvRepository.getAlternateSourcesForChannel(mirrorChannel)
+        }
+    }
+
+    fun inspectChannel(channel: LiveChannel) {
+        _inspectedChannel.value = channel
+        viewModelScope.launch {
+            _activeChannelAlternateSources.value = iptvRepository.getAlternateSourcesForChannel(channel)
+        }
+    }
+
+    fun dismissChannelInspection() {
+        _inspectedChannel.value = null
     }
 
     fun dismissLivePlayer() {
         _activeLiveChannel.value = null
+    }
+
+    fun reportSourceSuccess(streamUrl: String) {
+        viewModelScope.launch {
+            iptvRepository.markSourceWorking(streamUrl)
+        }
+    }
+
+    suspend fun reportSourceFailure(
+        channel: LiveChannel,
+        failedStreamUrl: String,
+        reason: String
+    ): ChannelSourceEntity? {
+        iptvRepository.markSourceFailed(failedStreamUrl, reason)
+        return iptvRepository.getFailoverSource(channel, failedStreamUrl)
     }
 
     fun openSettings() {
@@ -1094,6 +1210,39 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
             if (updated != null && updated.id == channel.id) {
                 _activeLiveChannel.value = updated.copy(isFavorite = !channel.isFavorite)
             }
+            val inspected = _inspectedChannel.value
+            if (inspected != null && inspected.id == channel.id) {
+                _inspectedChannel.value = inspected.copy(isFavorite = !channel.isFavorite)
+            }
+        }
+    }
+
+    fun validateStreamsNow() {
+        viewModelScope.launch {
+            _isProviderBusy.value = true
+            try {
+                val results = iptvRepository.validateSportsAndHighlightedSources(force = true, maxToProbe = 40)
+                val working = results.values.count { it.status == com.example.live.data.api.StreamValidationService.STATUS_WORKING }
+                _statusMessage.value = "Probed ${results.size} streams ($working working)"
+            } finally {
+                _isProviderBusy.value = false
+            }
+        }
+    }
+
+    fun syncEpgNow() {
+        viewModelScope.launch {
+            _isProviderBusy.value = true
+            try {
+                val report = epgRepository.syncNow()
+                _statusMessage.value = if (report.error != null) {
+                    "EPG sync: ${report.error}"
+                } else {
+                    "Loaded ${report.programmeCount} TV guide programmes (${report.sourceUsed})"
+                }
+            } finally {
+                _isProviderBusy.value = false
+            }
         }
     }
 
@@ -1105,7 +1254,8 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
                 footballRepository.refreshLiveFixtures(forceRefresh = true)
                 footballRepository.refreshUpcomingTwoMonths(forceRefresh = true)
                 iptvRepository.refreshAllEnabledProviders()
-                _statusMessage.value = "Live schedules and channel sources refreshed"
+                epgRepository.refreshIfStale()
+                _statusMessage.value = "Live schedules and multi-repo channels refreshed"
             } finally {
                 _isProviderBusy.value = false
             }
@@ -1127,50 +1277,17 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun saveFootballApiKey(apiKey: String) {
+    fun syncFootballDataNow() {
         viewModelScope.launch {
-            credentialVault.setFootballApiKey(apiKey)
-            if (apiKey.isNotBlank()) {
+            _isProviderBusy.value = true
+            try {
+                footballRepository.refreshMeta(forceRefresh = true)
                 footballRepository.refreshFixturesForDate(_dateFilter.value, forceRefresh = true)
                 footballRepository.refreshLiveFixtures(forceRefresh = true)
-                _statusMessage.value = "Football API key saved securely"
-            } else {
-                _statusMessage.value = "Football API key cleared"
-            }
-        }
-    }
-
-    fun saveFootballDataOrgKey(apiKey: String) {
-        viewModelScope.launch {
-            credentialVault.setFootballDataOrgKey(apiKey)
-            if (apiKey.isNotBlank()) {
-                footballRepository.refreshFixturesForDate(_dateFilter.value, forceRefresh = true)
                 footballRepository.refreshUpcomingTwoMonths(forceRefresh = true)
-                _statusMessage.value = "football-data.org key saved securely"
-            } else {
-                _statusMessage.value = "football-data.org key cleared"
-            }
-        }
-    }
-
-    fun saveSportmonksToken(token: String) {
-        viewModelScope.launch {
-            credentialVault.setSportmonksApiToken(token)
-            _statusMessage.value = if (token.isNotBlank()) {
-                "Sportmonks token saved securely"
-            } else {
-                "Sportmonks token cleared"
-            }
-        }
-    }
-
-    fun saveFootballApiNetKey(apiKey: String) {
-        viewModelScope.launch {
-            credentialVault.setFootballApiNetKey(apiKey)
-            _statusMessage.value = if (apiKey.isNotBlank()) {
-                "FootballAPI.net key saved securely"
-            } else {
-                "FootballAPI.net key cleared"
+                _statusMessage.value = "Synced football fixtures from livescoreFootball"
+            } finally {
+                _isProviderBusy.value = false
             }
         }
     }

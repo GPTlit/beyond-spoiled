@@ -3,10 +3,7 @@ package com.example.live.portraits
 import java.io.File
 
 enum class PortraitProviderId(val displayName: String) {
-    ESPN("ESPN Athlete Directory"),
-    API_FOOTBALL("API-Football v3"),
-    SPORTMONKS("Sportmonks v3"),
-    FOOTBALL_API_NET("FootballAPI.net"),
+    LIVESCORE_FOOTBALL("livescoreFootball (worldcup26.ir)"),
     THESPORTSDB("TheSportsDB"),
     WIKIMEDIA_WIKIDATA("Wikimedia Commons")
 }
@@ -22,11 +19,8 @@ data class PlayerLookupQuery(
     val dateOfBirth: String? = null,
     val nationality: String? = null,
     val clubName: String? = null,
-    val espnId: String? = null,
-    val apiFootballId: String? = null,
-    val sportmonksId: String? = null,
+    val playerSourceId: String? = null,
     val theSportsDbId: String? = null,
-    val footballApiNetId: String? = null,
     val wikidataId: String? = null,
     val existingPhotoUrl: String? = null
 )
@@ -57,11 +51,8 @@ data class ResolvedPortrait(
     val localFullPath: String? = null,
     val attribution: String? = null,
     val licenseName: String? = null,
-    val espnId: String? = null,
-    val apiFootballId: String? = null,
-    val sportmonksId: String? = null,
+    val playerSourceId: String? = null,
     val theSportsDbId: String? = null,
-    val footballApiNetId: String? = null,
     val wikidataId: String? = null
 ) {
     fun bestDisplayModel(preferFull: Boolean = false): Any? {
@@ -84,9 +75,7 @@ data class PlayerSearchResult(
     val dateOfBirth: String? = null,
     val jerseyNumber: String? = null,
     val photoUrl: String? = null,
-    val espnId: String? = null,
-    val apiFootballId: String? = null,
-    val sportmonksId: String? = null,
+    val playerSourceId: String? = null,
     val theSportsDbId: String? = null,
     val wikidataId: String? = null,
     val goals: Int = 0,

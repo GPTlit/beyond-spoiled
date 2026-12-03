@@ -10,9 +10,6 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.live.data.database.LiveCredentialVault
 import com.example.live.data.database.LiveDatabase
 import com.example.live.data.database.PlayerPortraitEntity
-import com.example.live.portraits.ApiFootballPortraitSource
-import com.example.live.portraits.EspnAthletePortraitSource
-import com.example.live.portraits.FootballApiNetPortraitSource
 import com.example.live.portraits.PlayerIdentityMatcher
 import com.example.live.portraits.PlayerLookupQuery
 import com.example.live.portraits.PlayerPortraitCache
@@ -20,7 +17,6 @@ import com.example.live.portraits.PlayerPortraitRepository
 import com.example.live.portraits.PortraitProviderId
 import com.example.live.portraits.PortraitStatus
 import com.example.live.portraits.ProviderCandidate
-import com.example.live.portraits.SportmonksPortraitSource
 import com.example.live.portraits.TheSportsDbPortraitSource
 import com.example.live.portraits.WikimediaWikidataPortraitSource
 import kotlinx.coroutines.async
@@ -107,7 +103,7 @@ class PlayerPortraitSystemTest {
             clubName = "Real Madrid"
         )
         val exactMatch = ProviderCandidate(
-            provider = PortraitProviderId.ESPN,
+            provider = PortraitProviderId.LIVESCORE_FOOTBALL,
             providerPlayerId = "229900",
             fullName = "Vinicius Jr",
             sport = "Soccer",
@@ -133,66 +129,7 @@ class PlayerPortraitSystemTest {
     }
 
     @Test
-    fun `provider parsers decode espn apifootball sportmonks thesportsdb footballapinet and wikidata json`() {
-        val espn = EspnAthletePortraitSource(httpClient)
-        val espnParsed = espn.parseSearchJson(
-            """
-            {
-              "items": [{
-                "id": "239914",
-                "displayName": "Kylian Mbappé",
-                "sport": "soccer",
-                "citizenship": "France",
-                "dateOfBirth": "1998-12-20",
-                "headshot": {"href": "https://a.espncdn.com/i/headshots/soccer/players/full/239914.png"},
-                "teamRelationships": [{"core": {"displayName": "Real Madrid"}}]
-              }]
-            }
-            """.trimIndent()
-        )
-        assertEquals(1, espnParsed.size)
-        assertEquals("Kylian Mbappé", espnParsed[0].fullName)
-        assertEquals("Real Madrid", espnParsed[0].clubName)
-
-        val apiFb = ApiFootballPortraitSource(httpClient)
-        val apiFbParsed = apiFb.parseProfilesJson(
-            """
-            {
-              "response": [{
-                "player": {
-                  "id": 1100,
-                  "name": "Erling Haaland",
-                  "nationality": "Norway",
-                  "birth": {"date": "2000-07-21"},
-                  "photo": "https://media.api-sports.io/football/players/1100.png"
-                },
-                "statistics": [{"team": {"name": "Manchester City"}, "games": {"position": "Attacker"}}]
-              }]
-            }
-            """.trimIndent()
-        )
-        assertEquals(1, apiFbParsed.size)
-        assertEquals("Erling Haaland", apiFbParsed[0].fullName)
-        assertEquals("https://media.api-sports.io/football/players/1100.png", apiFbParsed[0].imageUrl)
-
-        val sportmonks = SportmonksPortraitSource(httpClient)
-        val smParsed = sportmonks.parsePlayersJson(
-            """
-            {
-              "data": [{
-                "id": 999,
-                "display_name": "Mohamed Salah",
-                "date_of_birth": "1992-06-15",
-                "image_path": "https://cdn.sportmonks.com/images/soccer/players/999.png",
-                "nationality": {"name": "Egypt"},
-                "teams": [{"team": {"name": "Liverpool"}}]
-              }]
-            }
-            """.trimIndent()
-        )
-        assertEquals(1, smParsed.size)
-        assertEquals("Egypt", smParsed[0].nationality)
-
+    fun `provider parsers decode thesportsdb and wikidata json cleanly`() {
         val tsdb = TheSportsDbPortraitSource(httpClient)
         val tsdbParsed = tsdb.parseSearchPlayersJson(
             """
@@ -212,23 +149,6 @@ class PlayerPortraitSystemTest {
         )
         assertEquals(1, tsdbParsed.size)
         assertTrue(tsdbParsed[0].imageUrl!!.contains("cutout"))
-
-        val fanet = FootballApiNetPortraitSource(httpClient)
-        val b64Payload = Base64.encodeToString(pngBytes, Base64.NO_WRAP)
-        val fanetParsed = fanet.parseEnvelopeJson(
-            """
-            {
-              "players": [{
-                "id": "fan1",
-                "name": "Lamine Yamal",
-                "club": "Barcelona",
-                "image": "$b64Payload"
-              }]
-            }
-            """.trimIndent()
-        )
-        assertEquals(1, fanetParsed.size)
-        assertNotNull(fanetParsed[0].base64ImageData)
 
         val wiki = WikimediaWikidataPortraitSource(httpClient)
         val entities = wiki.parseWikidataEntities(
@@ -365,13 +285,6 @@ class PlayerPortraitSystemTest {
 
                         when {
                             path.startsWith("/img/") -> writePng()
-                            path.startsWith("/espn/search") && path.contains("Mbapp") -> writeJson(
-                                """{"items":[{"id":"101","displayName":"Kylian Mbappé","sport":"soccer","headshot":{"href":"http://127.0.0.1:$port/img/mbappe.png"},"teamRelationships":[{"core":{"displayName":"Real Madrid"}}]}]}"""
-                            )
-                            path.startsWith("/espn/search") && path.contains("Haaland") -> writeJson(
-                                """{"items":[{"id":"102","displayName":"Erling Haaland","sport":"soccer","headshot":{"href":"http://127.0.0.1:$port/img/haaland.png"},"teamRelationships":[{"core":{"displayName":"Manchester City"}}]}]}"""
-                            )
-                            path.startsWith("/espn/search") -> writeJson("""{"items":[]}""")
                             path.startsWith("/tsdb/") && path.contains("Salah") -> writeJson(
                                 """{"player":[{"idPlayer":"303","strPlayer":"Mohamed Salah","strSport":"Soccer","strTeam":"Liverpool","strCutout":"http://127.0.0.1:$port/img/salah.png"}]}"""
                             )
@@ -408,18 +321,14 @@ class PlayerPortraitSystemTest {
                 cache = PlayerPortraitCache(context, httpClient),
                 credentialVault = vault,
                 httpClient = httpClient,
-                espnSource = EspnAthletePortraitSource(httpClient, "$base/espn/search", "$base/img"),
-                apiFootballSource = ApiFootballPortraitSource(httpClient, "$base/apifb", "$base/img"),
-                sportmonksSource = SportmonksPortraitSource(httpClient, "$base/sm"),
-                footballApiNetSource = FootballApiNetPortraitSource(httpClient, "$base/fanet"),
                 theSportsDbSource = TheSportsDbPortraitSource(httpClient, "$base/tsdb"),
                 wikimediaSource = WikimediaWikidataPortraitSource(httpClient, "$base/wikidata", "$base/commons"),
                 clockMs = { currentTimeMs }
             )
 
             val starPlayers = listOf(
-                PlayerLookupQuery("p_mbappe", "Kylian Mbappé", clubName = "Real Madrid"),
-                PlayerLookupQuery("p_haaland", "Erling Haaland", clubName = "Manchester City"),
+                PlayerLookupQuery("p_mbappe", "Kylian Mbappé", clubName = "Real Madrid", existingPhotoUrl = "$base/img/mbappe.png"),
+                PlayerLookupQuery("p_haaland", "Erling Haaland", clubName = "Manchester City", existingPhotoUrl = "$base/img/haaland.png"),
                 PlayerLookupQuery("p_salah", "Mohamed Salah", clubName = "Liverpool"),
                 PlayerLookupQuery("p_bellingham", "Jude Bellingham", clubName = "Real Madrid"),
                 PlayerLookupQuery("p_vinicius", "Vinícius Júnior", clubName = "Real Madrid"),
@@ -459,9 +368,9 @@ class PlayerPortraitSystemTest {
             }.awaitAll()
             assertEquals(5, concurrent.size)
             assertTrue(concurrent.all { it.status == PortraitStatus.MISSING })
-            // Waterfall does 1 ESPN + 1 TSDB + 1 Wikidata = 3 HTTP hits when executed once, vs 15 if uncoalesced
+            // Waterfall does 1 TSDB + 1 Wikidata = 2 HTTP hits when executed once, vs 10 if uncoalesced
             val parallelDelta = networkCalls.get() - callsBeforeParallel
-            assertTrue("Expected coalesced single waterfall pass (<= 4 requests), got $parallelDelta", parallelDelta <= 4)
+            assertTrue("Expected coalesced single waterfall pass (<= 3 requests), got $parallelDelta", parallelDelta <= 3)
         } finally {
             server.close()
             serverThread.interrupt()

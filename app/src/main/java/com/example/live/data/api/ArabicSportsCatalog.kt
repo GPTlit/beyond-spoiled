@@ -21,8 +21,105 @@ object ArabicSportsCatalog {
     const val MAURITANIA_ELIGIBILITY_NOTE =
         "Official beIN CONNECT MENA & Mauritania portal (beIN SPORTS NEWS FTA + encrypted beIN SPORTS 1–9 require active beIN subscription)"
 
+    const val STATUS_WORKING = "WORKING"
+    const val STATUS_UNSTABLE = "UNSTABLE"
+    const val STATUS_UNVERIFIED = "UNVERIFIED"
+    const val STATUS_UNAVAILABLE = "UNAVAILABLE"
+    const val STATUS_UNSUPPORTED = "UNSUPPORTED"
+
+    val COUNTRY_REGION_FILTERS = listOf(
+        "All Regions",
+        "Tunisia",
+        "Mauritania",
+        "Morocco",
+        "Algeria",
+        "Egypt",
+        "Saudi Arabia",
+        "Iraq",
+        "Kuwait",
+        "Qatar",
+        "UAE",
+        "Other Arabic Countries",
+        "International TV"
+    )
+
+    private val primaryArabicCountryNames = mapOf(
+        "TN" to "Tunisia",
+        "MR" to "Mauritania",
+        "MA" to "Morocco",
+        "DZ" to "Algeria",
+        "EG" to "Egypt",
+        "SA" to "Saudi Arabia",
+        "IQ" to "Iraq",
+        "KW" to "Kuwait",
+        "QA" to "Qatar",
+        "AE" to "UAE"
+    )
+
+    private val secondaryArabicCountryNames = mapOf(
+        "JO" to "Jordan",
+        "LB" to "Lebanon",
+        "BH" to "Bahrain",
+        "OM" to "Oman",
+        "YE" to "Yemen",
+        "SD" to "Sudan",
+        "LY" to "Libya",
+        "PS" to "Palestine",
+        "SY" to "Syria",
+        "SO" to "Somalia",
+        "DJ" to "Djibouti",
+        "KM" to "Comoros"
+    )
+
+    private val globalCountryNames = primaryArabicCountryNames + secondaryArabicCountryNames + mapOf(
+        "US" to "United States",
+        "GB" to "United Kingdom",
+        "UK" to "United Kingdom",
+        "FR" to "France",
+        "ES" to "Spain",
+        "DE" to "Germany",
+        "IT" to "Italy",
+        "PT" to "Portugal",
+        "TR" to "Turkey",
+        "BR" to "Brazil",
+        "AR" to "Argentina",
+        "CA" to "Canada",
+        "AU" to "Australia",
+        "NL" to "Netherlands",
+        "JP" to "Japan",
+        "KR" to "South Korea",
+        "IN" to "India",
+        "INT" to "International"
+    )
+
+    private val languageNames = mapOf(
+        "ara" to "Arabic",
+        "ar" to "Arabic",
+        "arabic" to "Arabic",
+        "eng" to "English",
+        "en" to "English",
+        "english" to "English",
+        "fra" to "French",
+        "fre" to "French",
+        "fr" to "French",
+        "french" to "French",
+        "spa" to "Spanish",
+        "es" to "Spanish",
+        "spanish" to "Spanish",
+        "por" to "Portuguese",
+        "pt" to "Portuguese",
+        "deu" to "German",
+        "ger" to "German",
+        "de" to "German",
+        "ita" to "Italian",
+        "it" to "Italian",
+        "tur" to "Turkish",
+        "tr" to "Turkish"
+    )
+
     private val nonWordRegex = Regex("[^\\p{L}\\p{N} ]+")
     private val multiSpaceRegex = Regex("\\s+")
+    private val arabicCharRegex = Regex("[\\u0600-\\u06FF\\u0750-\\u077F\\u08A0-\\u08FF]")
     private val digitBoundaryRegexes: Map<Int, Regex> = (1..9).associateWith { n -> Regex("\\b$n\\b") }
 
     val officialBeinChannels: List<OfficialBeinChannelSpec> = buildList {
@@ -90,7 +187,8 @@ object ArabicSportsCatalog {
             Triple("on_time_sports_1", "ON Time Sports 1", "أون تايم سبورتس 1") to "EG",
             Triple("on_time_sports_2", "ON Time Sports 2", "أون تايم سبورتس 2") to "EG",
             Triple("kuwait_sport", "Kuwait Sport", "الكويت الرياضية") to "KW",
-            Triple("sharjah_sports", "Sharjah Sports", "الشارقة الرياضية") to "AE"
+            Triple("sharjah_sports", "Sharjah Sports", "الشارقة الرياضية") to "AE",
+            Triple("al_iraqiya_sports", "Al Iraqiya Sports", "العراقية الرياضية") to "IQ"
         )
         freeArabicSports.forEachIndexed { idx, (triple, cc) ->
             add(
@@ -116,8 +214,202 @@ object ArabicSportsCatalog {
         "abu dhabi sport", "ad sport", "ابوظبي الرياض", "أبوظبي الرياض",
         "dubai sport", "دبي الرياض", "ksa sport", "ssc", "السعودية الرياض",
         "arryadia", "الرياضية", "on time sport", "ontime sport", "اون تايم",
-        "kuwait sport", "sharjah sport", "bahrain sport", "oman sport", "jordan sport"
+        "kuwait sport", "sharjah sport", "bahrain sport", "oman sport", "jordan sport",
+        "iraqiya sport", "alwan sport", "ألوان"
     )
+
+    fun containsArabicScript(text: String?): Boolean {
+        if (text.isNullOrBlank()) return false
+        return arabicCharRegex.containsMatchIn(text)
+    }
+
+    fun normalizeCountryCode(raw: String?, tvgId: String? = null, category: String = "", name: String = ""): String? {
+        val direct = raw?.trim()?.uppercase(Locale.US)
+        if (!direct.isNullOrBlank()) {
+            val mapped = when (direct) {
+                "UK" -> "GB"
+                "TUNISIA" -> "TN"
+                "MAURITANIA" -> "MR"
+                "MOROCCO" -> "MA"
+                "ALGERIA" -> "DZ"
+                "EGYPT" -> "EG"
+                "SAUDI ARABIA", "KSA" -> "SA"
+                "IRAQ" -> "IQ"
+                "KUWAIT" -> "KW"
+                "QATAR" -> "QA"
+                "UAE", "UNITED ARAB EMIRATES" -> "AE"
+                "JORDAN" -> "JO"
+                "LEBANON" -> "LB"
+                "BAHRAIN" -> "BH"
+                "OMAN" -> "OM"
+                "YEMEN" -> "YE"
+                "SUDAN" -> "SD"
+                "LIBYA" -> "LY"
+                "PALESTINE" -> "PS"
+                "SYRIA" -> "SY"
+                else -> if (direct.length == 2 && direct.all { it.isLetter() }) direct else null
+            }
+            if (mapped != null) return mapped
+        }
+
+        val tvgSuffix = tvgId?.substringAfterLast('.', "")?.substringBefore('@')?.trim()?.uppercase(Locale.US)
+        if (!tvgSuffix.isNullOrBlank() && tvgSuffix.length == 2 && tvgSuffix.all { it.isLetter() }) {
+            return if (tvgSuffix == "UK") "GB" else tvgSuffix
+        }
+
+        val combined = "$name $category".lowercase(Locale.US)
+        return when {
+            combined.contains("tunisia") || combined.contains("watania") || combined.contains("hannibal") || combined.contains("nessma") || combined.contains("تونس") -> "TN"
+            combined.contains("mauritania") || combined.contains("el mouritaniya") || combined.contains("sahel tv") || combined.contains("chinguitt") || combined.contains("موريتانيا") -> "MR"
+            combined.contains("morocco") || combined.contains("al oula") || combined.contains("arryadia") || combined.contains("2m ") || combined.contains("المغرب") -> "MA"
+            combined.contains("algeria") || combined.contains("echorouk") || combined.contains("ennahar") || combined.contains("entv") || combined.contains("الجزائر") -> "DZ"
+            combined.contains("egypt") || combined.contains("on time") || combined.contains("ontime") || combined.contains("nile ") || combined.contains("dmc") || combined.contains("masr") || combined.contains("مصر") -> "EG"
+            combined.contains("saudi") || combined.contains("ksa") || combined.contains("rotana") || combined.contains("al ekhbariya") || combined.contains("السعودية") -> "SA"
+            combined.contains("iraq") || combined.contains("iraqiya") || combined.contains("alsharqiya") || combined.contains("sumaria") || combined.contains("العراق") -> "IQ"
+            combined.contains("kuwait") || combined.contains("الكويت") -> "KW"
+            combined.contains("qatar") || combined.contains("alkass") || combined.contains("bein") || combined.contains("jazeera") || combined.contains("قطر") -> "QA"
+            combined.contains("abu dhabi") || combined.contains("dubai") || combined.contains("sharjah") || combined.contains("emarat") || combined.contains("الإمارات") -> "AE"
+            combined.contains("jordan") || combined.contains("roya") || combined.contains("الأردن") -> "JO"
+            combined.contains("lebanon") || combined.contains("lbci") || combined.contains("jadeed") || combined.contains("لبنان") -> "LB"
+            combined.contains("bahrain") || combined.contains("البحرين") -> "BH"
+            combined.contains("oman") || combined.contains("عمان") -> "OM"
+            combined.contains("palestine") || combined.contains("فلسطين") -> "PS"
+            combined.contains("syria") || combined.contains("سوريا") -> "SY"
+            combined.contains("libya") || combined.contains("ليبيا") -> "LY"
+            combined.contains("sudan") || combined.contains("السودان") -> "SD"
+            combined.contains("yemen") || combined.contains("اليمن") -> "YE"
+            else -> null
+        }
+    }
+
+    fun countryDisplayName(code: String?): String? {
+        if (code.isNullOrBlank()) return null
+        val up = code.trim().uppercase(Locale.US)
+        return globalCountryNames[up] ?: up
+    }
+
+    fun countryRegionBucket(countryCode: String?, isArabic: Boolean): String {
+        val up = countryCode?.trim()?.uppercase(Locale.US)
+        if (up != null) {
+            primaryArabicCountryNames[up]?.let { return it }
+            if (secondaryArabicCountryNames.containsKey(up)) return "Other Arabic Countries"
+        }
+        return if (isArabic) "Other Arabic Countries" else "International TV"
+    }
+
+    fun normalizeLanguageCode(raw: String?, name: String = "", originalName: String? = null): String? {
+        val clean = raw?.trim()?.lowercase(Locale.US)
+        if (!clean.isNullOrBlank()) {
+            return when (clean) {
+                "ar", "ara", "arabic" -> "ara"
+                "en", "eng", "english" -> "eng"
+                "fr", "fra", "fre", "french" -> "fra"
+                "es", "spa", "spanish" -> "spa"
+                "pt", "por", "portuguese" -> "por"
+                "de", "deu", "ger", "german" -> "deu"
+                "it", "ita", "italian" -> "ita"
+                "tr", "tur", "turkish" -> "tur"
+                else -> clean.take(3)
+            }
+        }
+        if (containsArabicScript(name) || containsArabicScript(originalName)) return "ara"
+        return null
+    }
+
+    fun languageDisplayName(code: String?): String? {
+        if (code.isNullOrBlank()) return null
+        val clean = code.trim().lowercase(Locale.US)
+        return languageNames[clean] ?: clean.uppercase(Locale.US)
+    }
+
+    fun detectIsArabic(
+        name: String,
+        originalName: String? = null,
+        languageCode: String? = null,
+        countryCode: String? = null,
+        category: String = "",
+        tvgId: String? = null
+    ): Boolean {
+        if (containsArabicScript(name) || containsArabicScript(originalName)) return true
+        val lang = languageCode?.trim()?.lowercase(Locale.US)
+        if (lang == "ara" || lang == "ar" || lang == "arabic") return true
+        val cc = countryCode?.trim()?.uppercase(Locale.US)
+        if (cc != null && (primaryArabicCountryNames.containsKey(cc) || secondaryArabicCountryNames.containsKey(cc))) {
+            return true
+        }
+        val lower = "$name $category ${tvgId.orEmpty()}".lowercase(Locale.US)
+        return lower.contains("arabic") || lower.contains("arab ") || lower.contains("mbc") ||
+            lower.contains("rotana") || lower.contains("alkass") || lower.contains("al jazeera") ||
+            lower.contains("alarabiya") || lower.contains("spacetoon") || lower.contains("arryadia") ||
+            lower.contains("alwan")
+    }
+
+    fun classifyStreamUrl(url: String): Pair<String, String> {
+        val clean = url.trim()
+        val lower = clean.lowercase(Locale.US)
+        val pathOnly = lower.substringBefore("?").substringBefore("#")
+
+        if (lower.startsWith("official://")) {
+            return "OFFICIAL_LINK" to STATUS_UNAVAILABLE
+        }
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
+            return "UNSUPPORTED" to STATUS_UNSUPPORTED
+        }
+        val unsupportedHosts = listOf(
+            "youtube.com/", "www.youtube.com/", "m.youtube.com/", "youtu.be/",
+            "twitch.tv/", "www.twitch.tv/", "dailymotion.com/", "vimeo.com/",
+            "facebook.com/", "instagram.com/", "tiktok.com/"
+        )
+        if (unsupportedHosts.any { lower.contains(it) } ||
+            pathOnly.endsWith(".html") || pathOnly.endsWith(".htm") || pathOnly.endsWith(".php")
+        ) {
+            return "UNSUPPORTED" to STATUS_UNSUPPORTED
+        }
+        val fmt = when {
+            pathOnly.endsWith(".m3u8") || lower.contains("/hls/") || lower.contains("format=m3u8") -> "HLS"
+            pathOnly.endsWith(".mpd") || lower.contains("/dash/") -> "DASH"
+            else -> "TS"
+        }
+        return fmt to STATUS_UNVERIFIED
+    }
+
+    /**
+     * Extracts competition names ONLY when grounded by real broadcaster/EPG metadata text.
+     * Generic names containing only "sports" / "sport" NEVER generate fake tournament labels.
+     */
+    fun extractVerifiedCompetitionsFromText(vararg metadataTexts: String?): String? {
+        val combined = metadataTexts.filterNotNull().joinToString(" ").lowercase(Locale.US)
+        if (combined.isBlank()) return null
+        val matched = linkedSetOf<String>()
+        if (combined.contains("uefa champions league") || combined.contains("champions league") || combined.contains("دوري أبطال أوروبا")) {
+            matched.add("UEFA Champions League")
+        }
+        if (combined.contains("la liga") || combined.contains("laliga") || combined.contains("الدوري الإسباني")) {
+            matched.add("La Liga")
+        }
+        if (combined.contains("premier league") || combined.contains("الدوري الإنجليزي")) {
+            matched.add("Premier League")
+        }
+        if (combined.contains("saudi pro league") || combined.contains("roshn") || combined.contains("دوري روشن")) {
+            matched.add("Saudi Pro League")
+        }
+        if (combined.contains("afc champions") || combined.contains("دوري أبطال آسيا")) {
+            matched.add("AFC Champions League")
+        }
+        if (combined.contains("serie a") || combined.contains("الدوري الإيطالي")) {
+            matched.add("Serie A")
+        }
+        if (combined.contains("bundesliga") || combined.contains("الدوري الألماني")) {
+            matched.add("Bundesliga")
+        }
+        if (combined.contains("ligue 1") || combined.contains("الدوري الفرنسي")) {
+            matched.add("Ligue 1")
+        }
+        if (combined.contains("europa league") || combined.contains("الدوري الأوروبي")) {
+            matched.add("Europa League")
+        }
+        return matched.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+    }
 
     fun normalizeChannelKey(rawName: String, tvgId: String? = null): String {
         val combined = "${tvgId.orEmpty()} $rawName".lowercase(Locale.US)
@@ -134,6 +426,11 @@ object ArabicSportsCatalog {
             .replace(nonWordRegex, " ")
             .replace(multiSpaceRegex, " ")
             .trim()
+
+        if (combined.contains("alwan") || combined.contains("الوان")) {
+            val num = extractChannelNumber(combined, 1..9)
+            return if (num != null) "alwan_sport_$num" else "alwan_sport"
+        }
 
         if (combined.contains("bein") || combined.contains("بي ان")) {
             if (combined.contains("news") || combined.contains("الاخبار") || combined.contains("اخبار")) {
@@ -243,8 +540,9 @@ object ArabicSportsCatalog {
     }
 
     fun isHighlightedArabicSports(channel: LiveChannel): Boolean {
-        val text = "${channel.name} ${channel.tvgId.orEmpty()} ${channel.category}".lowercase(Locale.US)
+        val text = "${channel.name} ${channel.originalName.orEmpty()} ${channel.tvgId.orEmpty()} ${channel.category}".lowercase(Locale.US)
         return sportsHintTokens.any { text.contains(it) } ||
+            ((channel.isSports || channel.isFootball) && channel.isArabic) ||
             channel.providerId.startsWith("prov_arabic_") ||
             channel.providerId == "prov_official_bein_guide"
     }
@@ -282,16 +580,24 @@ object ArabicSportsCatalog {
         val specRank = curatedArabicSportsSpecs.associate { it.canonicalId to it.priorityRank }
         return channels.sortedWith(
             compareBy<LiveChannel> { ch ->
-                val key = normalizeChannelKey(ch.name, ch.tvgId)
-                specRank[key] ?: when {
+                val baseRank = specRank[normalizeChannelKey(ch.name, ch.tvgId)] ?: when {
+                    ch.playbackStatus == STATUS_WORKING && isHighlightedArabicSports(ch) -> 12
                     isArabicBeinChannel(ch) -> 15
                     isHighlightedArabicSports(ch) -> 30
                     isFamousNonSportsChannel(ch.name, ch.tvgId, ch.category) -> 40
+                    ch.isArabic && (ch.isFootball || ch.isSports) -> 45
                     ch.isFootball -> 50
                     ch.isSports -> 60
+                    ch.isArabic -> 70
                     else -> 90
                 }
-            }.thenByDescending { !it.streamUrl.startsWith("official://") }
+                when (ch.playbackStatus) {
+                    STATUS_UNAVAILABLE -> baseRank + 500
+                    STATUS_UNSUPPORTED -> baseRank + 1000
+                    else -> baseRank
+                }
+            }.thenByDescending { it.isPlayableInApp }
+                .thenByDescending { it.playbackStatus == STATUS_WORKING }
                 .thenByDescending { !it.logoUrl.isNullOrBlank() }
                 .thenBy { it.name }
         )
@@ -330,9 +636,18 @@ object ArabicSportsCatalog {
                 id = "ch_official_${spec.canonicalId}",
                 providerId = "prov_official_bein_guide",
                 name = spec.displayName,
+                originalName = spec.arabicName,
                 logoUrl = null,
                 streamUrl = "official://${spec.officialWatchUrl}",
-                category = "Arabic Sports · Official beIN",
+                category = "Arabic Sports",
+                countryCode = "QA",
+                countryName = "Qatar",
+                languageCode = "ara",
+                languageName = "Arabic",
+                streamFormat = "OFFICIAL_LINK",
+                sourceRepo = "Official beIN Guide",
+                playbackStatus = STATUS_UNAVAILABLE,
+                isArabic = true,
                 tvgId = spec.epgChannelId,
                 isSports = true,
                 isFootball = true

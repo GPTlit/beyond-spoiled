@@ -202,7 +202,10 @@ data class CompetitionOverviewBundle(
     val standings: List<TeamStandingRow> = emptyList(),
     val topScorers: List<PlayerStatLeader> = emptyList(),
     val topAssists: List<PlayerStatLeader> = emptyList(),
-    val upcomingMatches: List<FootballMatch> = emptyList()
+    val upcomingMatches: List<FootballMatch> = emptyList(),
+    val leagueSlug: String? = null,
+    val lastSyncedAt: String? = null,
+    val availabilityNote: String? = null
 )
 
 data class ClubOverviewBundle(
@@ -214,7 +217,9 @@ data class ClubOverviewBundle(
     val coachName: String? = null,
     val coachPhotoUrl: String? = null,
     val squad: List<MatchPlayer> = emptyList(),
-    val upcomingMatches: List<FootballMatch> = emptyList()
+    val upcomingMatches: List<FootballMatch> = emptyList(),
+    val stadiumName: String? = null,
+    val lastSyncedAt: String? = null
 )
 
 data class MatchDetailBundle(
@@ -237,5 +242,8 @@ data class MatchDetailBundle(
     val attendance: String? = null,
     val topScorers: List<PlayerStatLeader> = emptyList(),
     val topAssists: List<PlayerStatLeader> = emptyList(),
-    val dataProviders: List<String> = emptyList()
+    val dataProviders: List<String> = emptyList(),
+    val broadcasts: List<String> = emptyList(),
+    val lastSyncedAt: String? = null,
+    val availabilityNote: String? = null
 )

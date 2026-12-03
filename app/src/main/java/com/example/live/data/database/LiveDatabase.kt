@@ -14,9 +14,11 @@ import androidx.room.RoomDatabase
         PlayerPortraitEntity::class,
         UnifiedChannelEntity::class,
         ChannelSourceEntity::class,
-        EpgProgrammeEntity::class
+        EpgProgrammeEntity::class,
+        RepoSyncDiagnosticEntity::class,
+        CachedFootballPayloadEntity::class
     ],
-    version = 3,
+    version = 5,
     exportSchema = false
 )
 abstract class LiveDatabase : RoomDatabase() {
@@ -28,6 +30,8 @@ abstract class LiveDatabase : RoomDatabase() {
     abstract fun unifiedChannelDao(): UnifiedChannelDao
     abstract fun channelSourceDao(): ChannelSourceDao
     abstract fun epgProgrammeDao(): EpgProgrammeDao
+    abstract fun repoSyncDiagnosticDao(): RepoSyncDiagnosticDao
+    abstract fun footballCacheDao(): FootballCacheDao
 
     companion object {
         @Volatile

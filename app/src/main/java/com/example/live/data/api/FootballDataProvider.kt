@@ -1,22 +1,26 @@
 package com.example.live.data.api
 
-import com.example.live.data.models.FootballMatch
-import com.example.live.data.models.MatchDetailBundle
-
 sealed class FootballApiResult<out T> {
     data class Success<T>(val data: T) : FootballApiResult<T>()
     data object MissingApiKey : FootballApiResult<Nothing>()
-    data class Error(val message: String, val isRateLimited: Boolean = false) : FootballApiResult<Nothing>()
+    data class Error(
+        val message: String,
+        val isRateLimited: Boolean = false,
+        val retryAfterSeconds: Long? = null
+    ) : FootballApiResult<Nothing>()
 }
 
-interface FootballDataProvider {
-    suspend fun fetchFixturesByDate(dateIso: String, timezoneId: String, apiKey: String): FootballApiResult<List<FootballMatch>>
-    suspend fun fetchFixturesInRange(
-        startDateIso: String,
-        endDateIso: String,
-        timezoneId: String,
-        apiKey: String
-    ): FootballApiResult<List<FootballMatch>> = fetchFixturesByDate(startDateIso, timezoneId, apiKey)
-    suspend fun fetchLiveFixtures(timezoneId: String, apiKey: String): FootballApiResult<List<FootballMatch>>
-    suspend fun fetchMatchDetails(match: FootballMatch, apiKey: String): FootballApiResult<MatchDetailBundle>
-}
+data class FootballRateLimitStatus(
+    val limit: Int? = null,
+    val remaining: Int? = null,
+    val resetEpochSeconds: Long? = null,
+    val retryAfterSeconds: Long? = null,
+    val cacheControlMaxAgeSeconds: Long? = null
+)
+
+data class LivescoreApiPayload<T>(
+    val data: T,
+    val rawJson: String,
+    val lastSyncedAt: String? = null,
+    val rateLimit: FootballRateLimitStatus = FootballRateLimitStatus()
+)

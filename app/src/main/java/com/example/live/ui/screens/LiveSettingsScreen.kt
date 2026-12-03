@@ -65,7 +65,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import android.content.Intent
 import android.widget.Toast
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material.icons.rounded.CalendarMonth
@@ -74,6 +73,7 @@ import androidx.compose.material.icons.rounded.VerifiedUser
 import com.example.live.data.api.ArabicSportsCatalog
 import com.example.live.data.models.ChannelMapping
 import com.example.live.data.models.CompetitionCategory
+import com.example.live.data.models.FootballFreshnessInfo
 import com.example.live.data.models.LiveChannel
 import com.example.live.data.models.LivePlaybackPreferences
 import com.example.live.data.models.LiveProvider
@@ -81,14 +81,10 @@ import com.example.live.data.models.ProviderType
 import com.example.live.ui.components.AddManualChannelDialog
 import com.example.live.ui.components.AddM3uUrlDialog
 import com.example.live.ui.components.AddXtreamDialog
-import com.example.live.ui.components.ApiFootballKeyDialog
 import com.example.live.ui.components.ChannelPickerMappingDialog
-import com.example.live.ui.components.OptionalProviderKeyDialog
 import com.example.live.ui.components.liveDialogTextFieldColors
-import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.BlackBackground
 import com.example.ui.theme.ButtonDarkGray
-import com.example.ui.theme.DarkDivider
 import com.example.ui.theme.DarkSurface
 import com.example.ui.theme.SurfaceCard
 import com.example.ui.theme.TextPrimary
@@ -100,9 +96,7 @@ fun LiveSettingsScreen(
     channels: List<LiveChannel>,
     mappings: List<ChannelMapping>,
     preferences: LivePlaybackPreferences,
-    hasFootballApiKey: Boolean,
     isBusy: Boolean,
-    onSaveFootballApiKey: (String) -> Unit,
     onAddM3uUrl: (name: String, url: String, userAgent: String?, referer: String?) -> Unit,
     onImportLocalM3u: (name: String, uri: Uri) -> Unit,
     onAddXtream: (name: String, serverUrl: String, username: String, password: String) -> Unit,
@@ -118,29 +112,23 @@ fun LiveSettingsScreen(
     onRefreshAll: () -> Unit,
     onClearCaches: () -> Unit,
     onRestorePublicIptv: () -> Unit = {},
-    hasFootballDataOrgKey: Boolean = false,
-    onSaveFootballDataOrgKey: (String) -> Unit = {},
-    hasSportmonksToken: Boolean = false,
-    hasFootballApiNetKey: Boolean = false,
-    onSaveSportmonksToken: (String) -> Unit = {},
-    onSaveFootballApiNetKey: (String) -> Unit = {},
+    footballFreshnessInfo: FootballFreshnessInfo = FootballFreshnessInfo(),
+    onSyncFootballDataNow: () -> Unit = {},
     onValidateStreamsNow: () -> Unit = {},
     onSyncEpgNow: () -> Unit = {},
     favoriteCompetitions: Set<CompetitionCategory> = emptySet(),
     onToggleFavoriteCompetition: (CompetitionCategory) -> Unit = {},
+    repoDiagnostics: List<com.example.live.data.models.RepoSyncDiagnostic> = emptyList(),
     onSearchChannels: (suspend (String) -> List<LiveChannel>)? = null,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    var showApiKeyDialog by remember { mutableStateOf(false) }
-    var showFootballDataOrgDialog by remember { mutableStateOf(false) }
-    var showSportmonksDialog by remember { mutableStateOf(false) }
-    var showFootballApiNetDialog by remember { mutableStateOf(false) }
     var showM3uDialog by remember { mutableStateOf(false) }
     var showXtreamDialog by remember { mutableStateOf(false) }
     var showManualDialog by remember { mutableStateOf(false) }
     var showUserAgentDialog by remember { mutableStateOf(false) }
+    var showBeinNoticeDialog by remember { mutableStateOf(false) }
     var renameTargetProvider by remember { mutableStateOf<LiveProvider?>(null) }
     var mappingCategoryTarget by remember { mutableStateOf<CompetitionCategory?>(null) }
     var showCompetitionSelectDialog by remember { mutableStateOf(false) }
@@ -285,60 +273,41 @@ fun LiveSettingsScreen(
                 }
             }
 
-            // Section 1: Football Data & Portrait Providers
+            // Section 1: Football Data Source (livescoreFootball)
             item {
-                SettingsSectionHeader("FOOTBALL DATA & PLAYER PORTRAITS")
+                SettingsSectionHeader("FOOTBALL DATA SOURCE (LIVESCOREFOOTBALL)")
                 Spacer(modifier = Modifier.height(6.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SettingsActionCard(
-                        icon = Icons.Rounded.Key,
-                        title = "API-Football v3 Key (Optional Upgrade)",
-                        subtitle = if (hasFootballApiKey) {
-                            "API-Football v3 Active (Encrypted in Android Keystore)"
-                        } else {
-                            "Built-in Public Football Feed Active — tap to add API-Football v3 key"
-                        },
-                        accentTint = Color.White,
-                        onClick = { showApiKeyDialog = true },
-                        testTag = "settings_football_api_button"
-                    )
-                    SettingsActionCard(
-                        icon = Icons.Rounded.Key,
-                        title = "football-data.org v4 Key (Fixtures & Standings)",
-                        subtitle = if (hasFootballDataOrgKey) {
-                            "football-data.org v4 Active for matchdays & tables"
-                        } else {
-                            "Optional secondary fixture, matchday & standings source"
-                        },
-                        accentTint = Color.White,
-                        onClick = { showFootballDataOrgDialog = true },
-                        testTag = "settings_football_data_org_button"
-                    )
-                    SettingsActionCard(
-                        icon = Icons.Rounded.Key,
-                        title = "Sportmonks v3 API Token (Portraits & Lineups)",
-                        subtitle = if (hasSportmonksToken) {
-                            "Sportmonks v3 Active for lineups & portrait lookups"
-                        } else {
-                            "Optional paid high-coverage lineup & player photo source"
-                        },
-                        accentTint = Color.White,
-                        onClick = { showSportmonksDialog = true },
-                        testTag = "settings_sportmonks_token_button"
-                    )
-                    SettingsActionCard(
-                        icon = Icons.Rounded.Key,
-                        title = "FootballAPI.net API Key (Lineups & Portraits)",
-                        subtitle = if (hasFootballApiNetKey) {
-                            "FootballAPI.net Active for lineups & portraits"
-                        } else {
-                            "Optional secondary lineup & player portrait provider"
-                        },
-                        accentTint = Color.White,
-                        onClick = { showFootballApiNetDialog = true },
-                        testTag = "settings_football_api_net_button"
-                    )
+                val syncLabel = footballFreshnessInfo.lastSuccessfulSyncAt?.takeIf { it.isNotBlank() }
+                    ?: "Not synced yet"
+                val intlNote = if (footballFreshnessInfo.activeInternationalCompetitions == 0) {
+                    " · 0 active international cups"
+                } else {
+                    " · ${footballFreshnessInfo.activeInternationalCompetitions} international"
                 }
+                val rateNote = footballFreshnessInfo.rateLimitRemaining?.let { rem ->
+                    val max = footballFreshnessInfo.rateLimitLimit ?: 120
+                    " · Rate limit $rem/$max"
+                } ?: ""
+                val subtitleText = buildString {
+                    append("No API key required. Direct MongoDB snapshots served by background listener")
+                    if (footballFreshnessInfo.activeClubCompetitions > 0 || footballFreshnessInfo.matchesCount > 0) {
+                        append(" (${footballFreshnessInfo.activeClubCompetitions} club leagues · ${footballFreshnessInfo.matchesCount} matches$intlNote).")
+                    } else {
+                        append(".")
+                    }
+                    append("\nLast upstream sync: $syncLabel$rateNote. Tap to refresh now.")
+                    footballFreshnessInfo.errorNote?.takeIf { it.isNotBlank() }?.let { err ->
+                        append("\nNote: $err")
+                    }
+                }
+                SettingsActionCard(
+                    icon = Icons.Rounded.SportsSoccer,
+                    title = "livescoreFootball Snapshot API (worldcup26.ir)",
+                    subtitle = subtitleText,
+                    accentTint = Color.White,
+                    onClick = onSyncFootballDataNow,
+                    testTag = "settings_football_source_card"
+                )
             }
 
             // Section 2: Add IPTV Sources, EPG & Stream Health
@@ -394,17 +363,10 @@ fun LiveSettingsScreen(
                     )
                     SettingsActionCard(
                         icon = Icons.Rounded.Public,
-                        title = "Official beIN CONNECT MENA & Mauritania",
+                        title = "beIN & Arabic Sports Coverage Status",
                         subtitle = ArabicSportsCatalog.MAURITANIA_ELIGIBILITY_NOTE,
                         accentTint = Color.White,
-                        onClick = {
-                            runCatching {
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(ArabicSportsCatalog.BEIN_CONNECT_MENA_URL))
-                                context.startActivity(intent)
-                            }.onFailure {
-                                Toast.makeText(context, "Unable to open browser", Toast.LENGTH_SHORT).show()
-                            }
-                        },
+                        onClick = { showBeinNoticeDialog = true },
                         testTag = "settings_official_bein_portal"
                     )
                     if (providers.none { it.type == ProviderType.PUBLIC_API }) {
@@ -416,6 +378,59 @@ fun LiveSettingsScreen(
                             onClick = onRestorePublicIptv,
                             testTag = "settings_restore_public_iptv"
                         )
+                    }
+                }
+            }
+
+            if (repoDiagnostics.isNotEmpty()) {
+                item {
+                    SettingsSectionHeader("IPTV REPOSITORY SYNC STATUS (${repoDiagnostics.size})")
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        repoDiagnostics.forEach { diag ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(SurfaceCard)
+                                    .padding(12.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = diag.repoLabel,
+                                        color = TextPrimary,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = diag.status,
+                                        color = if (diag.status == "OK") Color(0xFF4ADE80) else Color(0xFFFBBF24),
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "${diag.discoveredCount} total · ${diag.arabicCount} Arabic · ${diag.sportsCount} sports · ${diag.workingCount} verified",
+                                    color = TextSecondary,
+                                    fontSize = 12.sp
+                                )
+                                if (!diag.errorMessage.isNullOrBlank()) {
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = diag.errorMessage,
+                                        color = Color(0xFFB4B4BC),
+                                        fontSize = 11.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -660,47 +675,6 @@ fun LiveSettingsScreen(
         }
     }
 
-    if (showApiKeyDialog) {
-        ApiFootballKeyDialog(
-            hasExistingKey = hasFootballApiKey,
-            onDismiss = { showApiKeyDialog = false },
-            onSave = onSaveFootballApiKey
-        )
-    }
-
-    if (showFootballDataOrgDialog) {
-        OptionalProviderKeyDialog(
-            title = "football-data.org v4 API Key",
-            fieldLabel = "X-Auth-Token",
-            description = "Enter your football-data.org v4 token for matchdays, standings, and head-to-head stats.",
-            hasExistingKey = hasFootballDataOrgKey,
-            onDismiss = { showFootballDataOrgDialog = false },
-            onSave = onSaveFootballDataOrgKey
-        )
-    }
-
-    if (showSportmonksDialog) {
-        OptionalProviderKeyDialog(
-            title = "Sportmonks v3 API Token",
-            fieldLabel = "api_token",
-            description = "Enter your Sportmonks v3 Football API token for player portrait verification.",
-            hasExistingKey = hasSportmonksToken,
-            onDismiss = { showSportmonksDialog = false },
-            onSave = onSaveSportmonksToken
-        )
-    }
-
-    if (showFootballApiNetDialog) {
-        OptionalProviderKeyDialog(
-            title = "FootballAPI.net API Key",
-            fieldLabel = "API Key",
-            description = "Enter your FootballAPI.net key for secondary Base64 player portraits.",
-            hasExistingKey = hasFootballApiNetKey,
-            onDismiss = { showFootballApiNetDialog = false },
-            onSave = onSaveFootballApiNetKey
-        )
-    }
-
     if (showM3uDialog) {
         AddM3uUrlDialog(
             onDismiss = { showM3uDialog = false },
@@ -835,6 +809,29 @@ fun LiveSettingsScreen(
             onSelectChannel = { ch -> onSaveCompetitionMapping(ch.id, catTarget) },
             onDismiss = { mappingCategoryTarget = null },
             onSearchChannels = onSearchChannels
+        )
+    }
+
+    if (showBeinNoticeDialog) {
+        AlertDialog(
+            onDismissRequest = { showBeinNoticeDialog = false },
+            containerColor = DarkSurface,
+            title = { Text("beIN & Subscription Channels Notice", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    text = "Beyond plays only verified direct HLS/DASH/TS streams inside the app. Paid subscription feeds (such as beIN SPORTS 1–9, Starzplay, Thmanyah, or Alwan Sport) are never fabricated and appear as unavailable unless you supply an authorized playlist or Xtream source.",
+                    color = TextSecondary,
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = { showBeinNoticeDialog = false },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)
+                ) {
+                    Text("Close", fontWeight = FontWeight.Bold)
+                }
+            }
         )
     }
 }

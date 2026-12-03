@@ -1,5 +1,6 @@
 package com.example.live.data.parsers
 
+import com.example.live.data.api.ArabicSportsCatalog
 import com.example.live.data.models.LiveChannel
 import java.io.BufferedReader
 import java.io.InputStream
@@ -16,7 +17,7 @@ object M3uParser {
         "sport", "sports", "رياض", "bein", "beinsport", "bein sport", "ssc", "espn",
         "sky sport", "tnt sport", "bt sport", "dazn", "arena", "alkass", "alkas",
         "ad sport", "ad-sport", "abu dhabi", "thmanyah", "shahid", "premier",
-        "fox sport", "cbs sport", "eurosport", "canal+", "eleven"
+        "fox sport", "cbs sport", "eurosport", "canal+", "eleven", "alwan", "ألوان"
     )
 
     private val footballKeywords = listOf(
@@ -28,28 +29,52 @@ object M3uParser {
 
     fun parse(
         inputStream: InputStream,
-        providerId: String
+        providerId: String,
+        sourceRepo: String = "M3U",
+        defaultCountryCode: String? = null,
+        defaultLanguageCode: String? = null
     ): List<LiveChannel> {
         val reader = BufferedReader(InputStreamReader(inputStream, Charsets.UTF_8))
-        return parseLines(reader.lineSequence(), providerId)
+        return parseLines(
+            lines = reader.lineSequence(),
+            providerId = providerId,
+            sourceRepo = sourceRepo,
+            defaultCountryCode = defaultCountryCode,
+            defaultLanguageCode = defaultLanguageCode
+        )
     }
 
     fun parseText(
         content: String,
-        providerId: String
+        providerId: String,
+        sourceRepo: String = "M3U",
+        defaultCountryCode: String? = null,
+        defaultLanguageCode: String? = null
     ): List<LiveChannel> {
-        return parseLines(content.lineSequence(), providerId)
+        return parseLines(
+            lines = content.lineSequence(),
+            providerId = providerId,
+            sourceRepo = sourceRepo,
+            defaultCountryCode = defaultCountryCode,
+            defaultLanguageCode = defaultLanguageCode
+        )
     }
 
     private fun parseLines(
         lines: Sequence<String>,
-        providerId: String
+        providerId: String,
+        sourceRepo: String,
+        defaultCountryCode: String?,
+        defaultLanguageCode: String?
     ): List<LiveChannel> {
         val result = ArrayList<LiveChannel>()
         var pendingName: String? = null
+        var pendingTvgName: String? = null
         var pendingTvgId: String? = null
         var pendingLogo: String? = null
         var pendingGroup: String? = null
+        var pendingCountry: String? = null
+        var pendingLanguage: String? = null
         var pendingUserAgent: String? = null
         var pendingReferer: String? = null
         val pendingHeaders = mutableMapOf<String, String>()
@@ -62,9 +87,12 @@ object M3uParser {
                 line.startsWith("#EXTM3U", ignoreCase = true) -> Unit
                 line.startsWith("#EXTINF:", ignoreCase = true) -> {
                     pendingName = null
+                    pendingTvgName = null
                     pendingTvgId = null
                     pendingLogo = null
                     pendingGroup = null
+                    pendingCountry = null
+                    pendingLanguage = null
                     pendingUserAgent = null
                     pendingReferer = null
                     pendingHeaders.clear()
@@ -81,10 +109,12 @@ object M3uParser {
                     pendingTvgId = attrs["tvg-id"]?.takeIf { it.isNotBlank() }
                     pendingLogo = attrs["tvg-logo"]?.takeIf { it.isNotBlank() }
                     pendingGroup = attrs["group-title"]?.takeIf { it.isNotBlank() }
+                    pendingCountry = (attrs["tvg-country"] ?: attrs["country"])?.takeIf { it.isNotBlank() }
+                    pendingLanguage = (attrs["tvg-language"] ?: attrs["language"])?.takeIf { it.isNotBlank() }
                     pendingUserAgent = attrs["user-agent"]?.takeIf { it.isNotBlank() }
                     pendingReferer = (attrs["http-referrer"] ?: attrs["referer"])?.takeIf { it.isNotBlank() }
-                    pendingName = titlePart.takeIf { it.isNotBlank() }
-                        ?: attrs["tvg-name"]?.takeIf { it.isNotBlank() }
+                    pendingTvgName = attrs["tvg-name"]?.takeIf { it.isNotBlank() }
+                    pendingName = titlePart.takeIf { it.isNotBlank() } ?: pendingTvgName
                 }
                 line.startsWith("#EXTGRP:", ignoreCase = true) -> {
                     val grp = line.substringAfter(':').trim()
@@ -125,18 +155,63 @@ object M3uParser {
                             .firstOrNull { it.key.equals("Referer", ignoreCase = true) }?.value
 
                         val channelName = pendingName ?: "Channel ${result.size + 1}"
-                        val category = pendingGroup ?: inferCategory(channelName)
-                        val isSports = looksLikeSports(category, channelName)
-                        val isFootball = looksLikeFootball(category, channelName)
+                        val originalName = when {
+                            !pendingTvgName.isNullOrBlank() && !pendingTvgName.equals(channelName, ignoreCase = true) ->
+                                pendingTvgName
+                            ArabicSportsCatalog.containsArabicScript(channelName) -> channelName
+                            else -> null
+                        }
+                        val explicitGroup = pendingGroup?.trim()?.takeIf {
+                            it.isNotBlank() && !it.equals("Undefined", ignoreCase = true)
+                        }
+                        val rawCategory = explicitGroup ?: inferCategory(channelName)
+                        val isSports = looksLikeSports(rawCategory, channelName)
+                        val isFootball = looksLikeFootball(rawCategory, channelName)
+                        val category = explicitGroup ?: ArabicSportsCatalog.inferChannelCategory(
+                            name = channelName,
+                            rawCategory = rawCategory,
+                            isSports = isSports,
+                            isFootball = isFootball
+                        )
+                        val countryCode = ArabicSportsCatalog.normalizeCountryCode(
+                            raw = pendingCountry ?: defaultCountryCode,
+                            tvgId = pendingTvgId,
+                            category = rawCategory,
+                            name = channelName
+                        )
+                        val languageCode = ArabicSportsCatalog.normalizeLanguageCode(
+                            raw = pendingLanguage ?: defaultLanguageCode,
+                            name = channelName,
+                            originalName = originalName
+                        )
+                        val isArabic = ArabicSportsCatalog.detectIsArabic(
+                            name = channelName,
+                            originalName = originalName,
+                            languageCode = languageCode,
+                            countryCode = countryCode,
+                            category = rawCategory,
+                            tvgId = pendingTvgId
+                        )
+                        val finalLangCode = languageCode ?: if (isArabic) "ara" else null
+                        val (streamFormat, playbackStatus) = ArabicSportsCatalog.classifyStreamUrl(cleanUrl)
 
                         result.add(
                             LiveChannel(
                                 id = stableChannelId(providerId, cleanUrl, channelName),
                                 providerId = providerId,
                                 name = channelName,
+                                originalName = originalName,
                                 logoUrl = pendingLogo,
                                 streamUrl = cleanUrl,
                                 category = category,
+                                countryCode = countryCode,
+                                countryName = ArabicSportsCatalog.countryDisplayName(countryCode),
+                                languageCode = finalLangCode,
+                                languageName = ArabicSportsCatalog.languageDisplayName(finalLangCode),
+                                streamFormat = streamFormat,
+                                sourceRepo = sourceRepo,
+                                playbackStatus = playbackStatus,
+                                isArabic = isArabic,
                                 tvgId = pendingTvgId,
                                 isSports = isSports,
                                 isFootball = isFootball,
@@ -150,9 +225,12 @@ object M3uParser {
                         )
                     }
                     pendingName = null
+                    pendingTvgName = null
                     pendingTvgId = null
                     pendingLogo = null
                     pendingGroup = null
+                    pendingCountry = null
+                    pendingLanguage = null
                     pendingUserAgent = null
                     pendingReferer = null
                     pendingHeaders.clear()

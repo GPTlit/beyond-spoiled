@@ -2,6 +2,7 @@ package com.example.live.data.api
 
 import com.example.live.data.database.ChannelSourceDao
 import com.example.live.data.database.ChannelSourceEntity
+import com.example.live.data.database.LiveChannelDao
 import com.example.live.data.models.LivePlaybackPreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -17,17 +18,19 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 data class StreamValidationResult(
-    val status: String, // WORKING, UNSTABLE, UNAVAILABLE
+    val status: String, // WORKING, UNSTABLE, UNAVAILABLE, UNSUPPORTED
     val latencyMs: Long,
     val failureReason: String? = null
 )
 
 /**
  * Real multi-stage stream health validator:
+ * Stage 0: Rejects browser web pages (YouTube/Twitch/.html) as UNSUPPORTED and official:// links as UNAVAILABLE.
  * Stage 1: HTTP GET -> requires 2xx (never marks 403/404/5xx working).
  * Stage 2: Rejects text/html pages or HTML markup disguised as 200 OK.
  * Stage 3: For HLS (#EXTM3U), parses master variants -> media playlist (#EXTINF segments) ->
  * fetches first segment bytes and verifies MPEG-TS sync byte (0x47) or ISO-BMFF (ftyp/moof/mdat).
+ * Stage 4: For MPEG-DASH (.mpd / dash+xml), validates <MPD manifest signature.
  * For non-HLS TS/MP4 streams, inspects initial bytes for TS sync (0x47) or MP4/FLV headers.
  */
 class StreamValidationService(
@@ -42,6 +45,7 @@ class StreamValidationService(
         const val STATUS_UNSTABLE = "UNSTABLE"
         const val STATUS_UNAVAILABLE = "UNAVAILABLE"
         const val STATUS_UNVERIFIED = "UNVERIFIED"
+        const val STATUS_UNSUPPORTED = "UNSUPPORTED"
         private const val BASE_BACKOFF_MS = 2 * 60_000L
         private const val MAX_BACKOFF_MS = 6 * 60 * 60_000L
     }
@@ -49,7 +53,8 @@ class StreamValidationService(
     suspend fun validateSources(
         dao: ChannelSourceDao,
         sources: List<ChannelSourceEntity>,
-        force: Boolean = false
+        force: Boolean = false,
+        channelDao: LiveChannelDao? = null
     ): Map<String, StreamValidationResult> = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         val semaphore = Semaphore(6)
@@ -65,6 +70,7 @@ class StreamValidationService(
                     }
                     semaphore.withPermit {
                         val res = validateSingleUrl(src.streamUrl, src.userAgent, src.referer)
+                        val checkedAt = System.currentTimeMillis()
                         val failures = if (res.status == STATUS_WORKING) 0 else src.consecutiveFailures + 1
                         val backoffMs = if (failures == 0) 0L else {
                             val shift = (failures - 1).coerceAtMost(7)
@@ -75,10 +81,16 @@ class StreamValidationService(
                                 validationStatus = res.status,
                                 latencyMs = res.latencyMs,
                                 failureReason = res.failureReason,
-                                lastValidatedMs = System.currentTimeMillis(),
+                                lastValidatedMs = checkedAt,
                                 consecutiveFailures = failures,
-                                nextRetryAtMs = if (failures == 0) 0L else System.currentTimeMillis() + backoffMs
+                                nextRetryAtMs = if (failures == 0) 0L else checkedAt + backoffMs
                             )
+                        )
+                        channelDao?.updateChannelHealthByUrl(
+                            streamUrl = src.streamUrl,
+                            status = res.status,
+                            checkedAtMs = checkedAt,
+                            latencyMs = res.latencyMs
                         )
                         src.sourceId to res
                     }
@@ -93,13 +105,20 @@ class StreamValidationService(
         userAgent: String? = null,
         referer: String? = null
     ): StreamValidationResult {
-        if (streamUrl.startsWith("official://", ignoreCase = true)) {
-            return StreamValidationResult(STATUS_WORKING, 1L, null)
+        val (classifiedFormat, classifiedStatus) = ArabicSportsCatalog.classifyStreamUrl(streamUrl)
+        if (classifiedFormat == "OFFICIAL_LINK") {
+            return StreamValidationResult(
+                status = STATUS_UNAVAILABLE,
+                latencyMs = 0L,
+                failureReason = "Metadata-only channel listing (no direct stream URL)"
+            )
         }
-        if (!streamUrl.startsWith("http://", ignoreCase = true) &&
-            !streamUrl.startsWith("https://", ignoreCase = true)
-        ) {
-            return StreamValidationResult(STATUS_UNAVAILABLE, 0L, "Unsupported stream scheme")
+        if (classifiedStatus == STATUS_UNSUPPORTED) {
+            return StreamValidationResult(
+                status = STATUS_UNSUPPORTED,
+                latencyMs = 0L,
+                failureReason = "External web page or unsupported protocol (in-app ExoPlayer only)"
+            )
         }
 
         val startMs = System.currentTimeMillis()
@@ -119,10 +138,6 @@ class StreamValidationService(
                 val headBytes = body.source().let { src ->
                     src.request(65536L)
                     val len = minOf(src.buffer.size, 65536L).toInt()
-                    val arr = ByteArray(len)
-                    src.buffer.copyTo(java.io.ByteArrayOutputStream().also { out ->
-                        src.buffer.copyTo(out, 0, len.toLong())
-                    })
                     src.buffer.snapshot(len).toByteArray()
                 }
 
@@ -139,6 +154,14 @@ class StreamValidationService(
                 if (textHead.startsWith("#EXTM3U", ignoreCase = true) || streamUrl.contains(".m3u8", ignoreCase = true)) {
                     val resolvedUrl = resp.request.url.toString()
                     return validateHlsPlaylist(resolvedUrl, textHead, latency, userAgent, referer, depth = 0)
+                }
+
+                if (lowerHead.contains("<mpd") || streamUrl.contains(".mpd", ignoreCase = true) || contentType.contains("dash+xml")) {
+                    return if (lowerHead.contains("<mpd") && (lowerHead.contains("period") || lowerHead.contains("adaptation"))) {
+                        StreamValidationResult(STATUS_WORKING, latency, null)
+                    } else {
+                        StreamValidationResult(STATUS_UNAVAILABLE, latency, "Invalid MPEG-DASH MPD manifest")
+                    }
                 }
 
                 if (looksLikeBinaryMediaSegment(headBytes)) {
@@ -253,18 +276,15 @@ class StreamValidationService(
         if (textStart.startsWith("<!doctype") || textStart.startsWith("<html") || textStart.startsWith("{")) {
             return false
         }
-        // MPEG-TS sync byte 0x47 at start (and ideally every 188 bytes)
         if (bytes[0] == 0x47.toByte()) {
             return bytes.size < 189 || bytes[188] == 0x47.toByte() || bytes.size < 376
         }
-        // ISO-BMFF / CMAF / MP4 box ('ftyp', 'moof', 'styp', 'mdat')
         if (bytes.size >= 8) {
             val box = String(bytes, 4, 4, Charsets.US_ASCII)
             if (box == "ftyp" || box == "moof" || box == "styp" || box == "mdat" || box == "sidx") {
                 return true
             }
         }
-        // AAC ADTS frame sync (0xFF 0xF1 or 0xFF 0xF9) or FLV
         if (bytes[0] == 0x46.toByte() && bytes[1] == 0x4C.toByte() && bytes[2] == 0x56.toByte()) return true
         if (bytes[0] == 0xFF.toByte() && (bytes[1].toInt() and 0xF0) == 0xF0) return true
         return false

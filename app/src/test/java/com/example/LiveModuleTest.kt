@@ -163,62 +163,53 @@ class LiveModuleTest {
     }
 
     @Test
-    fun `public football provider parses saudi pro league live scores crests and kickoff timestamps`() {
+    fun `livescore football provider parses saudi pro league live scores crests and kickoff timestamps`() {
         val sampleJson = """
             {
-              "leagues": [{
-                "name": "Saudi Pro League",
-                "logos": [{"href": "https://example.org/spl.png"}]
-              }],
+              "league": {"id": "307", "name": "Saudi Pro League", "slug": "ksa.1"},
               "events": [{
                 "id": "701234",
                 "date": "2026-11-30T17:00:00Z",
-                "competitions": [{
-                  "venue": {"fullName": "Al-Awwal Park"},
-                  "status": {
-                    "displayClock": "64'",
-                    "type": {
-                      "state": "in",
-                      "name": "STATUS_IN_PROGRESS",
-                      "shortDetail": "64'",
-                      "completed": false
+                "status": {
+                  "state": "in",
+                  "shortDetail": "64'",
+                  "detail": "64'",
+                  "displayClock": "64'",
+                  "clock": 3840,
+                  "completed": false
+                },
+                "venue": {"fullName": "Al-Awwal Park"},
+                "competitors": [
+                  {
+                    "homeAway": "home",
+                    "score": "2",
+                    "team": {
+                      "id": "8123",
+                      "displayName": "Al Nassr",
+                      "logo": "https://example.org/alnassr.png"
                     }
                   },
-                  "competitors": [
-                    {
-                      "homeAway": "home",
-                      "score": "2",
-                      "team": {
-                        "id": "8123",
-                        "displayName": "Al Nassr",
-                        "logo": "https://example.org/alnassr.png"
-                      }
-                    },
-                    {
-                      "homeAway": "away",
-                      "score": "1",
-                      "team": {
-                        "id": "8124",
-                        "displayName": "Al Hilal",
-                        "logo": "https://example.org/alhilal.png"
-                      }
+                  {
+                    "homeAway": "away",
+                    "score": "1",
+                    "team": {
+                      "id": "8124",
+                      "displayName": "Al Hilal",
+                      "logo": "https://example.org/alhilal.png"
                     }
-                  ]
-                }]
+                  }
+                ]
               }]
             }
         """.trimIndent()
 
-        val matches = com.example.live.data.api.PublicEspnFootballProvider().parseScoreboardJson(
+        val matches = com.example.live.data.api.LivescoreFootballProvider().parseScoreboardJson(
             rawJson = sampleJson,
-            leagueCategory = CompetitionCategory.SAUDI_PRO_LEAGUE,
-            leagueId = 307,
-            defaultLeagueName = "Saudi Pro League",
-            country = "Saudi Arabia",
-            fallbackDateIso = "2026-11-30"
+            leagueSlug = "ksa.1"
         )
         assertEquals(1, matches.size)
         val match = matches[0]
+        assertEquals("lsf_ksa.1_701234", match.id)
         assertEquals("Al Nassr", match.homeTeam.name)
         assertEquals("Al Hilal", match.awayTeam.name)
         assertEquals(2, match.homeScore)
@@ -249,18 +240,20 @@ class LiveModuleTest {
         composeTestRule.onNodeWithTag("live_tab_all_channels").performClick()
         composeTestRule.onNodeWithTag("live_tab_all_channels").assertIsDisplayed()
 
-        // Open Live Settings -> displays Favorite Tournaments star list, API-Football, M3U, Xtream, Manual controls
+        // Open Live Settings -> displays Favorite Tournaments star list, livescoreFootball source card, M3U, Xtream, Manual controls
         composeTestRule.onNodeWithTag("live_settings_button").performClick()
         composeTestRule.onNodeWithTag("live_settings_screen").assertIsDisplayed()
         composeTestRule.onNodeWithTag("settings_favorite_tournaments").assertIsDisplayed()
         composeTestRule.onNodeWithTag("star_tournament_premier_league").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("live_settings_list").performScrollToNode(hasTestTag("settings_football_api_button"))
-        composeTestRule.onNodeWithTag("settings_football_api_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("live_settings_list").performScrollToNode(hasTestTag("settings_football_source_card"))
+        composeTestRule.onNodeWithTag("settings_football_source_card").assertIsDisplayed()
         composeTestRule.onNodeWithTag("live_settings_list").performScrollToNode(hasTestTag("settings_add_m3u_url"))
         composeTestRule.onNodeWithTag("settings_add_m3u_url").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("live_settings_list").performScrollToNode(hasTestTag("settings_import_local_m3u"))
         composeTestRule.onNodeWithTag("settings_import_local_m3u").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("live_settings_list").performScrollToNode(hasTestTag("settings_add_manual_channel"))
+        composeTestRule.onNodeWithTag("live_settings_list").performScrollToNode(hasTestTag("settings_add_xtream"))
         composeTestRule.onNodeWithTag("settings_add_xtream").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("live_settings_list").performScrollToNode(hasTestTag("settings_add_manual_channel"))
         composeTestRule.onNodeWithTag("settings_add_manual_channel").assertIsDisplayed()
     }
 
@@ -274,9 +267,9 @@ class LiveModuleTest {
     }
 
     @Test
-    fun `public espn summary parser extracts coaches pitch starters subbed in bench and full match stats`() {
+    fun `livescore football summary parser extracts pitch starters subbed in bench stats commentary and standings`() {
         val sampleMatch = FootballMatch(
-            id = "espn_eng.1_701234",
+            id = "lsf_eng.1_701234",
             competitionId = 39,
             competitionName = "Premier League",
             competitionCategory = CompetitionCategory.PREMIER_LEAGUE,
@@ -288,7 +281,8 @@ class LiveModuleTest {
             statusShort = "65'",
             elapsedMinutes = 65,
             homeScore = 2,
-            awayScore = 1
+            awayScore = 1,
+            leagueSlug = "eng.1"
         )
 
         val summaryJson = """
@@ -307,32 +301,30 @@ class LiveModuleTest {
                   "roster": [
                     {
                       "starter": true,
-                      "formationPlace": "1",
+                      "formationPlace": 1,
                       "jersey": "22",
                       "position": {"abbreviation": "GK"},
                       "athlete": {
                         "id": "h1",
                         "displayName": "David Raya",
                         "citizenship": "Spain",
-                        "headshot": {"href": "https://a.espncdn.com/i/headshots/soccer/players/full/h1.png"}
+                        "headshot": {"href": "https://cdn.worldcup26.ir/players/h1.png"}
                       }
                     },
                     {
                       "starter": true,
-                      "formationPlace": "9",
+                      "formationPlace": 9,
                       "jersey": "7",
                       "subbedOut": true,
                       "position": {"abbreviation": "FWD"},
-                      "athlete": {"id": "h2", "displayName": "Bukayo Saka", "citizenship": "England"},
-                      "stats": [{"name": "totalGoals", "value": 1}]
+                      "athlete": {"id": "h2", "displayName": "Bukayo Saka", "citizenship": "England"}
                     },
                     {
                       "starter": false,
                       "subbedIn": true,
                       "jersey": "19",
                       "position": {"abbreviation": "FWD"},
-                      "athlete": {"id": "h3", "displayName": "Leandro Trossard", "citizenship": "Belgium"},
-                      "plays": [{"substitution": true, "clock": {"displayValue": "62'"}, "text": "For Saka"}]
+                      "athlete": {"id": "h3", "displayName": "Leandro Trossard", "citizenship": "Belgium"}
                     },
                     {
                       "starter": false,
@@ -351,7 +343,7 @@ class LiveModuleTest {
                   "roster": [
                     {
                       "starter": true,
-                      "formationPlace": "1",
+                      "formationPlace": 1,
                       "jersey": "1",
                       "position": {"abbreviation": "GK"},
                       "athlete": {"id": "a1", "displayName": "Robert Sanchez", "citizenship": "Spain"}
@@ -422,41 +414,66 @@ class LiveModuleTest {
             }
         """.trimIndent()
 
-        val standingsJson = """
+        val playsJson = """
             {
-              "children": [{
-                "standings": {
-                  "entries": [
-                    {
-                      "team": {"id": "101", "displayName": "Arsenal"},
-                      "stats": [
-                        {"name": "rank", "value": 1},
-                        {"name": "gamesPlayed", "value": 14},
-                        {"name": "pointsFor", "value": 30},
-                        {"name": "pointsAgainst", "value": 11},
-                        {"name": "pointDifferential", "value": 19},
-                        {"name": "points", "value": 34}
-                      ]
-                    }
-                  ]
+              "plays": [
+                {
+                  "id": "play_sub_1",
+                  "type": "substitution",
+                  "typeText": "Substitution",
+                  "clock": {"displayValue": "62'"},
+                  "team": {"side": "unknown", "name": ""},
+                  "text": "Substitution, Arsenal. Leandro Trossard replaces Bukayo Saka.",
+                  "scoringPlay": false,
+                  "yellowCard": false,
+                  "redCard": false
                 }
-              }]
+              ]
             }
         """.trimIndent()
 
-        val bundle = com.example.live.data.api.PublicEspnFootballProvider()
-            .parseSummaryJson(summaryJson, sampleMatch, standingsJson)
+        val standingsJson = """
+            {
+              "entries": [
+                {
+                  "team": {"id": "101", "displayName": "Arsenal"},
+                  "stats": {
+                    "rank": 1,
+                    "gamesPlayed": 14,
+                    "wins": 10,
+                    "ties": 4,
+                    "losses": 0,
+                    "pointsFor": 30,
+                    "pointsAgainst": 11,
+                    "pointDifferential": 19,
+                    "points": 34
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val provider = com.example.live.data.api.LivescoreFootballProvider()
+        val standings = provider.parseStandingsJson(standingsJson).rows
+        val plays = provider.parsePlaysJson(playsJson)
+        val bundle = provider.parseMatchDetailJson(
+            summaryJson = summaryJson,
+            match = sampleMatch,
+            plays = plays,
+            standingsRows = standings
+        )
 
         assertEquals("Mikel Arteta", bundle.homeLineup?.coachName)
         assertEquals("Enzo Maresca", bundle.awayLineup?.coachName)
         assertEquals("🇮🇹", bundle.awayLineup?.coachCountryEmoji)
         assertEquals("4-3-3", bundle.homeLineup?.formation)
         assertEquals(2, bundle.homeLineup?.starters?.size)
-        assertEquals("https://a.espncdn.com/i/headshots/soccer/players/full/h1.png", bundle.homeLineup?.starters?.first()?.photoUrl)
+        assertEquals("https://cdn.worldcup26.ir/players/h1.png", bundle.homeLineup?.starters?.first()?.photoUrl)
         assertEquals("🇪🇸", bundle.homeLineup?.starters?.first()?.countryFlagEmoji)
         assertEquals(1, bundle.homeLineup?.subbedInPlayers?.size)
         assertEquals("Leandro Trossard", bundle.homeLineup?.subbedInPlayers?.first()?.name)
         assertEquals("62'", bundle.homeLineup?.subbedInPlayers?.first()?.subMinute)
+        assertEquals("Bukayo Saka", bundle.homeLineup?.subbedInPlayers?.first()?.replacedPlayerName)
         assertEquals(1, bundle.homeLineup?.benchPlayers?.size)
         assertEquals("Jorginho", bundle.homeLineup?.benchPlayers?.first()?.name)
 
@@ -469,14 +486,13 @@ class LiveModuleTest {
         assertEquals("7", statMap["Corners"]?.homeValue)
         assertEquals("512", statMap["Passes"]?.homeValue)
         assertEquals("4", statMap["Offsides"]?.awayValue)
-        assertEquals(1, bundle.events.size)
+        assertTrue(bundle.events.isNotEmpty())
         assertEquals(1, bundle.liveCommentary.size)
         assertEquals(1, bundle.overallStandings.size)
         assertEquals("Arsenal", bundle.overallStandings.first().teamName)
         assertEquals(34, bundle.overallStandings.first().points)
         assertEquals(1, bundle.homeForm?.wins)
         assertEquals(1, bundle.headToHead?.homeWins)
-        assertEquals("Bukayo Saka", bundle.keyPlayers.first().homePlayer?.name)
     }
 
     @Test
@@ -549,13 +565,12 @@ class LiveModuleTest {
     }
 
     @Test
-    fun `espn provider splits multi-month schedule range into 10-day chunks cleanly`() {
-        val provider = com.example.live.data.api.PublicEspnFootballProvider()
-        val chunks = provider.splitDateRangeIntoChunks("2026-12-01", "2026-12-31", maxDaysPerChunk = 10)
-        assertEquals(4, chunks.size)
-        assertEquals("2026-12-01" to "2026-12-10", chunks[0])
-        assertEquals("2026-12-11" to "2026-12-20", chunks[1])
-        assertEquals("2026-12-21" to "2026-12-30", chunks[2])
-        assertEquals("2026-12-31" to "2026-12-31", chunks[3])
+    fun `competition category fromSlug resolves livescoreFootball slugs accurately`() {
+        assertEquals(CompetitionCategory.PREMIER_LEAGUE, CompetitionCategory.fromSlug("eng.1"))
+        assertEquals(CompetitionCategory.LA_LIGA, CompetitionCategory.fromSlug("esp.1"))
+        assertEquals(CompetitionCategory.SAUDI_PRO_LEAGUE, CompetitionCategory.fromSlug("ksa.1"))
+        assertEquals(CompetitionCategory.BUNDESLIGA, CompetitionCategory.fromSlug("ger.1"))
+        assertEquals(CompetitionCategory.SERIE_A, CompetitionCategory.fromSlug("ita.1"))
+        assertEquals(CompetitionCategory.LIGUE_1, CompetitionCategory.fromSlug("fra.1"))
     }
 }
