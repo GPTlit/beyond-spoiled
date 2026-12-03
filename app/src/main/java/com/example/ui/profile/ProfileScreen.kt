@@ -9,6 +9,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -83,12 +85,14 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.example.R
 import com.example.data.model.MediaItem
 import com.example.data.model.MediaType
 import com.example.live.data.models.CompetitionCategory
@@ -118,6 +122,7 @@ private enum class ProfileLibraryTab {
 @Composable
 fun ProfileScreen(
     currentUser: FirebaseUser? = null,
+    isSigningIn: Boolean = false,
     bookmarks: List<MediaItem> = emptyList(),
     onBack: () -> Unit,
     onSignInClick: () -> Unit = {},
@@ -233,7 +238,9 @@ fun ProfileScreen(
         }
 
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("profile_list"),
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
@@ -339,20 +346,40 @@ fun ProfileScreen(
                         Spacer(modifier = Modifier.height(14.dp))
                         Button(
                             onClick = onSignInClick,
+                            enabled = !isSigningIn,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = colorScheme.primary,
-                                contentColor = colorScheme.onPrimary
+                                containerColor = Color.White,
+                                contentColor = Color(0xFF1F1F1F),
+                                disabledContainerColor = Color.White.copy(alpha = 0.72f),
+                                disabledContentColor = Color(0xFF1F1F1F).copy(alpha = 0.6f)
                             ),
-                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, Color(0xFFDADCE0)),
+                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
                                 .testTag("sign_in_with_google_button")
                         ) {
+                            if (isSigningIn) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = Color(0xFF4285F4)
+                                )
+                            } else {
+                                Image(
+                                    painter = painterResource(id = R.drawable.ic_google_logo),
+                                    contentDescription = null,
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .testTag("google_sign_in_logo")
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
                             Text(
                                 text = strings.signInWithGoogle,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.5.sp
                             )
                         }
                     }

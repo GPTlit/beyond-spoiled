@@ -231,8 +231,9 @@ class LiveModuleTest {
         composeTestRule.onNodeWithTag("live_tab_live_matches").assertIsDisplayed()
         composeTestRule.onNodeWithTag("live_tab_all_channels").assertIsDisplayed()
 
-        // Settings gear removed from Live Hub top bar, and fixtures stay in researching loader rather than showing No Fixtures Available
+        // Settings gear and visible LIVE TV header pill removed from Live Hub top bar
         composeTestRule.onNodeWithTag("live_settings_button").assertDoesNotExist()
+        composeTestRule.onNodeWithText("LIVE TV").assertDoesNotExist()
         composeTestRule.onNodeWithText("No Fixtures Available", ignoreCase = true).assertDoesNotExist()
 
         // Continuous fixtures section is rendered without old date/toggle clutter
@@ -241,19 +242,30 @@ class LiveModuleTest {
         composeTestRule.onNodeWithTag("date_filter_today").assertDoesNotExist()
         composeTestRule.onNodeWithTag("schedule_day_strip").assertDoesNotExist()
 
-        // Tap search filter button -> opens Sports, Region, and Languages YouTube-style filter sheet with Reset & Apply
+        // Live Channels tab hides inline category, region, and language button rows from main screen
+        composeTestRule.onNodeWithTag("live_tab_all_channels").performClick()
+        composeTestRule.onNodeWithTag("channel_category_all").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("channel_category_working").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("region_filter_tunisia").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("language_filter_arabic").assertDoesNotExist()
+
+        // Tap search filter button -> opens Live Now, Sports, Categories & Features, Region, and Languages inside filter sheet
         composeTestRule.onNodeWithTag("live_filter_button").performClick()
         composeTestRule.onNodeWithTag("live_filter_sheet").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Arabic Sports").assertIsDisplayed()
-        composeTestRule.onNodeWithText("International Sports").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Tunisia").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Mauritania").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Morocco").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Algeria").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Arabic").assertIsDisplayed()
-        composeTestRule.onNodeWithText("English").assertIsDisplayed()
-        composeTestRule.onNodeWithText("French").assertIsDisplayed()
-        composeTestRule.onNodeWithText("Spanish").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("filter_live_only").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("Arabic Sports").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("International Sports").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("Working").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("Favorites").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("Recent").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("Tunisia").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("Mauritania").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("Morocco").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("Algeria").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("Arabic").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("English").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("French").performScrollTo().assertIsDisplayed()
+        composeTestRule.onNodeWithText("Spanish").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("live_filter_reset").performClick()
         composeTestRule.onNodeWithTag("live_filter_apply").performClick()
     }

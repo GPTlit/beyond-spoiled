@@ -45,6 +45,9 @@ import com.example.live.ui.screens.MatchDetailScreen
 import com.example.social.SocialUiState
 import com.example.ui.addons.AddonsScreen
 import com.example.ui.anime.AnimeMangaScreen
+import com.example.ui.anime.MangaChapterReaderOverlay
+import com.example.ui.anime.MangaDetailOverlay
+import com.example.ui.anime.MangaViewModel
 import com.example.ui.details.MediaDetailScreen
 import com.example.ui.downloads.DownloadsScreen
 import com.example.ui.home.BeyondHomeScreen
@@ -78,6 +81,7 @@ data class WidgetMovieLaunchRequest(
 fun BeyondApp(
     viewModel: HomeViewModel = viewModel(),
     liveViewModel: LiveViewModel = viewModel(),
+    mangaViewModel: MangaViewModel = viewModel(),
     isInPipMode: Boolean = false,
     requestedRoute: String? = null,
     requestedRouteNonce: Int = 0,
@@ -157,8 +161,12 @@ fun BeyondApp(
     val isProfileOpen by viewModel.isProfileOpen.collectAsState()
 
     val currentUser by viewModel.currentUser.collectAsState()
+    val isAuthBusy by viewModel.isAuthBusy.collectAsState()
     val favoriteCompetitions by liveViewModel.favoriteCompetitions.collectAsState()
     val socialStatusMessage by viewModel.socialStatusMessage.collectAsState()
+
+    val activeMangaChapterId by mangaViewModel.activeChapterId.collectAsState()
+    val selectedMangaSummary by mangaViewModel.selectedSummary.collectAsState()
 
     val activeLiveChannel by liveViewModel.activeLiveChannel.collectAsState()
     val isLiveSettingsOpen by liveViewModel.isLiveSettingsOpen.collectAsState()
@@ -202,6 +210,8 @@ fun BeyondApp(
 
     val hasFullPageOverlay = activePlayerMedia != null ||
         activeLiveChannel != null ||
+        activeMangaChapterId != null ||
+        selectedMangaSummary != null ||
         isLiveSettingsOpen ||
         clubOverview != null ||
         competitionOverview != null ||
@@ -417,6 +427,7 @@ fun BeyondApp(
 
         ProfileScreen(
             currentUser = currentUser,
+            isSigningIn = isAuthBusy,
             bookmarks = bookmarks,
             onBack = { viewModel.dismissProfile() },
             onSignInClick = {
@@ -529,6 +540,37 @@ fun BeyondApp(
         return
     }
 
+    if (activeMangaChapterId != null) {
+        val readerState by mangaViewModel.readerState.collectAsState()
+        val readingMode by mangaViewModel.readingMode.collectAsState()
+        MangaChapterReaderOverlay(
+            readerState = readerState,
+            chapters = mangaViewModel.availableChaptersForReader(),
+            activeChapterId = activeMangaChapterId,
+            readingMode = readingMode,
+            onCycleReadingMode = { mangaViewModel.cycleReadingMode() },
+            onAdjacentChapter = { delta -> mangaViewModel.openAdjacentChapter(delta) },
+            onRetry = { mangaViewModel.retryActiveChapter() },
+            onBack = { mangaViewModel.dismissReader() }
+        )
+        return
+    }
+
+    val mangaSummary = selectedMangaSummary
+    if (mangaSummary != null) {
+        val mangaDetailState by mangaViewModel.detailState.collectAsState()
+        val lastReadChapterId by mangaViewModel.lastReadChapterId.collectAsState()
+        MangaDetailOverlay(
+            summary = mangaSummary,
+            detailState = mangaDetailState,
+            lastReadChapterId = lastReadChapterId,
+            onBack = { mangaViewModel.dismissDetail() },
+            onRetry = { mangaViewModel.retryMangaDetail() },
+            onChapterClick = { ch -> mangaViewModel.openChapter(ch) }
+        )
+        return
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -570,7 +612,8 @@ fun BeyondApp(
                         val animeCatalog by viewModel.animeCatalog.collectAsState()
                         AnimeMangaScreen(
                             animeList = animeCatalog,
-                            onMediaClick = { viewModel.onMediaClicked(it) }
+                            onMediaClick = { viewModel.onMediaClicked(it) },
+                            mangaViewModel = mangaViewModel
                         )
                     }
                     Screen.Downloads -> {

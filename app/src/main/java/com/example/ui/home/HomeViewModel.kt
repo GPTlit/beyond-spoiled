@@ -92,6 +92,9 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     private val _socialStatusMessage = MutableStateFlow<String?>(null)
     val socialStatusMessage: StateFlow<String?> = _socialStatusMessage.asStateFlow()
 
+    private val _isAuthBusy = MutableStateFlow(false)
+    val isAuthBusy: StateFlow<Boolean> = _isAuthBusy.asStateFlow()
+
     private var removeAuthListener: (() -> Unit)? = null
 
     val continueWatching: StateFlow<List<MediaItem>> = repository.continueWatching.stateIn(
@@ -723,22 +726,28 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun signInWithGoogle(activityContext: Context, onComplete: ((Result<FirebaseUser>) -> Unit)? = null) {
+        if (_isAuthBusy.value) return
         val authManager = GoogleAuthManager(activityContext)
         viewModelScope.launch {
-            val result = authManager.signInWithGoogle()
-            if (result.isSuccess) {
-                val signedInUser = result.getOrNull()
-                _currentUser.value = signedInUser
-                if (signedInUser != null) {
-                    socialRepository.ensureUserBootstrapped(
-                        user = signedInUser,
-                        favoriteCompetitions = emptySet(),
-                        themeMode = themeMode.value,
-                        appLanguage = appLanguage.value
-                    )
+            _isAuthBusy.value = true
+            try {
+                val result = authManager.signInWithGoogle()
+                if (result.isSuccess) {
+                    val signedInUser = result.getOrNull()
+                    _currentUser.value = signedInUser
+                    if (signedInUser != null) {
+                        socialRepository.ensureUserBootstrapped(
+                            user = signedInUser,
+                            favoriteCompetitions = emptySet(),
+                            themeMode = themeMode.value,
+                            appLanguage = appLanguage.value
+                        )
+                    }
                 }
+                onComplete?.invoke(result)
+            } finally {
+                _isAuthBusy.value = false
             }
-            onComplete?.invoke(result)
         }
     }
 

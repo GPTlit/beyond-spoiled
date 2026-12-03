@@ -11,7 +11,6 @@ import androidx.credentials.GetCredentialRequest
 import androidx.credentials.GetCredentialResponse
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.NoCredentialException
-import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -67,7 +66,7 @@ class GoogleAuthManager(
 
     private fun resolveWebClientId(): String? {
         return try {
-            context.getString(R.string.default_web_client_id).takeIf { it.isNotBlank() }
+            context.getString(com.example.R.string.default_web_client_id).takeIf { it.isNotBlank() }
         } catch (_: Throwable) {
             null
         }

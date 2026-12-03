@@ -640,17 +640,17 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
         continuousRawMatches,
         allChannels,
         mappings,
-        _searchQuery
-    ) { matches, channels, channelMappings, query ->
+        _searchQuery,
+        _liveOnlyFilter
+    ) { matches, channels, channelMappings, query, liveOnly ->
         val trimmed = query.trim().lowercase()
-        val filtered = if (trimmed.isBlank()) {
-            matches
-        } else {
-            matches.filter { m ->
+        val filtered = matches.filter { m ->
+            val livePass = !liveOnly || m.isLive
+            val queryPass = trimmed.isBlank() ||
                 m.homeTeam.name.lowercase().contains(trimmed) ||
-                    m.awayTeam.name.lowercase().contains(trimmed) ||
-                    m.competitionName.lowercase().contains(trimmed)
-            }
+                m.awayTeam.name.lowercase().contains(trimmed) ||
+                m.competitionName.lowercase().contains(trimmed)
+            livePass && queryPass
         }
         getMatchesWithChannels(filtered, channels, channelMappings)
     }.flowOn(Dispatchers.Default).stateIn(
@@ -886,16 +886,30 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
         _selectedLanguageFilter.value = if (_selectedLanguageFilter.value == language) "All Languages" else language
     }
 
-    fun applyChannelFilters(category: String, region: String, language: String) {
+    fun applyChannelFilters(
+        category: String,
+        region: String,
+        language: String,
+        liveOnly: Boolean? = null
+    ) {
         _selectedChannelCategory.value = category.ifBlank { "All" }
         _selectedCountryRegion.value = region.ifBlank { "All Regions" }
         _selectedLanguageFilter.value = language.ifBlank { "All Languages" }
+        if (liveOnly != null) {
+            _liveOnlyFilter.value = liveOnly
+            if (liveOnly) {
+                viewModelScope.launch {
+                    footballRepository.refreshLiveFixtures(forceRefresh = true)
+                }
+            }
+        }
     }
 
     fun resetChannelFilters() {
         _selectedChannelCategory.value = "All"
         _selectedCountryRegion.value = "All Regions"
         _selectedLanguageFilter.value = "All Languages"
+        _liveOnlyFilter.value = false
     }
 
     fun openMatchDetail(matchId: String) {

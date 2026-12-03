@@ -24,11 +24,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -78,8 +79,10 @@ import com.example.live.ui.components.LiveEmptySetupCard
 import com.example.prefs.LocalAppStrings
 import com.example.ui.components.BeyondInfinityLoader
 
-private val FILTER_SPORT_OPTIONS = listOf("Arabic Sports", "International Sports")
-private val FILTER_REGION_OPTIONS = listOf("Tunisia", "Mauritania", "Morocco", "Algeria")
+private val FILTER_SPORT_OPTIONS = listOf("Arabic Sports", "International Sports", "Football", "Sports")
+private val FILTER_DEFAULT_FEATURES = listOf(
+    "Working", "Movies", "Entertainment", "Kids", "News", "Documentary", "Favorites", "Recent", "Unavailable"
+)
 private val FILTER_LANGUAGE_OPTIONS = listOf("Arabic", "English", "French", "Spanish")
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -94,6 +97,7 @@ fun LiveHubScreen(
     val selectedChannelCategory by viewModel.selectedChannelCategory.collectAsState()
     val selectedCountryRegion by viewModel.selectedCountryRegion.collectAsState()
     val selectedLanguageFilter by viewModel.selectedLanguageFilter.collectAsState()
+    val liveOnlyFilter by viewModel.liveOnlyFilter.collectAsState()
     val availableLanguageFilters by viewModel.availableLanguageFilters.collectAsState()
     val favoriteCompetitions by viewModel.favoriteCompetitions.collectAsState()
 
@@ -113,11 +117,17 @@ fun LiveHubScreen(
 
     var showFilterSheet by remember { mutableStateOf(false) }
 
-    val activeFilterCount = remember(selectedChannelCategory, selectedCountryRegion, selectedLanguageFilter) {
+    val activeFilterCount = remember(
+        selectedChannelCategory,
+        selectedCountryRegion,
+        selectedLanguageFilter,
+        liveOnlyFilter
+    ) {
         var count = 0
         if (!selectedChannelCategory.equals("All", ignoreCase = true)) count++
         if (!selectedCountryRegion.equals("All Regions", ignoreCase = true)) count++
         if (!selectedLanguageFilter.equals("All Languages", ignoreCase = true)) count++
+        if (liveOnlyFilter) count++
         count
     }
 
@@ -156,29 +166,13 @@ fun LiveHubScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "Beyond",
-                            color = MaterialTheme.colorScheme.onBackground,
-                            fontSize = 23.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.5).sp
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(MaterialTheme.colorScheme.surface)
-                                .padding(horizontal = 8.dp, vertical = 3.dp)
-                        ) {
-                            Text(
-                                text = if (liveMatches.isNotEmpty()) "LIVE · ${liveMatches.size}" else "LIVE TV",
-                                color = MaterialTheme.colorScheme.onSurface,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
+                    Text(
+                        text = "Beyond",
+                        color = MaterialTheme.colorScheme.onBackground,
+                        fontSize = 23.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.5).sp
+                    )
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (isProviderBusy || isLoadingFixtures) {
@@ -405,108 +399,6 @@ fun LiveHubScreen(
                     }
                 )
             } else {
-                if (channelCategories.size > 1) {
-                    item(key = "live_channel_categories") {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            items(channelCategories, key = { it }) { cat ->
-                                val active = cat.equals(selectedChannelCategory, ignoreCase = true)
-                                val popScale by animateFloatAsState(
-                                    targetValue = if (active) 1.04f else 1f,
-                                    label = "ch_cat_scale_$cat"
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .graphicsLayer {
-                                            scaleX = popScale
-                                            scaleY = popScale
-                                        }
-                                        .clip(RoundedCornerShape(18.dp))
-                                        .background(
-                                            if (active) MaterialTheme.colorScheme.primary
-                                            else MaterialTheme.colorScheme.surfaceVariant
-                                        )
-                                        .clickable { viewModel.selectChannelCategory(cat) }
-                                        .padding(horizontal = 13.dp, vertical = 7.dp)
-                                        .testTag("channel_category_${cat.lowercase()}")
-                                ) {
-                                    Text(
-                                        text = cat,
-                                        color = if (active) MaterialTheme.colorScheme.onPrimary
-                                        else MaterialTheme.colorScheme.onSurface,
-                                        fontSize = 12.sp,
-                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                item(key = "live_channel_regions") {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(ArabicSportsCatalog.COUNTRY_REGION_FILTERS, key = { it }) { region ->
-                            val active = region.equals(selectedCountryRegion, ignoreCase = true)
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(
-                                        if (active) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.surface
-                                    )
-                                    .clickable { viewModel.selectCountryRegion(region) }
-                                    .padding(horizontal = 11.dp, vertical = 5.dp)
-                                    .testTag("region_filter_${region.lowercase().replace(' ', '_')}")
-                            ) {
-                                Text(
-                                    text = region,
-                                    color = if (active) MaterialTheme.colorScheme.onPrimary
-                                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    fontSize = 11.sp,
-                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (availableLanguageFilters.size > 2) {
-                    item(key = "live_channel_languages") {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            items(availableLanguageFilters, key = { it }) { lang ->
-                                val active = lang.equals(selectedLanguageFilter, ignoreCase = true)
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .background(
-                                            if (active) MaterialTheme.colorScheme.primary
-                                            else MaterialTheme.colorScheme.surface
-                                        )
-                                        .clickable { viewModel.selectLanguageFilter(lang) }
-                                        .padding(horizontal = 11.dp, vertical = 5.dp)
-                                        .testTag("language_filter_${lang.lowercase().replace(' ', '_')}")
-                                ) {
-                                    Text(
-                                        text = lang,
-                                        color = if (active) MaterialTheme.colorScheme.onPrimary
-                                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        fontSize = 11.sp,
-                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
                 if (displayedChannels.isEmpty()) {
                     item(key = "live_channels_empty") {
                         when {
@@ -640,6 +532,26 @@ fun LiveHubScreen(
             var draftCategory by remember(selectedChannelCategory) { mutableStateOf(selectedChannelCategory) }
             var draftRegion by remember(selectedCountryRegion) { mutableStateOf(selectedCountryRegion) }
             var draftLanguage by remember(selectedLanguageFilter) { mutableStateOf(selectedLanguageFilter) }
+            var draftLiveOnly by remember(liveOnlyFilter) { mutableStateOf(liveOnlyFilter) }
+
+            val featureCategoryOptions = remember(channelCategories) {
+                (FILTER_DEFAULT_FEATURES + channelCategories)
+                    .filterNot { cat ->
+                        cat.equals("All", ignoreCase = true) ||
+                            FILTER_SPORT_OPTIONS.any { it.equals(cat, ignoreCase = true) }
+                    }
+                    .distinctBy { it.lowercase() }
+            }
+            val regionOptions = remember {
+                ArabicSportsCatalog.COUNTRY_REGION_FILTERS.filterNot {
+                    it.equals("All Regions", ignoreCase = true)
+                }
+            }
+            val languageOptions = remember(availableLanguageFilters) {
+                (FILTER_LANGUAGE_OPTIONS + availableLanguageFilters)
+                    .filterNot { it.equals("All Languages", ignoreCase = true) }
+                    .distinctBy { it.lowercase() }
+            }
 
             ModalBottomSheet(
                 onDismissRequest = { showFilterSheet = false },
@@ -653,7 +565,7 @@ fun LiveHubScreen(
                         .fillMaxWidth()
                         .padding(horizontal = 20.dp)
                         .padding(bottom = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -680,38 +592,102 @@ fun LiveHubScreen(
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                    // Sports Section
-                    FilterGroupSection(
-                        title = strings.filterSports,
-                        options = FILTER_SPORT_OPTIONS,
-                        selectedOption = draftCategory,
-                        tagPrefix = "filter_sport_",
-                        onSelect = { option ->
-                            draftCategory = if (draftCategory.equals(option, ignoreCase = true)) "All" else option
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState())
+                            .testTag("live_filter_scroll"),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        // Live Status Toggle (replaces visible LIVE badge/button on main screen)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = strings.filterLiveNow,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.5.sp
+                            )
+                            val liveLabel = if (liveMatches.isNotEmpty()) {
+                                "Live Now (${liveMatches.size})"
+                            } else {
+                                "Live Now"
+                            }
+                            FilterChip(
+                                selected = draftLiveOnly,
+                                onClick = { draftLiveOnly = !draftLiveOnly },
+                                label = {
+                                    Text(
+                                        text = liveLabel,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = if (draftLiveOnly) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                },
+                                leadingIcon = if (draftLiveOnly) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Default.Check,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                } else null,
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                    selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary,
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    labelColor = MaterialTheme.colorScheme.onSurface
+                                ),
+                                modifier = Modifier.testTag("filter_live_only")
+                            )
                         }
-                    )
 
-                    // Region Section
-                    FilterGroupSection(
-                        title = strings.filterRegion,
-                        options = FILTER_REGION_OPTIONS,
-                        selectedOption = draftRegion,
-                        tagPrefix = "filter_region_",
-                        onSelect = { option ->
-                            draftRegion = if (draftRegion.equals(option, ignoreCase = true)) "All Regions" else option
-                        }
-                    )
+                        // Sports Section
+                        FilterGroupSection(
+                            title = strings.filterSports,
+                            options = FILTER_SPORT_OPTIONS,
+                            selectedOption = draftCategory,
+                            tagPrefix = "filter_sport_",
+                            onSelect = { option ->
+                                draftCategory = if (draftCategory.equals(option, ignoreCase = true)) "All" else option
+                            }
+                        )
 
-                    // Languages Section
-                    FilterGroupSection(
-                        title = strings.filterLanguages,
-                        options = FILTER_LANGUAGE_OPTIONS,
-                        selectedOption = draftLanguage,
-                        tagPrefix = "filter_language_",
-                        onSelect = { option ->
-                            draftLanguage = if (draftLanguage.equals(option, ignoreCase = true)) "All Languages" else option
-                        }
-                    )
+                        // Categories & Channel Features Section (Working, Movies, Kids, Favorites, Recent, etc.)
+                        FilterGroupSection(
+                            title = strings.filterCategories,
+                            options = featureCategoryOptions,
+                            selectedOption = draftCategory,
+                            tagPrefix = "filter_category_",
+                            onSelect = { option ->
+                                draftCategory = if (draftCategory.equals(option, ignoreCase = true)) "All" else option
+                            }
+                        )
+
+                        // Region Section (All Regions)
+                        FilterGroupSection(
+                            title = strings.filterRegion,
+                            options = regionOptions,
+                            selectedOption = draftRegion,
+                            tagPrefix = "filter_region_",
+                            onSelect = { option ->
+                                draftRegion = if (draftRegion.equals(option, ignoreCase = true)) "All Regions" else option
+                            }
+                        )
+
+                        // Languages Section (All Languages)
+                        FilterGroupSection(
+                            title = strings.filterLanguages,
+                            options = languageOptions,
+                            selectedOption = draftLanguage,
+                            tagPrefix = "filter_language_",
+                            onSelect = { option ->
+                                draftLanguage = if (draftLanguage.equals(option, ignoreCase = true)) "All Languages" else option
+                            }
+                        )
+                    }
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
@@ -724,6 +700,7 @@ fun LiveHubScreen(
                                 draftCategory = "All"
                                 draftRegion = "All Regions"
                                 draftLanguage = "All Languages"
+                                draftLiveOnly = false
                                 viewModel.resetChannelFilters()
                             },
                             shape = RoundedCornerShape(12.dp),
@@ -742,14 +719,16 @@ fun LiveHubScreen(
                                 viewModel.applyChannelFilters(
                                     category = draftCategory,
                                     region = draftRegion,
-                                    language = draftLanguage
+                                    language = draftLanguage,
+                                    liveOnly = draftLiveOnly
                                 )
-                                if (selectedTab == LiveSectionTab.LIVE_MATCHES &&
-                                    (!draftCategory.equals("All", true) ||
-                                        !draftRegion.equals("All Regions", true) ||
-                                        !draftLanguage.equals("All Languages", true))
-                                ) {
+                                val hasChannelFilter = !draftCategory.equals("All", true) ||
+                                    !draftRegion.equals("All Regions", true) ||
+                                    !draftLanguage.equals("All Languages", true)
+                                if (selectedTab == LiveSectionTab.LIVE_MATCHES && hasChannelFilter) {
                                     viewModel.selectTab(LiveSectionTab.ALL_CHANNELS)
+                                } else if (selectedTab == LiveSectionTab.ALL_CHANNELS && !hasChannelFilter && draftLiveOnly) {
+                                    viewModel.selectTab(LiveSectionTab.LIVE_MATCHES)
                                 }
                                 showFilterSheet = false
                             },

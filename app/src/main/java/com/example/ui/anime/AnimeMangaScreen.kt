@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,33 +19,61 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoStories
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import coil.compose.SubcomposeAsyncImage
+import com.example.data.manga.MangaSummary
 import com.example.data.model.MediaItem
 import com.example.data.model.MediaType
 import com.example.ui.home.RealMoviePosterCard
@@ -59,10 +88,10 @@ private data class AnimeShelf(
 fun AnimeMangaScreen(
     animeList: List<MediaItem>,
     onMediaClick: (MediaItem) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    mangaViewModel: MangaViewModel = viewModel()
 ) {
-    var selectedTab by remember { mutableIntStateOf(0) }
-    var readingMode by remember { mutableStateOf("Vertical Webtoon") }
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     val colorScheme = MaterialTheme.colorScheme
 
     val shelves = remember(animeList) { buildAnimeShelves(animeList) }
@@ -91,7 +120,7 @@ fun AnimeMangaScreen(
                 .padding(4.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            listOf("Anime Catalog", "Manga Reader").forEachIndexed { idx, label ->
+            listOf("Anime Catalog", "Manga").forEachIndexed { idx, label ->
                 val isSelected = selectedTab == idx
                 val scale by animateFloatAsState(if (isSelected) 1.02f else 1f, label = "anime_tab")
                 Box(
@@ -105,20 +134,21 @@ fun AnimeMangaScreen(
                         .clip(RoundedCornerShape(9.dp))
                         .background(if (isSelected) colorScheme.primary else Color.Transparent)
                         .clickable { selectedTab = idx }
-                        .padding(vertical = 10.dp),
+                        .padding(vertical = 10.dp)
+                        .testTag(if (idx == 0) "anime_catalog_tab" else "manga_tab"),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = label,
                         color = if (isSelected) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
-                        fontSize = 13.sp,
+                        fontSize = 13.5.sp,
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                     )
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
         if (selectedTab == 0) {
             if (shelves.isEmpty()) {
@@ -210,41 +240,468 @@ fun AnimeMangaScreen(
                 }
             }
         } else {
-            Column(
+            MangaCatalogSection(
+                mangaViewModel = mangaViewModel,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+}
+
+@Composable
+fun MangaCatalogSection(
+    mangaViewModel: MangaViewModel,
+    modifier: Modifier = Modifier
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val focusManager = LocalFocusManager.current
+
+    val mangaList by mangaViewModel.mangaList.collectAsState()
+    val metaData by mangaViewModel.metaData.collectAsState()
+    val isLoadingList by mangaViewModel.isLoadingList.collectAsState()
+    val isLoadingMore by mangaViewModel.isLoadingMore.collectAsState()
+    val listError by mangaViewModel.listError.collectAsState()
+    val sourceLabel by mangaViewModel.sourceLabel.collectAsState()
+    val apiBaseUrl by mangaViewModel.apiBaseUrl.collectAsState()
+    val currentPage by mangaViewModel.currentPage.collectAsState()
+    val totalPages by mangaViewModel.totalPages.collectAsState()
+    val searchQuery by mangaViewModel.searchQuery.collectAsState()
+    val selectedType by mangaViewModel.selectedType.collectAsState()
+    val selectedCategory by mangaViewModel.selectedCategory.collectAsState()
+
+    var showEndpointDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        mangaViewModel.ensureCatalogLoaded()
+    }
+
+    Column(
+        modifier = modifier.testTag("manga_catalog_section")
+    ) {
+        // Scope pill + mangahook-api endpoint config
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Manga • Comics • Manhwa",
+                color = colorScheme.onSurfaceVariant,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+
+            Row(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 16.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(colorScheme.surfaceVariant)
+                    .clickable { showEndpointDialog = true }
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                    .testTag("manga_api_settings_button"),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(colorScheme.surfaceVariant)
-                        .padding(12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                Icon(
+                    imageVector = Icons.Default.Tune,
+                    contentDescription = "Configure Manga API URL",
+                    tint = colorScheme.primary,
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = sourceLabel,
+                    color = colorScheme.onSurface,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Search input
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { mangaViewModel.onSearchQueryChanged(it) },
+            placeholder = {
+                Text("Search manga, comics & manhwa…", fontSize = 13.5.sp)
+            },
+            leadingIcon = {
+                Icon(Icons.Default.Search, contentDescription = null)
+            },
+            trailingIcon = {
+                if (searchQuery.isNotBlank()) {
+                    IconButton(onClick = {
+                        mangaViewModel.onSearchQueryChanged("")
+                        focusManager.clearFocus()
+                    }) {
+                        Icon(Icons.Default.Close, contentDescription = "Clear search")
+                    }
+                }
+            },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(
+                onSearch = {
+                    focusManager.clearFocus()
+                    mangaViewModel.submitSearch()
+                }
+            ),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .testTag("manga_search_field")
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Quick Sort + Category/Manhwa Chips
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.testTag("manga_filter_row")
+        ) {
+            val typeChips = metaData.types.ifEmpty {
+                listOf(
+                    com.example.data.manga.MangaFilterOption("newest", "Newest"),
+                    com.example.data.manga.MangaFilterOption("topview", "Popular")
+                )
+            }
+            items(typeChips.take(3), key = { "type_${it.id}" }) { opt ->
+                val active = selectedType == opt.id && selectedCategory == "all" && searchQuery.isBlank()
+                MangaFilterChip(
+                    label = opt.label,
+                    selected = active,
+                    onClick = {
+                        mangaViewModel.selectCategoryFilter("all")
+                        mangaViewModel.selectTypeFilter(opt.id)
+                    }
+                )
+            }
+
+            val categoryChips = metaData.categories
+                .filter { !it.id.equals("all", ignoreCase = true) }
+                .take(10)
+            items(categoryChips, key = { "cat_${it.id}" }) { cat ->
+                val active = selectedCategory.equals(cat.id, ignoreCase = true) && searchQuery.isBlank()
+                MangaFilterChip(
+                    label = cat.label,
+                    selected = active,
+                    onClick = { mangaViewModel.selectCategoryFilter(cat.id) }
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        when {
+            isLoadingList && mangaList.isEmpty() -> {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = "Reading Mode: $readingMode",
-                        color = colorScheme.onSurface,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Button(
-                        onClick = {
-                            readingMode = if (readingMode == "Vertical Webtoon") "RTL Manga" else "Vertical Webtoon"
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = colorScheme.primary,
-                            contentColor = colorScheme.onPrimary
-                        ),
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Text("Toggle Mode", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator()
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = "Fetching manga, comics & manhwa…",
+                            color = colorScheme.onSurfaceVariant,
+                            fontSize = 13.sp
+                        )
+                    }
+                }
+            }
+
+            listError != null && mangaList.isEmpty() -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(
+                            imageVector = Icons.Default.AutoStories,
+                            contentDescription = null,
+                            tint = colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(42.dp)
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            text = listError ?: "Unable to load manga catalog",
+                            color = colorScheme.onBackground,
+                            fontSize = 14.sp,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(
+                                onClick = { mangaViewModel.refreshCatalog() },
+                                modifier = Modifier.testTag("manga_retry_button")
+                            ) {
+                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Retry")
+                            }
+                            OutlinedButton(onClick = { showEndpointDialog = true }) {
+                                Text("API Server")
+                            }
+                        }
+                    }
+                }
+            }
+
+            mangaList.isEmpty() -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(
+                            imageVector = Icons.Default.AutoStories,
+                            contentDescription = null,
+                            tint = colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(40.dp)
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            text = "No titles matched your filter.",
+                            color = colorScheme.onBackground,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        TextButton(onClick = {
+                            mangaViewModel.selectCategoryFilter("all")
+                            mangaViewModel.submitSearch("")
+                        }) {
+                            Text("Reset Filters")
+                        }
+                    }
+                }
+            }
+
+            else -> {
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = 108.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 28.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("manga_grid")
+                ) {
+                    items(mangaList, key = { it.id }) { manga ->
+                        MangaCoverCard(
+                            manga = manga,
+                            onClick = { mangaViewModel.openManga(manga) }
+                        )
+                    }
+
+                    if (currentPage < totalPages) {
+                        item(
+                            key = "manga_load_more",
+                            span = { GridItemSpan(maxLineSpan) }
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (isLoadingMore) {
+                                    CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                                } else {
+                                    OutlinedButton(
+                                        onClick = { mangaViewModel.loadNextPage() },
+                                        modifier = Modifier.testTag("manga_load_more_button")
+                                    ) {
+                                        Text("Load Page ${currentPage + 1} of $totalPages")
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
+    }
+
+    if (showEndpointDialog) {
+        var urlDraft by remember(apiBaseUrl) { mutableStateOf(apiBaseUrl) }
+        AlertDialog(
+            onDismissRequest = { showEndpointDialog = false },
+            title = { Text("MangaHook API Endpoint", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Powered by kiraaziz/mangahook-api. Point to the hosted server or your own deployment.",
+                        fontSize = 12.5.sp,
+                        color = colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = urlDraft,
+                        onValueChange = { urlDraft = it },
+                        label = { Text("Base URL") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    mangaViewModel.updateApiBaseUrl(urlDraft)
+                    showEndpointDialog = false
+                }) {
+                    Text("Save & Refresh")
+                }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        mangaViewModel.resetApiBaseUrl()
+                        showEndpointDialog = false
+                    }) {
+                        Text("Default")
+                    }
+                    TextButton(onClick = { showEndpointDialog = false }) {
+                        Text("Cancel")
+                    }
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun MangaFilterChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Box(
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (selected) colorScheme.primary else colorScheme.surfaceVariant)
+            .clickable { onClick() }
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = if (selected) colorScheme.onPrimary else colorScheme.onSurface,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+        )
+    }
+}
+
+@Composable
+private fun MangaCoverCard(
+    manga: MangaSummary,
+    onClick: () -> Unit
+) {
+    val context = LocalContext.current
+    val colorScheme = MaterialTheme.colorScheme
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable { onClick() }
+            .testTag("manga_card_${manga.id}")
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(0.68f)
+                .clip(RoundedCornerShape(10.dp))
+                .background(colorScheme.surfaceVariant)
+        ) {
+            if (manga.imageUrl.isNotBlank()) {
+                SubcomposeAsyncImage(
+                    model = mangaImageRequest(context, manga.imageUrl),
+                    contentDescription = manga.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                    error = {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.AutoStories,
+                                contentDescription = null,
+                                tint = colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
+                    }
+                )
+            }
+
+            // Bottom gradient scrim for badges
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(44.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))
+                        )
+                    )
+            )
+
+            // Type badge (Manga / Manhwa / Comic)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(6.dp)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(Color.Black.copy(alpha = 0.68f))
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = manga.badgeLabel,
+                    color = Color.White,
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            if (manga.latestChapter.isNotBlank()) {
+                Text(
+                    text = manga.latestChapter,
+                    color = Color.White,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(horizontal = 6.dp, vertical = 5.dp)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = manga.title,
+            color = colorScheme.onBackground,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 2,
+            lineHeight = 15.sp,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
