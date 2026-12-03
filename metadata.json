@@ -1,0 +1,6 @@
+{
+  "name": "Beyond",
+  "description": "Native entertainment super-app for movies, anime, streaming, and media discovery",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

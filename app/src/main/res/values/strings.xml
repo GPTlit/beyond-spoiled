@@ -1,0 +1,6 @@
+<resources>
+    <string name="app_name">Beyond</string>
+    <string name="widget_description">Live football scores, continue watching, and offline downloads launcher for Beyond.</string>
+    <string name="widget_movie_label">Beyond Featured Movie</string>
+    <string name="widget_movie_description">Rotating blockbuster movie spotlight with one-tap Watch Now launcher.</string>
+</resources>

@@ -1,0 +1,888 @@
+package com.example.live.ui.screens
+
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.LiveTv
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SportsSoccer
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarBorder
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import android.content.Intent
+import android.widget.Toast
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.VerifiedUser
+import com.example.live.data.api.ArabicSportsCatalog
+import com.example.live.data.models.ChannelMapping
+import com.example.live.data.models.CompetitionCategory
+import com.example.live.data.models.LiveChannel
+import com.example.live.data.models.LivePlaybackPreferences
+import com.example.live.data.models.LiveProvider
+import com.example.live.data.models.ProviderType
+import com.example.live.ui.components.AddManualChannelDialog
+import com.example.live.ui.components.AddM3uUrlDialog
+import com.example.live.ui.components.AddXtreamDialog
+import com.example.live.ui.components.ApiFootballKeyDialog
+import com.example.live.ui.components.ChannelPickerMappingDialog
+import com.example.live.ui.components.OptionalProviderKeyDialog
+import com.example.live.ui.components.liveDialogTextFieldColors
+import com.example.ui.theme.AccentCyan
+import com.example.ui.theme.BlackBackground
+import com.example.ui.theme.ButtonDarkGray
+import com.example.ui.theme.DarkDivider
+import com.example.ui.theme.DarkSurface
+import com.example.ui.theme.SurfaceCard
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
+
+@Composable
+fun LiveSettingsScreen(
+    providers: List<LiveProvider>,
+    channels: List<LiveChannel>,
+    mappings: List<ChannelMapping>,
+    preferences: LivePlaybackPreferences,
+    hasFootballApiKey: Boolean,
+    isBusy: Boolean,
+    onSaveFootballApiKey: (String) -> Unit,
+    onAddM3uUrl: (name: String, url: String, userAgent: String?, referer: String?) -> Unit,
+    onImportLocalM3u: (name: String, uri: Uri) -> Unit,
+    onAddXtream: (name: String, serverUrl: String, username: String, password: String) -> Unit,
+    onAddManualChannel: (name: String, streamUrl: String, logoUrl: String?, category: String, userAgent: String?, referer: String?) -> Unit,
+    onRefreshProvider: (String) -> Unit,
+    onSetProviderEnabled: (String, Boolean) -> Unit,
+    onRenameProvider: (String, String) -> Unit,
+    onDeleteProvider: (String) -> Unit,
+    onToggleFavorite: (LiveChannel) -> Unit,
+    onSaveCompetitionMapping: (channelId: String, category: CompetitionCategory) -> Unit,
+    onDeleteMapping: (String) -> Unit,
+    onUpdatePreferences: (userAgent: String?, autoReconnect: Boolean?, enablePip: Boolean?, xtreamFormat: String?) -> Unit,
+    onRefreshAll: () -> Unit,
+    onClearCaches: () -> Unit,
+    onRestorePublicIptv: () -> Unit = {},
+    hasFootballDataOrgKey: Boolean = false,
+    onSaveFootballDataOrgKey: (String) -> Unit = {},
+    hasSportmonksToken: Boolean = false,
+    hasFootballApiNetKey: Boolean = false,
+    onSaveSportmonksToken: (String) -> Unit = {},
+    onSaveFootballApiNetKey: (String) -> Unit = {},
+    onValidateStreamsNow: () -> Unit = {},
+    onSyncEpgNow: () -> Unit = {},
+    favoriteCompetitions: Set<CompetitionCategory> = emptySet(),
+    onToggleFavoriteCompetition: (CompetitionCategory) -> Unit = {},
+    onSearchChannels: (suspend (String) -> List<LiveChannel>)? = null,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    var showApiKeyDialog by remember { mutableStateOf(false) }
+    var showFootballDataOrgDialog by remember { mutableStateOf(false) }
+    var showSportmonksDialog by remember { mutableStateOf(false) }
+    var showFootballApiNetDialog by remember { mutableStateOf(false) }
+    var showM3uDialog by remember { mutableStateOf(false) }
+    var showXtreamDialog by remember { mutableStateOf(false) }
+    var showManualDialog by remember { mutableStateOf(false) }
+    var showUserAgentDialog by remember { mutableStateOf(false) }
+    var renameTargetProvider by remember { mutableStateOf<LiveProvider?>(null) }
+    var mappingCategoryTarget by remember { mutableStateOf<CompetitionCategory?>(null) }
+    var showCompetitionSelectDialog by remember { mutableStateOf(false) }
+    val favoriteChannels = remember(channels) { channels.filter { it.isFavorite } }
+
+    val localM3uLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val fileLabel = uri.lastPathSegment?.substringAfterLast("/")?.substringBeforeLast(".")
+                ?: "Local M3U"
+            onImportLocalM3u(fileLabel, uri)
+        }
+    }
+
+    BackHandler(onBack = onBack)
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(BlackBackground)
+            .statusBarsPadding()
+            .testTag("live_settings_screen")
+    ) {
+        // Header
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("live_settings_back_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back",
+                        tint = TextPrimary
+                    )
+                }
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Live TV & Sports Settings",
+                    color = TextPrimary,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            if (isBusy) {
+                CircularProgressIndicator(
+                    color = Color.White,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier
+                        .padding(end = 12.dp)
+                        .size(22.dp)
+                )
+            } else {
+                IconButton(
+                    onClick = onRefreshAll,
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = "Refresh All", tint = Color.White)
+                }
+            }
+        }
+
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("live_settings_list"),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Section 0: Star Favorite Tournaments for Fixtures Feed
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_favorite_tournaments"),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SettingsSectionHeader("FAVORITE TOURNAMENTS")
+                    Text(
+                        text = if (favoriteCompetitions.isEmpty()) {
+                            "Star your favorite leagues to boost their matches to the top of Fixtures."
+                        } else {
+                            "Boosting ${favoriteCompetitions.size} starred tournament${if (favoriteCompetitions.size == 1) "" else "s"} to the top of Fixtures."
+                        },
+                        color = TextSecondary,
+                        fontSize = 12.sp
+                    )
+                    CompetitionCategory.entries
+                        .filter { it != CompetitionCategory.ALL && it != CompetitionCategory.OTHER }
+                        .forEach { cat ->
+                            val starred = favoriteCompetitions.contains(cat)
+                            val popScale by animateFloatAsState(
+                                targetValue = if (starred) 1.02f else 1f,
+                                label = "star_comp_scale_${cat.name}"
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .graphicsLayer {
+                                        scaleX = popScale
+                                        scaleY = popScale
+                                    }
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (starred) Color(0xFF26262C) else SurfaceCard)
+                                    .clickable { onToggleFavoriteCompetition(cat) }
+                                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                                    .testTag("star_tournament_${cat.name.lowercase()}"),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = cat.displayName,
+                                        color = Color.White,
+                                        fontSize = 14.sp,
+                                        fontWeight = if (starred) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                    Text(
+                                        text = cat.shortName,
+                                        color = TextSecondary,
+                                        fontSize = 11.5.sp
+                                    )
+                                }
+                                Icon(
+                                    imageVector = if (starred) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                                    contentDescription = if (starred) "Unstar ${cat.shortName}" else "Star ${cat.shortName}",
+                                    tint = if (starred) Color.White else TextSecondary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                }
+            }
+
+            // Section 1: Football Data & Portrait Providers
+            item {
+                SettingsSectionHeader("FOOTBALL DATA & PLAYER PORTRAITS")
+                Spacer(modifier = Modifier.height(6.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SettingsActionCard(
+                        icon = Icons.Rounded.Key,
+                        title = "API-Football v3 Key (Optional Upgrade)",
+                        subtitle = if (hasFootballApiKey) {
+                            "API-Football v3 Active (Encrypted in Android Keystore)"
+                        } else {
+                            "Built-in Public Football Feed Active — tap to add API-Football v3 key"
+                        },
+                        accentTint = Color.White,
+                        onClick = { showApiKeyDialog = true },
+                        testTag = "settings_football_api_button"
+                    )
+                    SettingsActionCard(
+                        icon = Icons.Rounded.Key,
+                        title = "football-data.org v4 Key (Fixtures & Standings)",
+                        subtitle = if (hasFootballDataOrgKey) {
+                            "football-data.org v4 Active for matchdays & tables"
+                        } else {
+                            "Optional secondary fixture, matchday & standings source"
+                        },
+                        accentTint = Color.White,
+                        onClick = { showFootballDataOrgDialog = true },
+                        testTag = "settings_football_data_org_button"
+                    )
+                    SettingsActionCard(
+                        icon = Icons.Rounded.Key,
+                        title = "Sportmonks v3 API Token (Portraits & Lineups)",
+                        subtitle = if (hasSportmonksToken) {
+                            "Sportmonks v3 Active for lineups & portrait lookups"
+                        } else {
+                            "Optional paid high-coverage lineup & player photo source"
+                        },
+                        accentTint = Color.White,
+                        onClick = { showSportmonksDialog = true },
+                        testTag = "settings_sportmonks_token_button"
+                    )
+                    SettingsActionCard(
+                        icon = Icons.Rounded.Key,
+                        title = "FootballAPI.net API Key (Lineups & Portraits)",
+                        subtitle = if (hasFootballApiNetKey) {
+                            "FootballAPI.net Active for lineups & portraits"
+                        } else {
+                            "Optional secondary lineup & player portrait provider"
+                        },
+                        accentTint = Color.White,
+                        onClick = { showFootballApiNetDialog = true },
+                        testTag = "settings_football_api_net_button"
+                    )
+                }
+            }
+
+            // Section 2: Add IPTV Sources, EPG & Stream Health
+            item {
+                SettingsSectionHeader("IPTV SOURCES, EPG & STREAM HEALTH")
+                Spacer(modifier = Modifier.height(6.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SettingsActionCard(
+                        icon = Icons.Rounded.Link,
+                        title = "Add M3U / M3U8 URL",
+                        subtitle = "Load remote playlist with optional custom User-Agent & Referer",
+                        onClick = { showM3uDialog = true },
+                        testTag = "settings_add_m3u_url"
+                    )
+                    SettingsActionCard(
+                        icon = Icons.Rounded.Description,
+                        title = "Import Local M3U File",
+                        subtitle = "Pick .m3u or .m3u8 playlist from device via system picker",
+                        onClick = {
+                            localM3uLauncher.launch(arrayOf("*/*"))
+                        },
+                        testTag = "settings_import_local_m3u"
+                    )
+                    SettingsActionCard(
+                        icon = Icons.Rounded.Dns,
+                        title = "Connect Xtream Codes",
+                        subtitle = "Server URL, username & password encrypted on device",
+                        onClick = { showXtreamDialog = true },
+                        testTag = "settings_add_xtream"
+                    )
+                    SettingsActionCard(
+                        icon = Icons.Rounded.LiveTv,
+                        title = "Add Manual Channel Stream",
+                        subtitle = "Single HLS, DASH, or MPEG-TS live stream URL",
+                        onClick = { showManualDialog = true },
+                        testTag = "settings_add_manual_channel"
+                    )
+                    SettingsActionCard(
+                        icon = Icons.Rounded.VerifiedUser,
+                        title = "Validate Sports Stream Health Now",
+                        subtitle = "Probe HLS playlists & MPEG-TS segments and update channel latency badges",
+                        accentTint = Color.White,
+                        onClick = onValidateStreamsNow,
+                        testTag = "settings_validate_streams_now"
+                    )
+                    SettingsActionCard(
+                        icon = Icons.Rounded.CalendarMonth,
+                        title = "Sync beIN & Sports XMLTV EPG",
+                        subtitle = "Refresh Now/Next match programmes from al7omed/bein-epg & open-epg",
+                        accentTint = Color.White,
+                        onClick = onSyncEpgNow,
+                        testTag = "settings_sync_epg_now"
+                    )
+                    SettingsActionCard(
+                        icon = Icons.Rounded.Public,
+                        title = "Official beIN CONNECT MENA & Mauritania",
+                        subtitle = ArabicSportsCatalog.MAURITANIA_ELIGIBILITY_NOTE,
+                        accentTint = Color.White,
+                        onClick = {
+                            runCatching {
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(ArabicSportsCatalog.BEIN_CONNECT_MENA_URL))
+                                context.startActivity(intent)
+                            }.onFailure {
+                                Toast.makeText(context, "Unable to open browser", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        testTag = "settings_official_bein_portal"
+                    )
+                    if (providers.none { it.type == ProviderType.PUBLIC_API }) {
+                        SettingsActionCard(
+                            icon = Icons.Rounded.Refresh,
+                            title = "Enable Public Live TV Directory (iptv-org)",
+                            subtitle = "Restore free-to-air live sports & TV channels from the public GitHub API",
+                            accentTint = Color.White,
+                            onClick = onRestorePublicIptv,
+                            testTag = "settings_restore_public_iptv"
+                        )
+                    }
+                }
+            }
+
+            // Section 3: Configured Providers
+            item {
+                SettingsSectionHeader("CONFIGURED SOURCES (${providers.size})")
+            }
+
+            if (providers.isEmpty()) {
+                item {
+                    Text(
+                        text = "No IPTV playlists or manual channels configured yet.",
+                        color = TextSecondary,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(vertical = 4.dp)
+                    )
+                }
+            } else {
+                items(providers, key = { it.id }) { provider ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(SurfaceCard)
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { renameTargetProvider = provider }
+                        ) {
+                            Text(
+                                text = provider.name,
+                                color = TextPrimary,
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${provider.type.label} · ${provider.channelCount} channels (tap to rename)",
+                                color = TextSecondary,
+                                fontSize = 12.sp
+                            )
+                            if (!provider.lastError.isNullOrBlank()) {
+                                Text(
+                                    text = provider.lastError,
+                                    color = Color(0xFFB4B4BC),
+                                    fontSize = 11.5.sp
+                                )
+                            }
+                        }
+
+                        IconButton(onClick = { onRefreshProvider(provider.id) }) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = Color.White)
+                        }
+                        Switch(
+                            checked = provider.isEnabled,
+                            onCheckedChange = { onSetProviderEnabled(provider.id, it) },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.Black,
+                                checkedTrackColor = Color.White
+                            )
+                        )
+                        IconButton(onClick = { onDeleteProvider(provider.id) }) {
+                            Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = TextSecondary)
+                        }
+                    }
+                }
+            }
+
+            // Section 3b: Favorite Channels Management
+            if (favoriteChannels.isNotEmpty()) {
+                item {
+                    SettingsSectionHeader("FAVORITE CHANNELS (${favoriteChannels.size})")
+                }
+                items(favoriteChannels, key = { "fav_set_${it.id}" }) { fav ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(SurfaceCard)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(fav.name, color = TextPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                            Text(fav.category, color = TextSecondary, fontSize = 11.5.sp)
+                        }
+                        IconButton(onClick = { onToggleFavorite(fav) }) {
+                            Icon(Icons.Rounded.Delete, contentDescription = "Remove Favorite", tint = TextSecondary)
+                        }
+                    }
+                }
+            }
+
+            // Section 4: Competition-to-Channel Mappings
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SettingsSectionHeader("BROADCAST CHANNEL MAPPINGS (${mappings.size})")
+                    TextButton(onClick = { showCompetitionSelectDialog = true }) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Map League", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            if (mappings.isNotEmpty()) {
+                items(mappings, key = { it.id }) { mapping ->
+                    val chName = channels.firstOrNull { it.id == mapping.channelId }?.name ?: mapping.channelId
+                    val targetLabel = when {
+                        !mapping.matchId.isNullOrBlank() -> "Match #${mapping.matchId}"
+                        mapping.competitionCategory != null -> mapping.competitionCategory.displayName
+                        !mapping.competitionName.isNullOrBlank() -> mapping.competitionName
+                        else -> "Custom Rule"
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(SurfaceCard)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Rounded.SportsSoccer, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(chName, color = TextPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Bound to: $targetLabel", color = TextSecondary, fontSize = 11.5.sp)
+                        }
+                        IconButton(onClick = { onDeleteMapping(mapping.id) }) {
+                            Icon(Icons.Rounded.Delete, contentDescription = "Remove Mapping", tint = TextSecondary)
+                        }
+                    }
+                }
+            }
+
+            // Section 5: Playback Preferences
+            item {
+                SettingsSectionHeader("PLAYBACK & NETWORK PREFERENCES")
+                Spacer(modifier = Modifier.height(6.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(SurfaceCard)
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Auto-Reconnect Streams", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Automatically retry dropped live broadcasts", color = TextSecondary, fontSize = 12.sp)
+                        }
+                        Switch(
+                            checked = preferences.autoReconnect,
+                            onCheckedChange = { onUpdatePreferences(null, it, null, null) },
+                            colors = SwitchDefaults.colors(checkedThumbColor = Color.Black, checkedTrackColor = Color.White)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Picture-in-Picture (PiP)", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Allow floating mini Live TV window", color = TextSecondary, fontSize = 12.sp)
+                        }
+                        Switch(
+                            checked = preferences.enablePip,
+                            onCheckedChange = { onUpdatePreferences(null, null, it, null) },
+                            colors = SwitchDefaults.colors(checkedThumbColor = Color.Black, checkedTrackColor = Color.White)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Xtream Live Format", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("m3u8", "ts").forEach { fmt ->
+                                val active = preferences.xtreamStreamFormat.equals(fmt, ignoreCase = true)
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (active) Color.White else ButtonDarkGray)
+                                        .clickable { onUpdatePreferences(null, null, null, fmt) }
+                                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = fmt.uppercase(),
+                                        color = if (active) Color.Black else TextPrimary,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFF141418))
+                            .clickable { showUserAgentDialog = true }
+                            .padding(10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Default Stream User-Agent", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text(preferences.defaultUserAgent, color = TextSecondary, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Text("Edit", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+
+                    Button(
+                        onClick = onClearCaches,
+                        colors = ButtonDefaults.buttonColors(containerColor = ButtonDarkGray, contentColor = Color.White),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Clear Cached Match Schedules")
+                    }
+                }
+            }
+        }
+    }
+
+    if (showApiKeyDialog) {
+        ApiFootballKeyDialog(
+            hasExistingKey = hasFootballApiKey,
+            onDismiss = { showApiKeyDialog = false },
+            onSave = onSaveFootballApiKey
+        )
+    }
+
+    if (showFootballDataOrgDialog) {
+        OptionalProviderKeyDialog(
+            title = "football-data.org v4 API Key",
+            fieldLabel = "X-Auth-Token",
+            description = "Enter your football-data.org v4 token for matchdays, standings, and head-to-head stats.",
+            hasExistingKey = hasFootballDataOrgKey,
+            onDismiss = { showFootballDataOrgDialog = false },
+            onSave = onSaveFootballDataOrgKey
+        )
+    }
+
+    if (showSportmonksDialog) {
+        OptionalProviderKeyDialog(
+            title = "Sportmonks v3 API Token",
+            fieldLabel = "api_token",
+            description = "Enter your Sportmonks v3 Football API token for player portrait verification.",
+            hasExistingKey = hasSportmonksToken,
+            onDismiss = { showSportmonksDialog = false },
+            onSave = onSaveSportmonksToken
+        )
+    }
+
+    if (showFootballApiNetDialog) {
+        OptionalProviderKeyDialog(
+            title = "FootballAPI.net API Key",
+            fieldLabel = "API Key",
+            description = "Enter your FootballAPI.net key for secondary Base64 player portraits.",
+            hasExistingKey = hasFootballApiNetKey,
+            onDismiss = { showFootballApiNetDialog = false },
+            onSave = onSaveFootballApiNetKey
+        )
+    }
+
+    if (showM3uDialog) {
+        AddM3uUrlDialog(
+            onDismiss = { showM3uDialog = false },
+            onAdd = onAddM3uUrl
+        )
+    }
+
+    if (showXtreamDialog) {
+        AddXtreamDialog(
+            onDismiss = { showXtreamDialog = false },
+            onAdd = onAddXtream
+        )
+    }
+
+    if (showManualDialog) {
+        AddManualChannelDialog(
+            onDismiss = { showManualDialog = false },
+            onAdd = onAddManualChannel
+        )
+    }
+
+    if (showUserAgentDialog) {
+        var uaInput by remember { mutableStateOf(preferences.defaultUserAgent) }
+        AlertDialog(
+            onDismissRequest = { showUserAgentDialog = false },
+            containerColor = DarkSurface,
+            title = { Text("Default Live User-Agent", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = uaInput,
+                    onValueChange = { uaInput = it },
+                    label = { Text("User-Agent") },
+                    singleLine = true,
+                    colors = liveDialogTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onUpdatePreferences(uaInput, null, null, null)
+                        showUserAgentDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)
+                ) {
+                    Text("Save", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showUserAgentDialog = false }) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            }
+        )
+    }
+
+    if (showCompetitionSelectDialog) {
+        AlertDialog(
+            onDismissRequest = { showCompetitionSelectDialog = false },
+            containerColor = DarkSurface,
+            title = { Text("Select Competition to Map", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    CompetitionCategory.entries.filter { it != CompetitionCategory.ALL && it != CompetitionCategory.OTHER }
+                        .forEach { cat ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(SurfaceCard)
+                                    .clickable {
+                                        showCompetitionSelectDialog = false
+                                        mappingCategoryTarget = cat
+                                    }
+                                    .padding(12.dp)
+                            ) {
+                                Text(cat.displayName, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            }
+                        }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showCompetitionSelectDialog = false }) {
+                    Text("Close", color = TextSecondary)
+                }
+            }
+        )
+    }
+
+    val renameTarget = renameTargetProvider
+    if (renameTarget != null) {
+        var newName by remember(renameTarget.id) { mutableStateOf(renameTarget.name) }
+        AlertDialog(
+            onDismissRequest = { renameTargetProvider = null },
+            containerColor = DarkSurface,
+            title = { Text("Rename Source", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = newName,
+                    onValueChange = { newName = it },
+                    label = { Text("Source Name") },
+                    singleLine = true,
+                    colors = liveDialogTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onRenameProvider(renameTarget.id, newName)
+                        renameTargetProvider = null
+                    },
+                    enabled = newName.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)
+                ) {
+                    Text("Save", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { renameTargetProvider = null }) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            }
+        )
+    }
+
+    val catTarget = mappingCategoryTarget
+    if (catTarget != null) {
+        ChannelPickerMappingDialog(
+            title = "Map Channel to ${catTarget.shortName}",
+            channels = channels,
+            onSelectChannel = { ch -> onSaveCompetitionMapping(ch.id, catTarget) },
+            onDismiss = { mappingCategoryTarget = null },
+            onSearchChannels = onSearchChannels
+        )
+    }
+}
+
+@Composable
+private fun SettingsSectionHeader(title: String) {
+    Text(
+        text = title,
+        color = TextSecondary,
+        fontSize = 11.5.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 0.8.sp
+    )
+}
+
+@Composable
+private fun SettingsActionCard(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    testTag: String,
+    accentTint: Color = Color.White
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(SurfaceCard)
+            .clickable(onClick = onClick)
+            .padding(14.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color(0xFF28282E)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = null, tint = accentTint, modifier = Modifier.size(21.dp))
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, color = TextPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(subtitle, color = TextSecondary, fontSize = 12.sp)
+        }
+    }
+}

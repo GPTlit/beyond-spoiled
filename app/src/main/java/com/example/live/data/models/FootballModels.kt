@@ -1,0 +1,152 @@
+package com.example.live.data.models
+
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+
+enum class CompetitionCategory(
+    val displayName: String,
+    val shortName: String,
+    val primaryApiId: Int?,
+    val priorityRank: Int
+) {
+    ALL("All Competitions", "All", null, 0),
+    LA_LIGA("Spanish La Liga", "La Liga", 140, 1),
+    PREMIER_LEAGUE("English Premier League", "Premier League", 39, 2),
+    CHAMPIONS_LEAGUE("UEFA Champions League", "UCL", 2, 3),
+    SAUDI_PRO_LEAGUE("Saudi Pro League", "Saudi Pro", 307, 4),
+    SERIE_A("Italian Serie A", "Serie A", 135, 5),
+    BUNDESLIGA("German Bundesliga", "Bundesliga", 78, 6),
+    LIGUE_1("French Ligue 1", "Ligue 1", 61, 7),
+    EUROPA_LEAGUE("UEFA Europa League", "Europa", 3, 8),
+    OTHER("Other Competitions", "Other", null, 9);
+
+    companion object {
+        fun fromLeague(leagueId: Int, leagueName: String, country: String): CompetitionCategory {
+            val lowerName = leagueName.lowercase(Locale.US)
+            val lowerCountry = country.lowercase(Locale.US)
+            return when {
+                leagueId == 307 || (lowerCountry.contains("saudi") && lowerName.contains("pro")) ||
+                    lowerName.contains("saudi pro") || lowerName.contains("roshn saudi") -> SAUDI_PRO_LEAGUE
+                leagueId == 39 || (lowerCountry.contains("england") && lowerName.contains("premier league")) -> PREMIER_LEAGUE
+                leagueId == 140 || (lowerCountry.contains("spain") && lowerName.contains("la liga")) -> LA_LIGA
+                leagueId == 2 || lowerName.contains("uefa champions league") ||
+                    (lowerCountry.contains("world") && lowerName.contains("champions league")) -> CHAMPIONS_LEAGUE
+                leagueId == 78 || (lowerCountry.contains("germany") && lowerName.contains("bundesliga")) -> BUNDESLIGA
+                leagueId == 135 || (lowerCountry.contains("italy") && lowerName.contains("serie a")) -> SERIE_A
+                leagueId == 61 || (lowerCountry.contains("france") && lowerName.contains("ligue 1")) -> LIGUE_1
+                leagueId == 3 || lowerName.contains("europa league") -> EUROPA_LEAGUE
+                else -> OTHER
+            }
+        }
+    }
+}
+
+enum class MatchDateFilter(val label: String, val dayOffset: Int) {
+    YESTERDAY("Yesterday", -1),
+    TODAY("Today", 0),
+    TOMORROW("Tomorrow", 1)
+}
+
+enum class UpcomingRangeFilter(val label: String) {
+    TOMORROW("Tomorrow"),
+    NEXT_WEEK("Next Week"),
+    THIS_MONTH("This Month"),
+    NEXT_MONTH("Next Month")
+}
+
+data class CalendarDaySlot(
+    val dateKey: String, // YYYY-MM-DD
+    val dayOfWeekShort: String,
+    val dayNumber: String,
+    val monthShort: String,
+    val isToday: Boolean,
+    val matchCount: Int = 0
+)
+
+enum class MatchStatus(val label: String) {
+    LIVE("LIVE"),
+    UPCOMING("Upcoming"),
+    FINISHED("Full Time"),
+    POSTPONED("Postponed")
+}
+
+data class TeamInfo(
+    val id: Int,
+    val name: String,
+    val logoUrl: String? = null
+)
+
+data class FootballMatch(
+    val id: String,
+    val competitionId: Int,
+    val competitionName: String,
+    val competitionLogoUrl: String? = null,
+    val competitionCountry: String = "",
+    val competitionCategory: CompetitionCategory,
+    val homeTeam: TeamInfo,
+    val awayTeam: TeamInfo,
+    val kickoffEpochSeconds: Long,
+    val dateKey: String,
+    val status: MatchStatus,
+    val statusShort: String,
+    val elapsedMinutes: Int? = null,
+    val homeScore: Int? = null,
+    val awayScore: Int? = null,
+    val venueName: String? = null
+) {
+    val isLive: Boolean
+        get() = status == MatchStatus.LIVE
+
+    val localKickoffTimeFormatted: String
+        get() {
+            if (kickoffEpochSeconds <= 0L) return "--:--"
+            val formatter = SimpleDateFormat("HH:mm", Locale.getDefault()).apply {
+                timeZone = TimeZone.getDefault()
+            }
+            return formatter.format(Date(kickoffEpochSeconds * 1000L))
+        }
+
+    val localDateDisplayFormatted: String
+        get() {
+            if (kickoffEpochSeconds <= 0L) return dateKey
+            val formatter = SimpleDateFormat("EEE, d MMM", Locale.getDefault()).apply {
+                timeZone = TimeZone.getDefault()
+            }
+            return formatter.format(Date(kickoffEpochSeconds * 1000L))
+        }
+
+    val liveTimeOrKickoffLabel: String
+        get() = when (status) {
+            MatchStatus.LIVE -> when {
+                statusShort.equals("HT", ignoreCase = true) -> "HT"
+                elapsedMinutes != null && elapsedMinutes > 0 -> "${elapsedMinutes}'"
+                else -> "LIVE"
+            }
+            MatchStatus.FINISHED -> statusShort.ifBlank { "FT" }
+            MatchStatus.POSTPONED -> statusShort.ifBlank { "PST" }
+            MatchStatus.UPCOMING -> localKickoffTimeFormatted
+        }
+
+    val involvesSaudiClub: Boolean
+        get() {
+            if (competitionCategory == CompetitionCategory.SAUDI_PRO_LEAGUE) return true
+            val combined = "${homeTeam.name} ${awayTeam.name}".lowercase(Locale.US)
+            return SAUDI_CLUB_KEYWORDS.any { combined.contains(it) }
+        }
+
+    companion object {
+        private val SAUDI_CLUB_KEYWORDS = listOf(
+            "al nassr", "al-nassr",
+            "al hilal", "al-hilal",
+            "al ittihad", "al-ittihad",
+            "al ahli", "al-ahli",
+            "al shabab", "al-shabab",
+            "al ettifaq", "al-ettifaq",
+            "al taawoun", "al-taawoun",
+            "al qadsiah", "al-qadsiah",
+            "al fateh", "al-fateh"
+        )
+    }
+}

@@ -1,0 +1,786 @@
+package com.example.live.ui.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.SportsSoccer
+import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.example.live.data.models.FootballMatch
+import com.example.live.data.models.HeadToHeadSummary
+import com.example.live.data.models.KeyPlayerComparison
+import com.example.live.data.models.LiveChannel
+import com.example.live.data.models.PredictionChoice
+import com.example.live.data.models.TeamFormSummary
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+
+@Composable
+fun PredictionsCard(
+    match: FootballMatch,
+    selectedPrediction: PredictionChoice?,
+    onSelectPrediction: (PredictionChoice) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    ScoreSectionCard(
+        title = "Predictions",
+        modifier = modifier.testTag("predictions_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = "Who will win?",
+                color = ScoreCenterColors.TextWhite,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                PredictionCircleButton(
+                    label = "Home",
+                    isSelected = selectedPrediction == PredictionChoice.HOME,
+                    onClick = { onSelectPrediction(PredictionChoice.HOME) },
+                    testTag = "predict_home_button"
+                ) {
+                    val isHomeSelected = selectedPrediction == PredictionChoice.HOME
+                    if (!match.homeTeam.logoUrl.isNullOrBlank()) {
+                        AsyncImage(
+                            model = match.homeTeam.logoUrl,
+                            contentDescription = match.homeTeam.name,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.size(30.dp)
+                        )
+                    } else {
+                        Text(
+                            text = match.homeTeam.name.take(2).uppercase(),
+                            color = if (isHomeSelected) Color.Black else ScoreCenterColors.TextWhite,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
+                        )
+                    }
+                }
+
+                PredictionCircleButton(
+                    label = "Draw",
+                    isSelected = selectedPrediction == PredictionChoice.DRAW,
+                    onClick = { onSelectPrediction(PredictionChoice.DRAW) },
+                    testTag = "predict_draw_button"
+                ) {
+                    val isDrawSelected = selectedPrediction == PredictionChoice.DRAW
+                    Text(
+                        text = "X",
+                        color = if (isDrawSelected) Color.Black else ScoreCenterColors.TextWhite,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                PredictionCircleButton(
+                    label = "Away",
+                    isSelected = selectedPrediction == PredictionChoice.AWAY,
+                    onClick = { onSelectPrediction(PredictionChoice.AWAY) },
+                    testTag = "predict_away_button"
+                ) {
+                    val isAwaySelected = selectedPrediction == PredictionChoice.AWAY
+                    if (!match.awayTeam.logoUrl.isNullOrBlank()) {
+                        AsyncImage(
+                            model = match.awayTeam.logoUrl,
+                            contentDescription = match.awayTeam.name,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.size(30.dp)
+                        )
+                    } else {
+                        Text(
+                            text = match.awayTeam.name.take(2).uppercase(),
+                            color = if (isAwaySelected) Color.Black else ScoreCenterColors.TextWhite,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
+                        )
+                    }
+                }
+            }
+
+            if (selectedPrediction != null) {
+                Spacer(modifier = Modifier.height(12.dp))
+                val homePct = if (selectedPrediction == PredictionChoice.HOME) "54%" else "48%"
+                val drawPct = if (selectedPrediction == PredictionChoice.DRAW) "28%" else "22%"
+                val awayPct = if (selectedPrediction == PredictionChoice.AWAY) "34%" else "30%"
+                Text(
+                    text = "${match.homeTeam.name} $homePct  ·  Draw $drawPct  ·  ${match.awayTeam.name} $awayPct",
+                    color = ScoreCenterColors.AccentBlue,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                repeat(5) { idx ->
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (idx == 0) ScoreCenterColors.AccentBlue else Color(0xFF475569)
+                            )
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PredictionCircleButton(
+    label: String,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    testTag: String,
+    iconContent: @Composable () -> Unit
+) {
+    val popScale by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (isSelected) 1.06f else 1f,
+        label = "pred_scale"
+    )
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clickable(onClick = onClick)
+            .testTag(testTag)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(54.dp)
+                .graphicsLayer {
+                    scaleX = popScale
+                    scaleY = popScale
+                }
+                .clip(CircleShape)
+                .background(if (isSelected) Color.White else Color(0xFF202026)),
+            contentAlignment = Alignment.Center
+        ) {
+            iconContent()
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = label,
+            color = if (isSelected) Color.White else ScoreCenterColors.TextMuted,
+            fontSize = 12.sp,
+            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+        )
+    }
+}
+
+@Composable
+fun MatchInfoCard(
+    match: FootballMatch,
+    roundLabel: String?,
+    venue: String?,
+    primaryChannel: LiveChannel?,
+    onWatchClick: () -> Unit,
+    onAddScheduleClick: () -> Unit,
+    onCompetitionClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val fullDateFormatted = remember(match.kickoffEpochSeconds, match.dateKey) {
+        if (match.kickoffEpochSeconds > 0L) {
+            SimpleDateFormat("EEEE, d MMM yyyy", Locale.getDefault()).apply {
+                timeZone = TimeZone.getDefault()
+            }.format(Date(match.kickoffEpochSeconds * 1000L))
+        } else {
+            match.dateKey
+        }
+    }
+
+    ScoreSectionCard(
+        title = "Match Information",
+        modifier = modifier.testTag("match_info_card")
+    ) {
+        // Row 1: Date & Time + Add to Schedule
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.CalendarMonth,
+                contentDescription = "Kickoff Date",
+                tint = ScoreCenterColors.AccentBlue,
+                modifier = Modifier.size(24.dp)
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = fullDateFormatted,
+                    color = ScoreCenterColors.TextWhite,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = match.localKickoffTimeFormatted,
+                    color = ScoreCenterColors.TextMuted,
+                    fontSize = 12.sp
+                )
+            }
+            Text(
+                text = "Add to Schedule",
+                color = ScoreCenterColors.AccentBlue,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clickable(onClick = onAddScheduleClick)
+                    .padding(4.dp)
+            )
+        }
+
+        HorizontalDivider(color = ScoreCenterColors.Divider)
+
+        // Row 2: Competition & Round
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .let { base ->
+                    if (onCompetitionClick != null) base.clickable(onClick = onCompetitionClick) else base
+                }
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (!match.competitionLogoUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = match.competitionLogoUrl,
+                    contentDescription = match.competitionName,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.size(24.dp)
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.SportsSoccer,
+                    contentDescription = match.competitionName,
+                    tint = Color(0xFFEF4444),
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = roundLabel ?: match.competitionName,
+                    color = ScoreCenterColors.TextWhite,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = listOfNotNull(
+                        match.competitionName,
+                        match.competitionCountry.takeIf { it.isNotBlank() }
+                    ).joinToString(", "),
+                    color = if (onCompetitionClick != null) ScoreCenterColors.AccentBlue else ScoreCenterColors.TextMuted,
+                    fontSize = 12.sp
+                )
+            }
+        }
+
+        if (!venue.isNullOrBlank()) {
+            HorizontalDivider(color = ScoreCenterColors.Divider)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.LocationOn,
+                    contentDescription = "Stadium",
+                    tint = ScoreCenterColors.AccentBlue,
+                    modifier = Modifier.size(24.dp)
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Text(
+                    text = venue,
+                    color = ScoreCenterColors.TextWhite,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        HorizontalDivider(color = ScoreCenterColors.Divider)
+
+        // Row 4: Watch Match Now (beIN SPORTS / matched IPTV channel)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onWatchClick)
+                .padding(horizontal = 14.dp, vertical = 12.dp)
+                .testTag("match_info_watch_row"),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Tv,
+                contentDescription = "Watch Match Now",
+                tint = ScoreCenterColors.AccentBlue,
+                modifier = Modifier.size(24.dp)
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Watch Match Now",
+                    color = ScoreCenterColors.TextWhite,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = primaryChannel?.name ?: "Tap to choose or assign a live TV channel",
+                    color = if (primaryChannel != null) ScoreCenterColors.AccentBlue else ScoreCenterColors.TextMuted,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun KeyPlayersCard(
+    comparisons: List<KeyPlayerComparison>,
+    onPlayerClick: ((com.example.live.data.models.KeyPlayerSpotlight, Boolean) -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    var selectedCategory by remember { mutableStateOf("Attack") }
+    val active = comparisons.firstOrNull { it.category.equals(selectedCategory, ignoreCase = true) }
+        ?: comparisons.firstOrNull()
+
+    ScoreSectionCard(
+        title = "Key Players",
+        modifier = modifier.testTag("key_players_card")
+    ) {
+        // 3 sub-tabs: Attack | Midfield | Defense
+        Row(modifier = Modifier.fillMaxWidth()) {
+            listOf("Attack", "Midfield", "Defense").forEach { cat ->
+                val isSelected = cat.equals(selectedCategory, ignoreCase = true)
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { selectedCategory = cat }
+                        .padding(top = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = cat,
+                        color = if (isSelected) ScoreCenterColors.TextWhite else ScoreCenterColors.TextMuted,
+                        fontSize = 13.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp)
+                            .background(if (isSelected) ScoreCenterColors.AccentBlue else ScoreCenterColors.Divider)
+                    )
+                }
+            }
+        }
+
+        if (active == null || (active.homePlayer == null && active.awayPlayer == null)) {
+            Text(
+                text = "Key player comparisons appear once squad stats load.",
+                color = ScoreCenterColors.TextMuted,
+                fontSize = 12.5.sp,
+                modifier = Modifier.padding(16.dp)
+            )
+        } else {
+            val h = active.homePlayer
+            val a = active.awayPlayer
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // Home Player Face
+                Column(
+                    modifier = Modifier
+                        .weight(1.1f)
+                        .let { base ->
+                            if (h != null && onPlayerClick != null) base.clickable { onPlayerClick(h, true) } else base
+                        },
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    PlayerAvatarPortrait(
+                        name = h?.name ?: "Home",
+                        photoUrl = h?.photoUrl,
+                        size = 74.dp,
+                        ringColor = ScoreCenterColors.AccentBlue,
+                        ringWidth = 1.5.dp
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = h?.name ?: "TBA",
+                        color = ScoreCenterColors.TextWhite,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                // Center Stat Pills (Goals / Assists / Appearances)
+                Column(
+                    modifier = Modifier
+                        .weight(1.25f)
+                        .padding(horizontal = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    KeyPlayerStatPillRow(
+                        homeVal = (h?.goals ?: 0).toString(),
+                        label = "Goals",
+                        awayVal = (a?.goals ?: 0).toString()
+                    )
+                    KeyPlayerStatPillRow(
+                        homeVal = (h?.assists ?: 0).toString(),
+                        label = "Assists",
+                        awayVal = (a?.assists ?: 0).toString()
+                    )
+                    KeyPlayerStatPillRow(
+                        homeVal = (h?.appearances ?: 0).toString(),
+                        label = "Apps",
+                        awayVal = (a?.appearances ?: 0).toString()
+                    )
+                }
+
+                // Away Player Face
+                Column(
+                    modifier = Modifier
+                        .weight(1.1f)
+                        .let { base ->
+                            if (a != null && onPlayerClick != null) base.clickable { onPlayerClick(a, false) } else base
+                        },
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    PlayerAvatarPortrait(
+                        name = a?.name ?: "Away",
+                        photoUrl = a?.photoUrl,
+                        size = 74.dp,
+                        ringColor = Color(0xFFF59E0B),
+                        ringWidth = 1.5.dp
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = a?.name ?: "TBA",
+                        color = ScoreCenterColors.TextWhite,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun KeyPlayerStatPillRow(
+    homeVal: String,
+    label: String,
+    awayVal: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Box(
+            modifier = Modifier
+                .width(34.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(ScoreCenterColors.StatBoxDark)
+                .padding(vertical = 5.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = homeVal,
+                color = ScoreCenterColors.TextWhite,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        Text(
+            text = label,
+            color = ScoreCenterColors.TextMuted,
+            fontSize = 11.5.sp,
+            textAlign = TextAlign.Center
+        )
+        Box(
+            modifier = Modifier
+                .width(34.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(ScoreCenterColors.StatBoxDark)
+                .padding(vertical = 5.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = awayVal,
+                color = ScoreCenterColors.TextWhite,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+@Composable
+fun RecentFormCard(
+    homeTeamName: String,
+    awayTeamName: String,
+    homeForm: TeamFormSummary?,
+    awayForm: TeamFormSummary?,
+    onSeeMore: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (homeForm == null && awayForm == null) return
+
+    ScoreSectionCard(
+        title = "Form",
+        modifier = modifier.testTag("recent_form_card")
+    ) {
+        // Last 5 Results Crests + Colored Score Pills (matching Screenshot 23-06-49)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                homeForm?.recentMatches.orEmpty().take(5).forEach { m ->
+                    FormMatchMiniBadge(m)
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(44.dp)
+                    .background(ScoreCenterColors.Divider)
+            )
+            Row(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                awayForm?.recentMatches.orEmpty().take(5).forEach { m ->
+                    FormMatchMiniBadge(m)
+                }
+            }
+        }
+
+        HorizontalDivider(color = ScoreCenterColors.Divider)
+        FormSampleHeaderRow(
+            leftText = "Last ${homeForm?.sampleSize ?: 5} matches",
+            rightText = "Last ${awayForm?.sampleSize ?: 5} matches"
+        )
+        HorizontalDivider(color = ScoreCenterColors.Divider)
+        FormCompareRow(
+            leftText = "${homeForm?.wins ?: 0} (${homeForm?.winPct ?: 0}%)",
+            label = "Won match",
+            rightText = "${awayForm?.wins ?: 0} (${awayForm?.winPct ?: 0}%)"
+        )
+        HorizontalDivider(color = ScoreCenterColors.Divider)
+        FormCompareRow(
+            leftText = "${homeForm?.bothTeamsScored ?: 0} (${homeForm?.bothTeamsScoredPct ?: 0}%)",
+            label = "Both teams scored",
+            rightText = "${awayForm?.bothTeamsScored ?: 0} (${awayForm?.bothTeamsScoredPct ?: 0}%)"
+        )
+        HorizontalDivider(color = ScoreCenterColors.Divider)
+
+        val hCon = homeForm?.goalsConcededAvg ?: 0.0
+        val aCon = awayForm?.goalsConcededAvg ?: 0.0
+        FormCompareRow(
+            leftText = String.format(Locale.US, "%.1f", hCon),
+            label = "Goals conceded",
+            rightText = String.format(Locale.US, "%.1f", aCon),
+            highlightLeft = hCon < aCon,
+            highlightRight = aCon < hCon
+        )
+        HorizontalDivider(color = ScoreCenterColors.Divider)
+
+        val hExp = homeForm?.expectedGoalsAvg ?: 0.0
+        val aExp = awayForm?.expectedGoalsAvg ?: 0.0
+        FormCompareRow(
+            leftText = String.format(Locale.US, "%.2f", hExp),
+            label = "Goals scored avg",
+            rightText = String.format(Locale.US, "%.2f", aExp),
+            highlightLeft = hExp > aExp,
+            highlightRight = aExp > hExp
+        )
+
+        HorizontalDivider(color = ScoreCenterColors.Divider)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onSeeMore)
+                .padding(vertical = 11.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "See more",
+                color = ScoreCenterColors.TextMuted,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
+    }
+}
+
+@Composable
+private fun FormMatchMiniBadge(item: com.example.live.data.models.RecentFormMatch) {
+    val pillColor = when (item.result.uppercase(Locale.US)) {
+        "W" -> ScoreCenterColors.WinGreen
+        "L" -> ScoreCenterColors.LossRed
+        else -> ScoreCenterColors.DrawYellow
+    }
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.width(34.dp)
+    ) {
+        if (!item.opponentLogoUrl.isNullOrBlank()) {
+            AsyncImage(
+                model = item.opponentLogoUrl,
+                contentDescription = item.opponentName,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.size(20.dp)
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .background(ScoreCenterColors.CardHeaderBg),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = item.opponentName.take(2).uppercase(),
+                    color = ScoreCenterColors.TextWhite,
+                    fontSize = 8.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .background(pillColor)
+                .padding(horizontal = 5.dp, vertical = 2.dp)
+        ) {
+            Text(
+                text = item.scoreLabel,
+                color = Color.White,
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+@Composable
+fun HeadToHeadCard(
+    match: FootballMatch,
+    headToHead: HeadToHeadSummary?,
+    modifier: Modifier = Modifier
+) {
+    if (headToHead == null) return
+
+    ScoreSectionCard(
+        title = "Comparison",
+        modifier = modifier.testTag("head_to_head_card")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            TeamBadge(logoUrl = match.homeTeam.logoUrl, teamName = match.homeTeam.name, sizeDp = 44)
+            H2HMetricColumn(value = headToHead.homeWins.toString(), label = "Wins")
+            H2HMetricColumn(value = headToHead.draws.toString(), label = "Draws")
+            H2HMetricColumn(value = headToHead.awayWins.toString(), label = "Wins")
+            TeamBadge(logoUrl = match.awayTeam.logoUrl, teamName = match.awayTeam.name, sizeDp = 44)
+        }
+    }
+}
+
+@Composable
+private fun H2HMetricColumn(value: String, label: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            text = value,
+            color = ScoreCenterColors.TextWhite,
+            fontSize = 20.sp,
+            fontWeight = FontWeight.ExtraBold
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = label,
+            color = ScoreCenterColors.TextMuted,
+            fontSize = 11.5.sp
+        )
+    }
+}

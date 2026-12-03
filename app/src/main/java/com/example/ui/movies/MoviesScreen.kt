@@ -1,0 +1,204 @@
+package com.example.ui.movies
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.model.MediaItem
+import com.example.data.model.MediaType
+import com.example.data.stremio.model.AddonCatalogFeed
+import com.example.ui.components.BeyondInfinityLoader
+import com.example.ui.home.RealMoviePosterCard
+import com.example.ui.theme.BlackBackground
+import com.example.ui.theme.TextPrimary
+
+private data class MovieShelf(
+    val id: String,
+    val title: String,
+    val items: List<MediaItem>
+)
+
+@Composable
+fun MoviesScreen(
+    movies: List<MediaItem>,
+    onMovieClick: (MediaItem) -> Unit,
+    onGenreSelected: ((String) -> Unit)? = null,
+    continueWatching: List<MediaItem> = emptyList(),
+    addonFeeds: List<AddonCatalogFeed> = emptyList(),
+    modifier: Modifier = Modifier
+) {
+    LaunchedEffect(Unit) {
+        if (movies.isEmpty()) {
+            onGenreSelected?.invoke("All Movies")
+        }
+    }
+
+    val shelves = remember(movies, continueWatching, addonFeeds) {
+        buildMovieShelves(movies, continueWatching, addonFeeds)
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(BlackBackground)
+            .statusBarsPadding()
+            .testTag("movies_screen")
+    ) {
+        Text(
+            text = "Movies",
+            color = TextPrimary,
+            fontSize = 28.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 10.dp)
+        )
+
+        if (shelves.isEmpty()) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                BeyondInfinityLoader(subtitle = "Loading movie collections...")
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("movies_shelves_list"),
+                contentPadding = PaddingValues(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp)
+            ) {
+                items(shelves, key = { it.id }) { shelf ->
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = shelf.title,
+                                color = Color.White,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = (-0.2).sp
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color(0xFF1E1E24))
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            ) {
+                                Text(
+                                    text = "${shelf.items.size}",
+                                    color = Color(0xFFA1A1AA),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.testTag("movies_shelf_${shelf.id}")
+                        ) {
+                            items(shelf.items, key = { "${shelf.id}_${it.id}" }) { movie ->
+                                RealMoviePosterCard(
+                                    item = movie,
+                                    onClick = { onMovieClick(movie) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun buildMovieShelves(
+    movies: List<MediaItem>,
+    continueWatching: List<MediaItem>,
+    addonFeeds: List<AddonCatalogFeed>
+): List<MovieShelf> {
+    val allMovies = (movies + addonFeeds.filter { it.type.equals("movie", ignoreCase = true) }.flatMap { it.items })
+        .filter { it.type == MediaType.MOVIE || it.type != MediaType.ANIME }
+        .distinctBy { it.id }
+
+    if (allMovies.isEmpty() && continueWatching.isEmpty()) return emptyList()
+
+    val result = mutableListOf<MovieShelf>()
+
+    val continueMovies = continueWatching.filter { it.type == MediaType.MOVIE }
+    if (continueMovies.isNotEmpty()) {
+        result += MovieShelf("continue_watching", "Continue Watching", continueMovies)
+    }
+
+    if (allMovies.isNotEmpty()) {
+        val popular = allMovies.sortedByDescending {
+            it.rating.toDoubleOrNull() ?: 0.0
+        }.take(20)
+        result += MovieShelf("popular", "Popular Movies", popular)
+
+        val newReleases = allMovies.sortedByDescending {
+            it.year.take(4).toIntOrNull() ?: 0
+        }.take(20)
+        if (newReleases.isNotEmpty()) {
+            result += MovieShelf("new_releases", "New Releases", newReleases)
+        }
+
+        val genreSpecs = listOf(
+            "scifi" to ("Sci-Fi" to listOf("sci-fi", "science", "scifi", "space", "future", "cyber", "dune", "alien", "interstellar")),
+            "action" to ("Action" to listOf("action", "adventure", "superhero", "mission", "wick", "gladiator", "war", "fight")),
+            "thriller" to ("Thriller" to listOf("thriller", "mystery", "crime", "suspense", "noir", "detective")),
+            "drama" to ("Drama" to listOf("drama", "biography", "history", "romance")),
+            "comedy" to ("Comedy" to listOf("comedy", "family", "animation", "funny"))
+        )
+
+        genreSpecs.forEach { (id, spec) ->
+            val (label, keywords) = spec
+            val matched = allMovies.filter { item ->
+                val text = "${item.category} ${item.overview} ${item.title}".lowercase()
+                keywords.any { kw -> text.contains(kw) }
+            }
+            if (matched.isNotEmpty()) {
+                result += MovieShelf(id, label, matched.take(20))
+            }
+        }
+    }
+
+    addonFeeds.filter { it.type.equals("movie", ignoreCase = true) && it.items.isNotEmpty() }.forEach { feed ->
+        if (result.none { it.title.equals(feed.catalogName, ignoreCase = true) }) {
+            result += MovieShelf("feed_${feed.addonId}_${feed.catalogId}", feed.catalogName, feed.items)
+        }
+    }
+
+    return result
+}

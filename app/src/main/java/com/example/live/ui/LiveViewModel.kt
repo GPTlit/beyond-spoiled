@@ -1,0 +1,1337 @@
+package com.example.live.ui
+
+import android.app.Application
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.live.data.api.ApiFootballProvider
+import com.example.live.data.database.LiveCredentialVault
+import com.example.live.data.database.LiveDatabase
+import com.example.live.data.models.CalendarDaySlot
+import com.example.live.data.models.ChannelMapping
+import com.example.live.data.models.ClubOverviewBundle
+import com.example.live.data.models.CompetitionCategory
+import com.example.live.data.models.CompetitionOverviewBundle
+import com.example.live.data.models.FootballMatch
+import com.example.live.data.models.LiveChannel
+import com.example.live.data.models.LivePlaybackPreferences
+import com.example.live.data.models.LiveProvider
+import com.example.live.data.models.MatchDateFilter
+import com.example.live.data.models.MatchDetailBundle
+import com.example.live.data.models.MatchPlayer
+import com.example.live.data.models.MatchStatus
+import com.example.live.data.models.PlayerStatLeader
+import com.example.live.data.models.UpcomingRangeFilter
+import com.example.live.data.repositories.FootballRepository
+import com.example.live.data.repositories.IptvRepository
+import com.example.live.data.worker.LiveRefreshWorker
+import com.example.live.domain.models.LiveSectionTab
+import com.example.live.domain.models.MatchWithChannels
+import com.example.live.domain.usecases.GetMatchesWithChannelsUseCase
+import com.example.live.domain.usecases.LiveChannelDirectoryFilter
+import com.example.live.portraits.PlayerIdentityMatcher
+import com.example.live.portraits.PlayerLookupQuery
+import com.example.live.portraits.PlayerPortraitCache
+import com.example.live.portraits.PlayerPortraitRepository
+import com.example.live.portraits.PlayerSearchResult
+import com.example.live.portraits.PortraitStatus
+import com.example.live.portraits.ResolvedPortrait
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+class LiveViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val database = LiveDatabase.getInstance(application)
+    val credentialVault = LiveCredentialVault(application)
+
+    private val portraitHttpClient = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(14, TimeUnit.SECONDS)
+        .build()
+
+    private val portraitCache = PlayerPortraitCache(application.applicationContext, portraitHttpClient)
+
+    val portraitRepository = PlayerPortraitRepository(
+        dao = database.playerPortraitDao(),
+        cache = portraitCache,
+        credentialVault = credentialVault,
+        httpClient = portraitHttpClient
+    )
+
+    val footballRepository = FootballRepository(
+        fixtureDao = database.fixtureDao(),
+        credentialVault = credentialVault,
+        provider = ApiFootballProvider()
+    )
+
+    val iptvRepository = IptvRepository(
+        context = application.applicationContext,
+        providerDao = database.providerDao(),
+        channelDao = database.channelDao(),
+        mappingDao = database.mappingDao(),
+        credentialVault = credentialVault
+    )
+
+    private val getMatchesWithChannels = GetMatchesWithChannelsUseCase()
+
+    private val _selectedTab = MutableStateFlow(LiveSectionTab.LIVE_MATCHES)
+    val selectedTab: StateFlow<LiveSectionTab> = _selectedTab.asStateFlow()
+
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
+
+    private val _dateFilter = MutableStateFlow(MatchDateFilter.TODAY)
+    val dateFilter: StateFlow<MatchDateFilter> = _dateFilter.asStateFlow()
+
+    private val _selectedCompetition = MutableStateFlow(CompetitionCategory.ALL)
+    val selectedCompetition: StateFlow<CompetitionCategory> = _selectedCompetition.asStateFlow()
+
+    private val _liveOnlyFilter = MutableStateFlow(false)
+    val liveOnlyFilter: StateFlow<Boolean> = _liveOnlyFilter.asStateFlow()
+
+    private val _selectedChannelCategory = MutableStateFlow("All")
+    val selectedChannelCategory: StateFlow<String> = _selectedChannelCategory.asStateFlow()
+
+    private val _upcomingRangeFilter = MutableStateFlow(UpcomingRangeFilter.THIS_MONTH)
+    val upcomingRangeFilter: StateFlow<UpcomingRangeFilter> = _upcomingRangeFilter.asStateFlow()
+
+    private val _displayedCalendarMonthOffset = MutableStateFlow(0)
+    val displayedCalendarMonthOffset: StateFlow<Int> = _displayedCalendarMonthOffset.asStateFlow()
+
+    val displayedCalendarMonthLabel: StateFlow<String> = _displayedCalendarMonthOffset
+        .map { offset -> footballRepository.monthLabel(offset) }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = footballRepository.monthLabel(0)
+        )
+
+    private val _selectedCalendarDateKey = MutableStateFlow<String?>(null)
+    val selectedCalendarDateKey: StateFlow<String?> = _selectedCalendarDateKey.asStateFlow()
+
+    private val _selectedScheduleDateKey = MutableStateFlow<String?>(null)
+    val selectedScheduleDateKey: StateFlow<String?> = _selectedScheduleDateKey.asStateFlow()
+
+    private val _selectedMatchId = MutableStateFlow<String?>(null)
+    val selectedMatchId: StateFlow<String?> = _selectedMatchId.asStateFlow()
+
+    private val _activeLiveChannel = MutableStateFlow<LiveChannel?>(null)
+    val activeLiveChannel: StateFlow<LiveChannel?> = _activeLiveChannel.asStateFlow()
+
+    private val _isLiveSettingsOpen = MutableStateFlow(false)
+    val isLiveSettingsOpen: StateFlow<Boolean> = _isLiveSettingsOpen.asStateFlow()
+
+    private val _isProviderBusy = MutableStateFlow(false)
+    val isProviderBusy: StateFlow<Boolean> = _isProviderBusy.asStateFlow()
+
+    private val _statusMessage = MutableStateFlow<String?>(null)
+    val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
+
+    private val _matchDetailBundle = MutableStateFlow<MatchDetailBundle?>(null)
+    val matchDetailBundle: StateFlow<MatchDetailBundle?> = _matchDetailBundle.asStateFlow()
+
+    private val _isLoadingMatchDetail = MutableStateFlow(false)
+    val isLoadingMatchDetail: StateFlow<Boolean> = _isLoadingMatchDetail.asStateFlow()
+
+    private val _matchDetailError = MutableStateFlow<String?>(null)
+    val matchDetailError: StateFlow<String?> = _matchDetailError.asStateFlow()
+
+    private val _competitionOverview = MutableStateFlow<CompetitionOverviewBundle?>(null)
+    val competitionOverview: StateFlow<CompetitionOverviewBundle?> = _competitionOverview.asStateFlow()
+
+    private val _isLoadingCompetition = MutableStateFlow(false)
+    val isLoadingCompetition: StateFlow<Boolean> = _isLoadingCompetition.asStateFlow()
+
+    private val _clubOverview = MutableStateFlow<ClubOverviewBundle?>(null)
+    val clubOverview: StateFlow<ClubOverviewBundle?> = _clubOverview.asStateFlow()
+
+    private val _isLoadingClub = MutableStateFlow(false)
+    val isLoadingClub: StateFlow<Boolean> = _isLoadingClub.asStateFlow()
+
+    private val _activePlayerProfile = MutableStateFlow<MatchPlayer?>(null)
+    val activePlayerProfile: StateFlow<MatchPlayer?> = _activePlayerProfile.asStateFlow()
+
+    private val _activePlayerPortrait = MutableStateFlow<ResolvedPortrait?>(null)
+    val activePlayerPortrait: StateFlow<ResolvedPortrait?> = _activePlayerPortrait.asStateFlow()
+
+    val providers: StateFlow<List<LiveProvider>> = iptvRepository.providers.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
+    val allChannels: StateFlow<List<LiveChannel>> = iptvRepository.activeChannels.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
+    val mappings: StateFlow<List<ChannelMapping>> = iptvRepository.mappings.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
+    val playbackPreferences: StateFlow<LivePlaybackPreferences> = iptvRepository.playbackPreferences.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = LivePlaybackPreferences()
+    )
+
+    val hasFootballApiKey: StateFlow<Boolean> = footballRepository.hasApiKeyFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = false
+    )
+
+    val hasFootballDataOrgKey: StateFlow<Boolean> = footballRepository.hasFootballDataOrgKeyFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = false
+    )
+
+    val hasSportmonksToken: StateFlow<Boolean> = footballRepository.hasSportmonksTokenFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = false
+    )
+
+    val hasFootballApiNetKey: StateFlow<Boolean> = footballRepository.hasFootballApiNetKeyFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = false
+    )
+
+    val favoriteCompetitions: StateFlow<Set<CompetitionCategory>> = credentialVault.favoriteCompetitionsFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptySet()
+    )
+
+    val isLoadingFixtures: StateFlow<Boolean> = footballRepository.isLoading
+    val isLoadingUpcoming: StateFlow<Boolean> = footballRepository.isLoadingUpcoming
+    val fixtureError: StateFlow<String?> = footballRepository.errorMessage
+
+    val totalChannelCount: StateFlow<Int> = allChannels.map { it.size }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = 0
+        )
+
+    val displayedLiveChannels: StateFlow<List<LiveChannel>> = combine(
+        allChannels,
+        _selectedChannelCategory,
+        _searchQuery
+    ) { channels, category, query ->
+        LiveChannelDirectoryFilter.selectDisplayedChannels(
+            allChannels = channels,
+            selectedCategory = category,
+            searchQuery = query
+        )
+    }.flowOn(Dispatchers.Default).stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
+    val pickerChannels: StateFlow<List<LiveChannel>> = combine(
+        allChannels,
+        _activeLiveChannel
+    ) { channels, active ->
+        LiveChannelDirectoryFilter.selectPickerChannels(
+            allChannels = channels,
+            activeChannel = active
+        )
+    }.flowOn(Dispatchers.Default).stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
+    val sportsChannels: StateFlow<List<LiveChannel>> = allChannels.map { list ->
+        list.filter { it.isSports || it.isFootball }
+    }.flowOn(Dispatchers.Default).stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
+    val favoriteChannels: StateFlow<List<LiveChannel>> = allChannels.map { list ->
+        list.filter { it.isFavorite }
+    }.flowOn(Dispatchers.Default).stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
+    val recentChannels: StateFlow<List<LiveChannel>> = allChannels.map { list ->
+        list.filter { it.lastWatchedAtMs > 0L }.sortedByDescending { it.lastWatchedAtMs }
+    }.flowOn(Dispatchers.Default).stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
+    val channelCategories: StateFlow<List<String>> = allChannels.map { list ->
+        val preferredOrder = listOf(
+            "Football", "Sports", "Movies", "Entertainment", "Kids", "News", "Documentary"
+        )
+        val present = HashSet<String>(16)
+        for (ch in list) {
+            present.add(ch.category.trim().ifBlank { "Entertainment" })
+        }
+        val orderedKnown = preferredOrder.filter { pref ->
+            present.any { it.equals(pref, ignoreCase = true) }
+        }
+        val extra = present.filterNot { cat ->
+            preferredOrder.any { it.equals(cat, ignoreCase = true) } ||
+                cat.equals("All", ignoreCase = true) ||
+                cat.equals("Favorites", ignoreCase = true) ||
+                cat.equals("Recent", ignoreCase = true)
+        }.sorted()
+        (listOf("All") + orderedKnown + extra + listOf("Favorites", "Recent")).distinct()
+    }.flowOn(Dispatchers.Default).stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = listOf("All", "Football", "Sports", "Movies", "Entertainment", "Kids", "News", "Favorites")
+    )
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val rawDateFixtures: StateFlow<List<FootballMatch>> = _dateFilter
+        .flatMapLatest { filter -> footballRepository.observeFixtures(filter) }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+
+    private val rawLiveFixtures: StateFlow<List<FootballMatch>> = footballRepository.observeLiveFixtures()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+
+    private val rawTwoMonthFixtures: StateFlow<List<FootballMatch>> = run {
+        val (start, end) = footballRepository.fullTwoMonthBounds()
+        footballRepository.observeFixturesInRange(start, end).stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+    }
+
+    val allDateMatchesWithChannels: StateFlow<List<MatchWithChannels>> = combine(
+        rawDateFixtures,
+        rawLiveFixtures,
+        allChannels,
+        mappings,
+        _dateFilter
+    ) { dateList, liveList, channels, channelMappings, currentFilter ->
+        val merged = if (currentFilter == MatchDateFilter.TODAY) {
+            (liveList + dateList).distinctBy { it.id }
+        } else {
+            dateList
+        }
+        val sorted = merged.sortedWith(
+            compareBy<FootballMatch> {
+                when (it.status) {
+                    MatchStatus.LIVE -> 0
+                    MatchStatus.UPCOMING -> 1
+                    MatchStatus.FINISHED -> 2
+                    MatchStatus.POSTPONED -> 3
+                }
+            }.thenByDescending { it.involvesSaudiClub }
+                .thenBy { it.competitionCategory.priorityRank }
+                .thenBy { it.kickoffEpochSeconds }
+        )
+        getMatchesWithChannels(sorted, channels, channelMappings)
+    }.flowOn(Dispatchers.Default).stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
+    val twoMonthFixturesWithChannels: StateFlow<List<MatchWithChannels>> = combine(
+        rawTwoMonthFixtures,
+        allChannels,
+        mappings
+    ) { fixtures, channels, channelMappings ->
+        val sorted = fixtures.sortedWith(
+            compareBy<FootballMatch> { it.kickoffEpochSeconds }
+                .thenBy { it.competitionCategory.priorityRank }
+                .thenByDescending { it.involvesSaudiClub }
+        )
+        getMatchesWithChannels(sorted, channels, channelMappings)
+    }.flowOn(Dispatchers.Default).stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
+    val calendarSlots: StateFlow<List<CalendarDaySlot>> = combine(
+        _displayedCalendarMonthOffset,
+        rawTwoMonthFixtures,
+        _selectedCompetition
+    ) { monthOffset, fixtures, selectedComp ->
+        val filtered = if (selectedComp == CompetitionCategory.ALL) fixtures
+        else fixtures.filter { it.competitionCategory == selectedComp }
+        val countsByDate = filtered.groupingBy { it.dateKey }.eachCount()
+        footballRepository.buildCalendarSlotsForMonth(monthOffset, countsByDate)
+    }.flowOn(Dispatchers.Default).stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = footballRepository.buildCalendarSlotsForMonth(0, emptyMap())
+    )
+
+    val scheduleDaySlots: StateFlow<List<CalendarDaySlot>> = combine(
+        rawDateFixtures,
+        rawTwoMonthFixtures,
+        _selectedCompetition
+    ) { dateFixtures, twoMonthFixtures, selectedComp ->
+        val merged = (dateFixtures + twoMonthFixtures).distinctBy { it.id }
+        val filtered = if (selectedComp == CompetitionCategory.ALL) merged
+        else merged.filter { it.competitionCategory == selectedComp }
+        val countsByDate = filtered.groupingBy { it.dateKey }.eachCount()
+        footballRepository.buildSixtyDayScheduleSlots(countsByDate)
+    }.flowOn(Dispatchers.Default).stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = footballRepository.buildSixtyDayScheduleSlots(emptyMap())
+    )
+
+    val upcomingFilteredMatches: StateFlow<List<MatchWithChannels>> = combine(
+        twoMonthFixturesWithChannels,
+        _upcomingRangeFilter,
+        _selectedCalendarDateKey,
+        _selectedCompetition,
+        _searchQuery
+    ) { allUpcoming, rangeFilter, selectedDateKey, competition, query ->
+        val (rangeStart, rangeEnd) = footballRepository.rangeKeysForUpcomingFilter(rangeFilter)
+        val trimmed = query.trim().lowercase()
+        allUpcoming.filter { mwc ->
+            val m = mwc.match
+            val datePass = if (!selectedDateKey.isNullOrBlank()) {
+                m.dateKey == selectedDateKey
+            } else {
+                m.dateKey >= rangeStart && m.dateKey <= rangeEnd
+            }
+            val compPass = competition == CompetitionCategory.ALL || m.competitionCategory == competition
+            val queryPass = trimmed.isBlank() ||
+                m.homeTeam.name.lowercase().contains(trimmed) ||
+                m.awayTeam.name.lowercase().contains(trimmed) ||
+                m.competitionName.lowercase().contains(trimmed)
+            datePass && compPass && queryPass
+        }
+    }.flowOn(Dispatchers.Default).stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
+    private val scheduleFilteredBaseMatches: kotlinx.coroutines.flow.Flow<List<MatchWithChannels>> = combine(
+        allDateMatchesWithChannels,
+        twoMonthFixturesWithChannels,
+        _selectedScheduleDateKey
+    ) { dateMatches, upcomingMatches, selectedScheduleKey ->
+        if (selectedScheduleKey.isNullOrBlank()) {
+            dateMatches
+        } else {
+            (dateMatches + upcomingMatches)
+                .distinctBy { it.match.id }
+                .filter { it.match.dateKey == selectedScheduleKey }
+        }
+    }
+
+    val liveMatchesWithChannels: StateFlow<List<MatchWithChannels>> = combine(
+        rawLiveFixtures,
+        allChannels,
+        mappings
+    ) { liveList, channels, channelMappings ->
+        val sorted = liveList.sortedWith(
+            compareByDescending<FootballMatch> { it.involvesSaudiClub }
+                .thenBy { it.competitionCategory.priorityRank }
+                .thenBy { it.kickoffEpochSeconds }
+        )
+        getMatchesWithChannels(sorted, channels, channelMappings)
+    }.flowOn(Dispatchers.Default).stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
+    val filteredMatches: StateFlow<List<MatchWithChannels>> = combine(
+        scheduleFilteredBaseMatches,
+        liveMatchesWithChannels,
+        _selectedCompetition,
+        _liveOnlyFilter,
+        _searchQuery
+    ) { list, livePool, competition, liveOnly, query ->
+        val trimmed = query.trim().lowercase()
+        val sourceList = if (liveOnly) {
+            (livePool + list.filter { it.match.isLive }).distinctBy { it.match.id }
+        } else {
+            list
+        }
+        sourceList.filter { mwc ->
+            val m = mwc.match
+            val compPass = competition == CompetitionCategory.ALL || m.competitionCategory == competition
+            val livePass = !liveOnly || m.isLive
+            val queryPass = trimmed.isBlank() ||
+                m.homeTeam.name.lowercase().contains(trimmed) ||
+                m.awayTeam.name.lowercase().contains(trimmed) ||
+                m.competitionName.lowercase().contains(trimmed)
+            compPass && livePass && queryPass
+        }
+    }.flowOn(Dispatchers.Default).stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
+    private val continuousRawMatches: kotlinx.coroutines.flow.Flow<List<FootballMatch>> = combine(
+        rawLiveFixtures,
+        rawDateFixtures,
+        rawTwoMonthFixtures,
+        favoriteCompetitions
+    ) { liveList, dateList, upcomingList, favorites ->
+        val todayKey = footballRepository.dateKeyFor(MatchDateFilter.TODAY)
+        val merged = (liveList + dateList + upcomingList)
+            .distinctBy { it.id }
+            .filter { match -> match.dateKey >= todayKey || match.isLive }
+        merged.sortedWith(
+            compareBy<FootballMatch> { it.dateKey }
+                .thenBy {
+                    when (it.status) {
+                        MatchStatus.LIVE -> 0
+                        MatchStatus.UPCOMING -> 1
+                        MatchStatus.FINISHED -> 2
+                        MatchStatus.POSTPONED -> 3
+                    }
+                }
+                .thenByDescending { favorites.contains(it.competitionCategory) }
+                .thenByDescending { it.involvesSaudiClub }
+                .thenBy { it.competitionCategory.priorityRank }
+                .thenBy { it.kickoffEpochSeconds }
+        )
+    }.flowOn(Dispatchers.Default)
+
+    val continuousFixtures: StateFlow<List<MatchWithChannels>> = combine(
+        continuousRawMatches,
+        allChannels,
+        mappings,
+        _searchQuery
+    ) { matches, channels, channelMappings, query ->
+        val trimmed = query.trim().lowercase()
+        val filtered = if (trimmed.isBlank()) {
+            matches
+        } else {
+            matches.filter { m ->
+                m.homeTeam.name.lowercase().contains(trimmed) ||
+                    m.awayTeam.name.lowercase().contains(trimmed) ||
+                    m.competitionName.lowercase().contains(trimmed)
+            }
+        }
+        getMatchesWithChannels(filtered, channels, channelMappings)
+    }.flowOn(Dispatchers.Default).stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
+    val selectedMatchDetail: StateFlow<MatchWithChannels?> = combine(
+        _selectedMatchId,
+        allDateMatchesWithChannels,
+        liveMatchesWithChannels,
+        twoMonthFixturesWithChannels
+    ) { matchId, dateMatches, liveMatches, upcomingMatches ->
+        if (matchId == null) null
+        else liveMatches.firstOrNull { it.match.id == matchId }
+            ?: dateMatches.firstOrNull { it.match.id == matchId }
+            ?: upcomingMatches.firstOrNull { it.match.id == matchId }
+    }.flowOn(Dispatchers.Default).stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = null
+    )
+
+    init {
+        LiveRefreshWorker.schedulePeriodicRefresh(application)
+        viewModelScope.launch {
+            footballRepository.refreshFixturesForDate(MatchDateFilter.TODAY, forceRefresh = false)
+            footballRepository.refreshLiveFixtures(forceRefresh = false)
+            com.example.widget.BeyondAppWidgetProvider.requestUpdate(getApplication())
+            kotlinx.coroutines.delay(900L)
+            footballRepository.refreshUpcomingTwoMonths(forceRefresh = false)
+        }
+        viewModelScope.launch {
+            kotlinx.coroutines.delay(900L)
+            iptvRepository.ensurePublicIptvSourceIfNeeded(forceRestore = false)
+        }
+    }
+
+    fun onLiveHubOpened() {
+        viewModelScope.launch {
+            footballRepository.refreshFixturesForDate(MatchDateFilter.TODAY, forceRefresh = false)
+            footballRepository.refreshLiveFixtures(forceRefresh = false)
+            footballRepository.refreshUpcomingTwoMonths(forceRefresh = false)
+            com.example.widget.BeyondAppWidgetProvider.requestUpdate(getApplication())
+        }
+    }
+
+    fun toggleFavoriteCompetition(category: CompetitionCategory) {
+        viewModelScope.launch {
+            credentialVault.toggleFavoriteCompetition(category)
+        }
+    }
+
+    fun selectTab(tab: LiveSectionTab) {
+        _selectedTab.value = tab
+    }
+
+    fun updateSearchQuery(query: String) {
+        _searchQuery.value = query
+    }
+
+    fun selectDateFilter(filter: MatchDateFilter) {
+        _selectedScheduleDateKey.value = null
+        _dateFilter.value = filter
+        viewModelScope.launch {
+            footballRepository.refreshFixturesForDate(filter, forceRefresh = false)
+        }
+    }
+
+    fun selectScheduleDateKey(dateKey: String?) {
+        val next = if (_selectedScheduleDateKey.value == dateKey) null else dateKey
+        _selectedScheduleDateKey.value = next
+        if (next != null) {
+            val matchingFilter = MatchDateFilter.entries.firstOrNull {
+                footballRepository.dateKeyFor(it) == next
+            }
+            if (matchingFilter != null) {
+                _dateFilter.value = matchingFilter
+            }
+            viewModelScope.launch {
+                footballRepository.refreshUpcomingTwoMonths(forceRefresh = false)
+            }
+        }
+    }
+
+    fun selectUpcomingRangeFilter(filter: UpcomingRangeFilter) {
+        _upcomingRangeFilter.value = filter
+        _selectedCalendarDateKey.value = null
+        _displayedCalendarMonthOffset.value = if (filter == UpcomingRangeFilter.NEXT_MONTH) 1 else 0
+        viewModelScope.launch {
+            footballRepository.refreshUpcomingTwoMonths(forceRefresh = false)
+        }
+    }
+
+    fun selectCalendarMonthOffset(offset: Int) {
+        val clamped = offset.coerceIn(0, 1)
+        _displayedCalendarMonthOffset.value = clamped
+        _selectedCalendarDateKey.value = null
+        _upcomingRangeFilter.value = if (clamped == 1) {
+            UpcomingRangeFilter.NEXT_MONTH
+        } else {
+            UpcomingRangeFilter.THIS_MONTH
+        }
+    }
+
+    fun selectCalendarDay(dateKey: String?) {
+        _selectedCalendarDateKey.value = if (_selectedCalendarDateKey.value == dateKey) null else dateKey
+    }
+
+    fun refreshUpcomingFixtures(forceRefresh: Boolean = true) {
+        viewModelScope.launch {
+            footballRepository.refreshUpcomingTwoMonths(forceRefresh = forceRefresh)
+        }
+    }
+
+    fun selectCompetition(category: CompetitionCategory) {
+        _selectedCompetition.value = category
+    }
+
+    fun toggleLiveOnlyFilter() {
+        val next = !_liveOnlyFilter.value
+        _liveOnlyFilter.value = next
+        if (next) {
+            viewModelScope.launch {
+                footballRepository.refreshLiveFixtures(forceRefresh = true)
+            }
+        }
+    }
+
+    fun selectChannelCategory(category: String) {
+        _selectedChannelCategory.value = category
+    }
+
+    fun openMatchDetail(matchId: String) {
+        _selectedMatchId.value = matchId
+        _matchDetailBundle.value = null
+        _matchDetailError.value = null
+        val match = liveMatchesWithChannels.value.firstOrNull { it.match.id == matchId }?.match
+            ?: allDateMatchesWithChannels.value.firstOrNull { it.match.id == matchId }?.match
+            ?: twoMonthFixturesWithChannels.value.firstOrNull { it.match.id == matchId }?.match
+            ?: rawLiveFixtures.value.firstOrNull { it.id == matchId }
+            ?: rawDateFixtures.value.firstOrNull { it.id == matchId }
+            ?: rawTwoMonthFixtures.value.firstOrNull { it.id == matchId }
+        if (match != null) {
+            loadMatchDetails(match)
+        }
+    }
+
+    fun openMatchDetail(match: FootballMatch) {
+        _selectedMatchId.value = match.id
+        _matchDetailBundle.value = null
+        _matchDetailError.value = null
+        loadMatchDetails(match)
+    }
+
+    fun loadMatchDetails(match: FootballMatch) {
+        viewModelScope.launch {
+            _isLoadingMatchDetail.value = true
+            _matchDetailError.value = null
+            val res = footballRepository.fetchMatchDetails(match)
+            res.fold(
+                onSuccess = { bundle ->
+                    if (_selectedMatchId.value == match.id) {
+                        _matchDetailBundle.value = bundle
+                        launch { enrichMatchBundlePortraits(match, bundle) }
+                    }
+                },
+                onFailure = { err ->
+                    if (_selectedMatchId.value == match.id) {
+                        _matchDetailError.value = err.message ?: "Unable to load match lineups & stats"
+                    }
+                }
+            )
+            _isLoadingMatchDetail.value = false
+        }
+    }
+
+    private suspend fun enrichMatchBundlePortraits(
+        match: FootballMatch,
+        bundle: MatchDetailBundle
+    ) {
+        val queries = linkedMapOf<String, PlayerLookupQuery>()
+
+        fun addPlayerQuery(
+            id: String,
+            name: String,
+            dob: String? = null,
+            nat: String? = null,
+            club: String? = null,
+            existingUrl: String? = null
+        ) {
+            if (name.isBlank()) return
+            val stableId = stablePortraitKey(id, name)
+            if (!queries.containsKey(stableId)) {
+                queries[stableId] = PlayerLookupQuery(
+                    internalPlayerId = stableId,
+                    displayName = name,
+                    dateOfBirth = dob,
+                    nationality = nat,
+                    clubName = club,
+                    espnId = id.takeIf { it.isNotBlank() && it.all(Char::isDigit) },
+                    existingPhotoUrl = existingUrl
+                )
+            }
+        }
+
+        bundle.homeLineup?.let { lineup ->
+            val club = lineup.teamName.ifBlank { match.homeTeam.name }
+            (lineup.starters + lineup.subbedInPlayers + lineup.benchPlayers).forEach { p ->
+                addPlayerQuery(p.id, p.name, p.dateOfBirth, p.nationality, p.teamName ?: club, p.photoUrl)
+            }
+            if (!lineup.coachName.isNullOrBlank()) {
+                addPlayerQuery("coach_${lineup.coachName}", lineup.coachName, null, null, club, lineup.coachPhotoUrl)
+            }
+        }
+        bundle.awayLineup?.let { lineup ->
+            val club = lineup.teamName.ifBlank { match.awayTeam.name }
+            (lineup.starters + lineup.subbedInPlayers + lineup.benchPlayers).forEach { p ->
+                addPlayerQuery(p.id, p.name, p.dateOfBirth, p.nationality, p.teamName ?: club, p.photoUrl)
+            }
+            if (!lineup.coachName.isNullOrBlank()) {
+                addPlayerQuery("coach_${lineup.coachName}", lineup.coachName, null, null, club, lineup.coachPhotoUrl)
+            }
+        }
+        bundle.keyPlayers.forEach { kp ->
+            kp.homePlayer?.let { p ->
+                addPlayerQuery(p.id, p.name, null, p.nationality, match.homeTeam.name, p.photoUrl)
+            }
+            kp.awayPlayer?.let { p ->
+                addPlayerQuery(p.id, p.name, null, p.nationality, match.awayTeam.name, p.photoUrl)
+            }
+        }
+        bundle.events.forEach { ev ->
+            if (!ev.playerName.isNullOrBlank()) {
+                val club = when (ev.teamSide) {
+                    com.example.live.data.models.TeamSide.HOME -> match.homeTeam.name
+                    com.example.live.data.models.TeamSide.AWAY -> match.awayTeam.name
+                    else -> null
+                }
+                addPlayerQuery(ev.playerId ?: ev.playerName, ev.playerName, null, ev.playerNationality, club, ev.playerPhotoUrl)
+            }
+            if (!ev.assistPlayerName.isNullOrBlank()) {
+                addPlayerQuery(ev.assistPlayerId ?: ev.assistPlayerName, ev.assistPlayerName, null, null, null, ev.assistPlayerPhotoUrl)
+            }
+        }
+        (bundle.topScorers + bundle.topAssists).forEach { l ->
+            addPlayerQuery(l.playerId, l.name, null, l.nationality, l.teamName, l.photoUrl)
+        }
+
+        if (queries.isEmpty()) return
+        val resolvedMap = portraitRepository.resolveBatch(queries.values.toList())
+
+        fun bestUrl(id: String?, name: String?, currentUrl: String?): String? {
+            if (name.isNullOrBlank()) return currentUrl
+            val key = stablePortraitKey(id.orEmpty(), name)
+            val resolved = resolvedMap[key] ?: return currentUrl
+            return resolved.toUiModelUri() ?: currentUrl
+        }
+
+        fun mapPlayer(p: MatchPlayer): MatchPlayer {
+            val key = stablePortraitKey(p.id, p.name)
+            val resolved = resolvedMap[key]
+            val url = resolved?.toUiModelUri() ?: p.photoUrl
+            return p.copy(
+                photoUrl = url,
+                portraitAttribution = resolved?.attribution ?: p.portraitAttribution
+            )
+        }
+
+        fun mapLineup(l: com.example.live.data.models.TeamLineup?): com.example.live.data.models.TeamLineup? {
+            if (l == null) return null
+            val coachPhoto = bestUrl("coach_${l.coachName}", l.coachName, l.coachPhotoUrl)
+            return l.copy(
+                coachPhotoUrl = coachPhoto,
+                starters = l.starters.map(::mapPlayer),
+                subbedInPlayers = l.subbedInPlayers.map(::mapPlayer),
+                benchPlayers = l.benchPlayers.map(::mapPlayer)
+            )
+        }
+
+        fun mapLeader(leader: PlayerStatLeader): PlayerStatLeader {
+            val url = bestUrl(leader.playerId, leader.name, leader.photoUrl)
+            return leader.copy(photoUrl = url)
+        }
+
+        val updated = bundle.copy(
+            homeLineup = mapLineup(bundle.homeLineup),
+            awayLineup = mapLineup(bundle.awayLineup),
+            keyPlayers = bundle.keyPlayers.map { kp ->
+                kp.copy(
+                    homePlayer = kp.homePlayer?.let { p ->
+                        p.copy(photoUrl = bestUrl(p.id, p.name, p.photoUrl))
+                    },
+                    awayPlayer = kp.awayPlayer?.let { p ->
+                        p.copy(photoUrl = bestUrl(p.id, p.name, p.photoUrl))
+                    }
+                )
+            },
+            events = bundle.events.map { ev ->
+                ev.copy(
+                    playerPhotoUrl = bestUrl(ev.playerId, ev.playerName, ev.playerPhotoUrl),
+                    assistPlayerPhotoUrl = bestUrl(ev.assistPlayerId, ev.assistPlayerName, ev.assistPlayerPhotoUrl)
+                )
+            },
+            topScorers = bundle.topScorers.map(::mapLeader),
+            topAssists = bundle.topAssists.map(::mapLeader)
+        )
+
+        if (_selectedMatchId.value == match.id) {
+            _matchDetailBundle.value = updated
+        }
+    }
+
+    fun openCompetitionOverview(category: CompetitionCategory) {
+        if (category == CompetitionCategory.ALL || category == CompetitionCategory.OTHER) return
+        viewModelScope.launch {
+            _isLoadingCompetition.value = true
+            try {
+                val bundle = footballRepository.fetchCompetitionOverview(category)
+                _competitionOverview.value = bundle
+                val leaderQueries = (bundle.topScorers + bundle.topAssists)
+                    .distinctBy { it.playerId.ifBlank { it.name } }
+                    .map { l ->
+                        PlayerLookupQuery(
+                            internalPlayerId = stablePortraitKey(l.playerId, l.name),
+                            displayName = l.name,
+                            nationality = l.nationality,
+                            clubName = l.teamName,
+                            espnId = l.playerId.takeIf { it.all(Char::isDigit) },
+                            existingPhotoUrl = l.photoUrl
+                        )
+                    }
+                if (leaderQueries.isNotEmpty()) {
+                    val resolved = portraitRepository.resolveBatch(leaderQueries)
+                    val cur = _competitionOverview.value
+                    if (cur != null && cur.category == category) {
+                        _competitionOverview.value = cur.copy(
+                            topScorers = cur.topScorers.map { l ->
+                                val r = resolved[stablePortraitKey(l.playerId, l.name)]
+                                l.copy(photoUrl = r?.toUiModelUri() ?: l.photoUrl)
+                            },
+                            topAssists = cur.topAssists.map { l ->
+                                val r = resolved[stablePortraitKey(l.playerId, l.name)]
+                                l.copy(photoUrl = r?.toUiModelUri() ?: l.photoUrl)
+                            }
+                        )
+                    }
+                }
+            } finally {
+                _isLoadingCompetition.value = false
+            }
+        }
+    }
+
+    fun dismissCompetitionOverview() {
+        _competitionOverview.value = null
+    }
+
+    fun openClubOverview(
+        category: CompetitionCategory,
+        teamId: Int,
+        teamName: String,
+        teamLogoUrl: String?
+    ) {
+        if (teamId <= 0 && teamName.isBlank()) return
+        viewModelScope.launch {
+            _isLoadingClub.value = true
+            try {
+                val bundle = footballRepository.fetchClubOverview(category, teamId, teamName, teamLogoUrl)
+                _clubOverview.value = bundle
+                val queries = bundle.squad.map { p ->
+                    PlayerLookupQuery(
+                        internalPlayerId = stablePortraitKey(p.id, p.name),
+                        displayName = p.name,
+                        dateOfBirth = p.dateOfBirth,
+                        nationality = p.nationality,
+                        clubName = teamName,
+                        espnId = p.id.takeIf { it.all(Char::isDigit) },
+                        existingPhotoUrl = p.photoUrl
+                    )
+                }
+                if (queries.isNotEmpty()) {
+                    val resolved = portraitRepository.resolveBatch(queries)
+                    val cur = _clubOverview.value
+                    if (cur != null && cur.teamName == teamName) {
+                        _clubOverview.value = cur.copy(
+                            squad = cur.squad.map { p ->
+                                val r = resolved[stablePortraitKey(p.id, p.name)]
+                                p.copy(
+                                    photoUrl = r?.toUiModelUri() ?: p.photoUrl,
+                                    portraitAttribution = r?.attribution ?: p.portraitAttribution
+                                )
+                            }
+                        )
+                    }
+                }
+            } finally {
+                _isLoadingClub.value = false
+            }
+        }
+    }
+
+    fun dismissClubOverview() {
+        _clubOverview.value = null
+    }
+
+    fun openPlayerProfile(player: MatchPlayer) {
+        _activePlayerProfile.value = player
+        _activePlayerPortrait.value = null
+        viewModelScope.launch {
+            val resolved = portraitRepository.resolvePortrait(
+                PlayerLookupQuery(
+                    internalPlayerId = stablePortraitKey(player.id, player.name),
+                    displayName = player.name,
+                    dateOfBirth = player.dateOfBirth,
+                    nationality = player.nationality,
+                    clubName = player.teamName,
+                    espnId = player.id.takeIf { it.isNotBlank() && it.all(Char::isDigit) },
+                    existingPhotoUrl = player.photoUrl
+                )
+            )
+            _activePlayerPortrait.value = resolved
+            val cur = _activePlayerProfile.value
+            if (cur != null && cur.id == player.id && cur.name == player.name) {
+                val best = resolved.toUiModelUri(preferFull = true) ?: cur.photoUrl
+                _activePlayerProfile.value = cur.copy(
+                    photoUrl = best,
+                    portraitAttribution = resolved.attribution ?: cur.portraitAttribution
+                )
+            }
+        }
+    }
+
+    fun openPlayerProfileFromLeader(leader: PlayerStatLeader) {
+        openPlayerProfile(
+            MatchPlayer(
+                id = leader.playerId,
+                name = leader.name,
+                jerseyNumber = "",
+                position = leader.position,
+                goals = leader.goals,
+                assists = leader.assists,
+                appearances = leader.appearances,
+                photoUrl = leader.photoUrl,
+                countryFlagEmoji = leader.countryFlagEmoji,
+                nationality = leader.nationality,
+                teamName = leader.teamName
+            )
+        )
+    }
+
+    fun openPlayerProfileFromSearch(result: PlayerSearchResult) {
+        openPlayerProfile(
+            MatchPlayer(
+                id = result.espnId ?: result.internalPlayerId,
+                name = result.displayName,
+                jerseyNumber = result.jerseyNumber.orEmpty(),
+                position = result.position,
+                goals = result.goals,
+                assists = result.assists,
+                appearances = result.appearances,
+                photoUrl = result.photoUrl,
+                nationality = result.nationality,
+                dateOfBirth = result.dateOfBirth,
+                teamName = result.clubName
+            )
+        )
+    }
+
+    fun dismissPlayerProfile() {
+        _activePlayerProfile.value = null
+        _activePlayerPortrait.value = null
+    }
+
+    suspend fun searchLiveChannels(query: String, limit: Int = 40): List<LiveChannel> {
+        return withContext(Dispatchers.Default) {
+            LiveChannelDirectoryFilter.searchAllChannels(
+                allChannels = allChannels.value,
+                query = query,
+                limit = limit
+            )
+        }
+    }
+
+    suspend fun searchPlayers(query: String): List<PlayerSearchResult> {
+        val known = buildList {
+            _matchDetailBundle.value?.let { b ->
+                b.homeLineup?.let { addAll(it.starters + it.subbedInPlayers + it.benchPlayers) }
+                b.awayLineup?.let { addAll(it.starters + it.subbedInPlayers + it.benchPlayers) }
+            }
+            _clubOverview.value?.let { addAll(it.squad) }
+        }
+        return portraitRepository.searchPlayers(query, known)
+    }
+
+    private fun stablePortraitKey(id: String, name: String): String {
+        return PlayerIdentityMatcher.buildStableInternalId(
+            displayName = name,
+            espnId = id.takeIf { it.isNotBlank() && it.all(Char::isDigit) }
+        )
+    }
+
+    private fun ResolvedPortrait.toUiModelUri(preferFull: Boolean = false): String? {
+        if (status != PortraitStatus.VERIFIED) return null
+        val path = if (preferFull) localFullPath ?: localThumbPath else localThumbPath ?: localFullPath
+        if (!path.isNullOrBlank() && File(path).let { it.exists() && it.length() > 0L }) {
+            return if (path.startsWith("file://")) path else "file://$path"
+        }
+        return remoteUrl?.takeIf { it.isNotBlank() }
+    }
+
+    fun dismissMatchDetail() {
+        _selectedMatchId.value = null
+        _matchDetailBundle.value = null
+        _matchDetailError.value = null
+        _isLoadingMatchDetail.value = false
+    }
+
+    fun playLiveChannel(channel: LiveChannel) {
+        _activeLiveChannel.value = channel
+        viewModelScope.launch {
+            iptvRepository.markChannelWatched(channel.id)
+        }
+    }
+
+    fun dismissLivePlayer() {
+        _activeLiveChannel.value = null
+    }
+
+    fun openSettings() {
+        _isLiveSettingsOpen.value = true
+    }
+
+    fun dismissSettings() {
+        _isLiveSettingsOpen.value = false
+    }
+
+    fun clearStatusMessage() {
+        _statusMessage.value = null
+    }
+
+    fun toggleFavorite(channel: LiveChannel) {
+        viewModelScope.launch {
+            iptvRepository.toggleFavorite(channel.id, channel.isFavorite)
+            val updated = _activeLiveChannel.value
+            if (updated != null && updated.id == channel.id) {
+                _activeLiveChannel.value = updated.copy(isFavorite = !channel.isFavorite)
+            }
+        }
+    }
+
+    fun refreshAll() {
+        viewModelScope.launch {
+            _isProviderBusy.value = true
+            try {
+                footballRepository.refreshFixturesForDate(_dateFilter.value, forceRefresh = true)
+                footballRepository.refreshLiveFixtures(forceRefresh = true)
+                footballRepository.refreshUpcomingTwoMonths(forceRefresh = true)
+                iptvRepository.refreshAllEnabledProviders()
+                _statusMessage.value = "Live schedules and channel sources refreshed"
+            } finally {
+                _isProviderBusy.value = false
+            }
+        }
+    }
+
+    fun restorePublicIptvSource() {
+        viewModelScope.launch {
+            _isProviderBusy.value = true
+            try {
+                val res = iptvRepository.ensurePublicIptvSourceIfNeeded(forceRestore = true)
+                _statusMessage.value = res?.fold(
+                    onSuccess = { count -> "Loaded $count public Live TV & sports channels" },
+                    onFailure = { err -> "Public IPTV sync failed: ${err.message ?: "Network error"}" }
+                ) ?: "Public Live TV source enabled"
+            } finally {
+                _isProviderBusy.value = false
+            }
+        }
+    }
+
+    fun saveFootballApiKey(apiKey: String) {
+        viewModelScope.launch {
+            credentialVault.setFootballApiKey(apiKey)
+            if (apiKey.isNotBlank()) {
+                footballRepository.refreshFixturesForDate(_dateFilter.value, forceRefresh = true)
+                footballRepository.refreshLiveFixtures(forceRefresh = true)
+                _statusMessage.value = "Football API key saved securely"
+            } else {
+                _statusMessage.value = "Football API key cleared"
+            }
+        }
+    }
+
+    fun saveFootballDataOrgKey(apiKey: String) {
+        viewModelScope.launch {
+            credentialVault.setFootballDataOrgKey(apiKey)
+            if (apiKey.isNotBlank()) {
+                footballRepository.refreshFixturesForDate(_dateFilter.value, forceRefresh = true)
+                footballRepository.refreshUpcomingTwoMonths(forceRefresh = true)
+                _statusMessage.value = "football-data.org key saved securely"
+            } else {
+                _statusMessage.value = "football-data.org key cleared"
+            }
+        }
+    }
+
+    fun saveSportmonksToken(token: String) {
+        viewModelScope.launch {
+            credentialVault.setSportmonksApiToken(token)
+            _statusMessage.value = if (token.isNotBlank()) {
+                "Sportmonks token saved securely"
+            } else {
+                "Sportmonks token cleared"
+            }
+        }
+    }
+
+    fun saveFootballApiNetKey(apiKey: String) {
+        viewModelScope.launch {
+            credentialVault.setFootballApiNetKey(apiKey)
+            _statusMessage.value = if (apiKey.isNotBlank()) {
+                "FootballAPI.net key saved securely"
+            } else {
+                "FootballAPI.net key cleared"
+            }
+        }
+    }
+
+    fun addRemoteM3uProvider(name: String, url: String, userAgent: String?, referer: String?) {
+        viewModelScope.launch {
+            _isProviderBusy.value = true
+            try {
+                val headers = buildMap {
+                    if (!userAgent.isNullOrBlank()) put("User-Agent", userAgent.trim())
+                    if (!referer.isNullOrBlank()) put("Referer", referer.trim())
+                }
+                val res = iptvRepository.addRemoteM3uProvider(name, url, headers)
+                _statusMessage.value = res.fold(
+                    onSuccess = { count -> "Added M3U source ($count channels)" },
+                    onFailure = { err -> "Failed to load M3U: ${err.message ?: "Check URL"}" }
+                )
+            } finally {
+                _isProviderBusy.value = false
+            }
+        }
+    }
+
+    fun importLocalM3u(name: String, uri: Uri) {
+        viewModelScope.launch {
+            _isProviderBusy.value = true
+            try {
+                val res = iptvRepository.importLocalM3uPlaylist(name, uri)
+                _statusMessage.value = res.fold(
+                    onSuccess = { count -> "Imported $count channels from M3U file" },
+                    onFailure = { err -> "Import failed: ${err.message ?: "Invalid file"}" }
+                )
+            } finally {
+                _isProviderBusy.value = false
+            }
+        }
+    }
+
+    fun addXtreamProvider(name: String, serverUrl: String, username: String, password: String) {
+        viewModelScope.launch {
+            _isProviderBusy.value = true
+            try {
+                val res = iptvRepository.addXtreamProvider(name, serverUrl, username, password)
+                _statusMessage.value = res.fold(
+                    onSuccess = { count -> "Xtream connected ($count live channels)" },
+                    onFailure = { err -> "Xtream error: ${err.message ?: "Check credentials"}" }
+                )
+            } finally {
+                _isProviderBusy.value = false
+            }
+        }
+    }
+
+    fun addManualChannel(
+        name: String,
+        streamUrl: String,
+        logoUrl: String?,
+        category: String,
+        userAgent: String?,
+        referer: String?
+    ) {
+        viewModelScope.launch {
+            _isProviderBusy.value = true
+            try {
+                val res = iptvRepository.addManualChannel(
+                    channelName = name,
+                    streamUrl = streamUrl,
+                    logoUrl = logoUrl,
+                    category = category,
+                    userAgent = userAgent,
+                    referer = referer
+                )
+                _statusMessage.value = res.fold(
+                    onSuccess = { ch -> "Added channel \"${ch.name}\"" },
+                    onFailure = { err -> err.message ?: "Unable to add channel" }
+                )
+            } finally {
+                _isProviderBusy.value = false
+            }
+        }
+    }
+
+    fun refreshProvider(providerId: String) {
+        viewModelScope.launch {
+            _isProviderBusy.value = true
+            try {
+                val res = iptvRepository.refreshProvider(providerId)
+                _statusMessage.value = res.fold(
+                    onSuccess = { count -> "Updated provider ($count channels)" },
+                    onFailure = { err -> "Refresh failed: ${err.message ?: "Network error"}" }
+                )
+            } finally {
+                _isProviderBusy.value = false
+            }
+        }
+    }
+
+    fun setProviderEnabled(providerId: String, enabled: Boolean) {
+        viewModelScope.launch {
+            iptvRepository.setProviderEnabled(providerId, enabled)
+        }
+    }
+
+    fun renameProvider(providerId: String, newName: String) {
+        viewModelScope.launch {
+            iptvRepository.renameProvider(providerId, newName)
+        }
+    }
+
+    fun deleteProvider(providerId: String) {
+        viewModelScope.launch {
+            iptvRepository.deleteProvider(providerId)
+            _statusMessage.value = "Source removed"
+        }
+    }
+
+    fun saveManualMapping(
+        channelId: String,
+        matchId: String? = null,
+        competitionCategory: CompetitionCategory? = null,
+        notes: String? = null
+    ) {
+        viewModelScope.launch {
+            iptvRepository.saveManualMapping(
+                channelId = channelId,
+                matchId = matchId,
+                competitionName = competitionCategory?.takeIf { it != CompetitionCategory.ALL }?.displayName,
+                competitionCategory = competitionCategory,
+                notes = notes
+            )
+            _statusMessage.value = "Broadcast channel mapping saved"
+        }
+    }
+
+    fun deleteMapping(mappingId: String) {
+        viewModelScope.launch {
+            iptvRepository.deleteMapping(mappingId)
+        }
+    }
+
+    fun updatePlaybackPreferences(
+        defaultUserAgent: String? = null,
+        autoReconnect: Boolean? = null,
+        enablePip: Boolean? = null,
+        xtreamStreamFormat: String? = null
+    ) {
+        viewModelScope.launch {
+            credentialVault.updatePlaybackPreferences(
+                defaultUserAgent = defaultUserAgent,
+                autoReconnect = autoReconnect,
+                enablePip = enablePip,
+                xtreamStreamFormat = xtreamStreamFormat
+            )
+        }
+    }
+
+    fun clearAllCaches() {
+        viewModelScope.launch {
+            footballRepository.clearCachedFixtures()
+            _statusMessage.value = "Cleared cached match schedules"
+        }
+    }
+}
+

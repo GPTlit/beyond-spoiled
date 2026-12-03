@@ -1,0 +1,364 @@
+package com.example.live.data.database
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.example.BuildConfig
+import com.example.live.data.models.CompetitionCategory
+import com.example.live.data.models.LivePlaybackPreferences
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import org.json.JSONObject
+import java.nio.charset.StandardCharsets
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+private val Context.liveVaultDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "beyond_live_vault"
+)
+
+data class XtreamCredentials(
+    val serverUrl: String,
+    val username: String,
+    val password: String
+)
+
+class LiveCredentialVault(private val context: Context) {
+
+    companion object {
+        private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
+        private const val KEY_ALIAS = "beyond_live_aes_gcm_key_v1"
+        private const val TRANSFORMATION = "AES/GCM/NoPadding"
+        private const val GCM_TAG_BITS = 128
+        private const val IV_LENGTH_BYTES = 12
+
+        private val KEY_FOOTBALL_API = stringPreferencesKey("enc_football_api_key")
+        private val KEY_FOOTBALL_DATA_ORG = stringPreferencesKey("enc_football_data_org_key")
+        private val KEY_SPORTMONKS_TOKEN = stringPreferencesKey("enc_sportmonks_token")
+        private val KEY_FOOTBALL_API_NET = stringPreferencesKey("enc_football_api_net_key")
+        private val KEY_THESPORTSDB_KEY = stringPreferencesKey("enc_thesportsdb_key")
+        private val KEY_PREF_USER_AGENT = stringPreferencesKey("pref_user_agent")
+        private val KEY_PREF_AUTO_RECONNECT = booleanPreferencesKey("pref_auto_reconnect")
+        private val KEY_PREF_ENABLE_PIP = booleanPreferencesKey("pref_enable_pip")
+        private val KEY_PREF_XTREAM_FORMAT = stringPreferencesKey("pref_xtream_format")
+        private val KEY_PREF_LAST_CHANNEL = stringPreferencesKey("pref_last_channel_id")
+        private val KEY_PUBLIC_IPTV_DISMISSED = booleanPreferencesKey("public_iptv_dismissed")
+        private val KEY_LAST_EPG_SYNC_MS = longPreferencesKey("last_epg_sync_ms")
+        private val KEY_FAVORITE_COMPETITIONS = stringPreferencesKey("favorite_competitions_csv")
+
+        private fun xtreamCredKey(providerId: String) = stringPreferencesKey("enc_xtream_$providerId")
+        private fun headerSecretKey(providerId: String) = stringPreferencesKey("enc_headers_$providerId")
+
+        internal fun sanitizeSecretValue(raw: String?): String {
+            val trimmed = raw?.trim().orEmpty()
+            return if (
+                trimmed.isEmpty() ||
+                trimmed.endsWith("_DEFAULT_VALUE") ||
+                trimmed.equals("null", ignoreCase = true)
+            ) {
+                ""
+            } else {
+                trimmed
+            }
+        }
+    }
+
+    val playbackPreferences: Flow<LivePlaybackPreferences> = context.liveVaultDataStore.data.map { prefs ->
+        LivePlaybackPreferences(
+            defaultUserAgent = prefs[KEY_PREF_USER_AGENT]?.takeIf { it.isNotBlank() }
+                ?: LivePlaybackPreferences.DEFAULT_LIVE_USER_AGENT,
+            autoReconnect = prefs[KEY_PREF_AUTO_RECONNECT] ?: true,
+            enablePip = prefs[KEY_PREF_ENABLE_PIP] ?: true,
+            xtreamStreamFormat = prefs[KEY_PREF_XTREAM_FORMAT] ?: "m3u8",
+            lastSelectedChannelId = prefs[KEY_PREF_LAST_CHANNEL]
+        )
+    }
+
+    val favoriteCompetitionsFlow: Flow<Set<CompetitionCategory>> = context.liveVaultDataStore.data.map { prefs ->
+        val raw = prefs[KEY_FAVORITE_COMPETITIONS].orEmpty()
+        if (raw.isBlank()) {
+            emptySet()
+        } else {
+            raw.split(",")
+                .mapNotNull { token ->
+                    CompetitionCategory.entries.firstOrNull {
+                        it.name == token.trim() &&
+                            it != CompetitionCategory.ALL &&
+                            it != CompetitionCategory.OTHER
+                    }
+                }
+                .toSet()
+        }
+    }
+
+    suspend fun toggleFavoriteCompetition(category: CompetitionCategory) {
+        if (category == CompetitionCategory.ALL || category == CompetitionCategory.OTHER) return
+        context.liveVaultDataStore.edit { prefs ->
+            val current = prefs[KEY_FAVORITE_COMPETITIONS].orEmpty()
+                .split(",")
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .toMutableSet()
+            if (!current.add(category.name)) {
+                current.remove(category.name)
+            }
+            if (current.isEmpty()) {
+                prefs.remove(KEY_FAVORITE_COMPETITIONS)
+            } else {
+                prefs[KEY_FAVORITE_COMPETITIONS] = current.joinToString(",")
+            }
+        }
+    }
+
+    private fun readBuildConfigField(fieldName: String): String {
+        val raw = runCatching {
+            BuildConfig::class.java.getField(fieldName).get(null) as? String
+        }.getOrNull()
+        return sanitizeSecretValue(raw)
+    }
+
+    val hasFootballApiKeyFlow: Flow<Boolean> = context.liveVaultDataStore.data.map { prefs ->
+        !prefs[KEY_FOOTBALL_API].isNullOrBlank() || readBuildConfigField("API_FOOTBALL_KEY").isNotBlank()
+    }
+
+    val hasFootballDataOrgKeyFlow: Flow<Boolean> = context.liveVaultDataStore.data.map { prefs ->
+        !prefs[KEY_FOOTBALL_DATA_ORG].isNullOrBlank() || readBuildConfigField("FOOTBALL_DATA_ORG_KEY").isNotBlank()
+    }
+
+    val hasSportmonksTokenFlow: Flow<Boolean> = context.liveVaultDataStore.data.map { prefs ->
+        !prefs[KEY_SPORTMONKS_TOKEN].isNullOrBlank() || readBuildConfigField("SPORTMONKS_API_TOKEN").isNotBlank()
+    }
+
+    val hasFootballApiNetKeyFlow: Flow<Boolean> = context.liveVaultDataStore.data.map { prefs ->
+        !prefs[KEY_FOOTBALL_API_NET].isNullOrBlank() || readBuildConfigField("FOOTBALL_API_NET_KEY").isNotBlank()
+    }
+
+    val hasTheSportsDbKeyFlow: Flow<Boolean> = context.liveVaultDataStore.data.map { prefs ->
+        !prefs[KEY_THESPORTSDB_KEY].isNullOrBlank() || readBuildConfigField("THESPORTSDB_API_KEY").isNotBlank()
+    }
+
+    suspend fun getFootballApiKey(): String = getSecret(KEY_FOOTBALL_API, "API_FOOTBALL_KEY")
+
+    suspend fun setFootballApiKey(apiKey: String) = setSecret(KEY_FOOTBALL_API, apiKey)
+
+    suspend fun getFootballDataOrgKey(): String = getSecret(KEY_FOOTBALL_DATA_ORG, "FOOTBALL_DATA_ORG_KEY")
+
+    suspend fun setFootballDataOrgKey(apiKey: String) = setSecret(KEY_FOOTBALL_DATA_ORG, apiKey)
+
+    suspend fun getSportmonksApiToken(): String = getSecret(KEY_SPORTMONKS_TOKEN, "SPORTMONKS_API_TOKEN")
+
+    suspend fun setSportmonksApiToken(token: String) = setSecret(KEY_SPORTMONKS_TOKEN, token)
+
+    suspend fun getFootballApiNetKey(): String = getSecret(KEY_FOOTBALL_API_NET, "FOOTBALL_API_NET_KEY")
+
+    suspend fun setFootballApiNetKey(apiKey: String) = setSecret(KEY_FOOTBALL_API_NET, apiKey)
+
+    suspend fun getTheSportsDbApiKey(): String = getSecret(KEY_THESPORTSDB_KEY, "THESPORTSDB_API_KEY")
+
+    suspend fun setTheSportsDbApiKey(apiKey: String) = setSecret(KEY_THESPORTSDB_KEY, apiKey)
+
+    private suspend fun getSecret(
+        prefKey: Preferences.Key<String>,
+        buildConfigField: String
+    ): String {
+        val prefs = context.liveVaultDataStore.data.first()
+        val storedEncrypted = prefs[prefKey]
+        val decrypted = storedEncrypted?.let { decryptSafe(it) }.orEmpty()
+        return sanitizeSecretValue(decrypted).ifBlank { readBuildConfigField(buildConfigField) }
+    }
+
+    private suspend fun setSecret(
+        prefKey: Preferences.Key<String>,
+        secretValue: String
+    ) {
+        val trimmed = secretValue.trim()
+        context.liveVaultDataStore.edit { prefs ->
+            if (trimmed.isEmpty()) {
+                prefs.remove(prefKey)
+            } else {
+                prefs[prefKey] = encryptSafe(trimmed)
+            }
+        }
+    }
+
+    suspend fun saveXtreamCredentials(providerId: String, credentials: XtreamCredentials) {
+        val json = JSONObject().apply {
+            put("serverUrl", credentials.serverUrl.trim())
+            put("username", credentials.username.trim())
+            put("password", credentials.password)
+        }.toString()
+        context.liveVaultDataStore.edit { prefs ->
+            prefs[xtreamCredKey(providerId)] = encryptSafe(json)
+        }
+    }
+
+    suspend fun getXtreamCredentials(providerId: String): XtreamCredentials? {
+        val prefs = context.liveVaultDataStore.data.first()
+        val raw = prefs[xtreamCredKey(providerId)] ?: return null
+        val jsonStr = decryptSafe(raw)
+        if (jsonStr.isBlank()) return null
+        return try {
+            val obj = JSONObject(jsonStr)
+            XtreamCredentials(
+                serverUrl = obj.optString("serverUrl"),
+                username = obj.optString("username"),
+                password = obj.optString("password")
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun saveProviderHeaders(providerId: String, headers: Map<String, String>) {
+        val json = JSONObject().apply {
+            headers.forEach { (k, v) -> put(k, v) }
+        }.toString()
+        context.liveVaultDataStore.edit { prefs ->
+            if (headers.isEmpty()) {
+                prefs.remove(headerSecretKey(providerId))
+            } else {
+                prefs[headerSecretKey(providerId)] = encryptSafe(json)
+            }
+        }
+    }
+
+    suspend fun getProviderHeaders(providerId: String): Map<String, String> {
+        val prefs = context.liveVaultDataStore.data.first()
+        val raw = prefs[headerSecretKey(providerId)] ?: return emptyMap()
+        val jsonStr = decryptSafe(raw)
+        if (jsonStr.isBlank()) return emptyMap()
+        return try {
+            val obj = JSONObject(jsonStr)
+            buildMap {
+                obj.keys().forEach { key ->
+                    put(key, obj.optString(key))
+                }
+            }
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    suspend fun deleteProviderSecrets(providerId: String) {
+        context.liveVaultDataStore.edit { prefs ->
+            prefs.remove(xtreamCredKey(providerId))
+            prefs.remove(headerSecretKey(providerId))
+        }
+    }
+
+    suspend fun updatePlaybackPreferences(
+        defaultUserAgent: String? = null,
+        autoReconnect: Boolean? = null,
+        enablePip: Boolean? = null,
+        xtreamStreamFormat: String? = null,
+        lastSelectedChannelId: String? = null
+    ) {
+        context.liveVaultDataStore.edit { prefs ->
+            if (defaultUserAgent != null) {
+                prefs[KEY_PREF_USER_AGENT] = defaultUserAgent.trim()
+                    .ifBlank { LivePlaybackPreferences.DEFAULT_LIVE_USER_AGENT }
+            }
+            if (autoReconnect != null) prefs[KEY_PREF_AUTO_RECONNECT] = autoReconnect
+            if (enablePip != null) prefs[KEY_PREF_ENABLE_PIP] = enablePip
+            if (xtreamStreamFormat != null) prefs[KEY_PREF_XTREAM_FORMAT] = xtreamStreamFormat
+            if (lastSelectedChannelId != null) prefs[KEY_PREF_LAST_CHANNEL] = lastSelectedChannelId
+        }
+    }
+
+    suspend fun isPublicIptvDismissed(): Boolean {
+        return context.liveVaultDataStore.data.first()[KEY_PUBLIC_IPTV_DISMISSED] ?: false
+    }
+
+    suspend fun setPublicIptvDismissed(dismissed: Boolean) {
+        context.liveVaultDataStore.edit { prefs ->
+            prefs[KEY_PUBLIC_IPTV_DISMISSED] = dismissed
+        }
+    }
+
+    suspend fun getLastEpgSyncMs(): Long {
+        return context.liveVaultDataStore.data.first()[KEY_LAST_EPG_SYNC_MS] ?: 0L
+    }
+
+    suspend fun setLastEpgSyncMs(timestampMs: Long) {
+        context.liveVaultDataStore.edit { prefs ->
+            prefs[KEY_LAST_EPG_SYNC_MS] = timestampMs
+        }
+    }
+
+    private fun getOrCreateKeystoreSecretKey(): SecretKey? {
+        return try {
+            val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+            val existing = ks.getKey(KEY_ALIAS, null) as? SecretKey
+            if (existing != null) return existing
+
+            val keyGen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
+            val spec = KeyGenParameterSpec.Builder(
+                KEY_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build()
+            keyGen.init(spec)
+            keyGen.generateKey()
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun encryptSafe(plaintext: String): String {
+        val secretKey = getOrCreateKeystoreSecretKey()
+        if (secretKey == null) {
+            return "b64:" + Base64.encodeToString(plaintext.toByteArray(StandardCharsets.UTF_8), Base64.NO_WRAP)
+        }
+        return try {
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.ENCRYPT_MODE, secretKey)
+            val iv = cipher.iv
+            val encrypted = cipher.doFinal(plaintext.toByteArray(StandardCharsets.UTF_8))
+            val combined = ByteArray(iv.size + encrypted.size)
+            System.arraycopy(iv, 0, combined, 0, iv.size)
+            System.arraycopy(encrypted, 0, combined, iv.size, encrypted.size)
+            "ks:" + Base64.encodeToString(combined, Base64.NO_WRAP)
+        } catch (_: Throwable) {
+            "b64:" + Base64.encodeToString(plaintext.toByteArray(StandardCharsets.UTF_8), Base64.NO_WRAP)
+        }
+    }
+
+    private fun decryptSafe(payload: String): String {
+        return try {
+            when {
+                payload.startsWith("ks:") -> {
+                    val combined = Base64.decode(payload.removePrefix("ks:"), Base64.NO_WRAP)
+                    if (combined.size <= IV_LENGTH_BYTES) return ""
+                    val iv = combined.copyOfRange(0, IV_LENGTH_BYTES)
+                    val ciphertext = combined.copyOfRange(IV_LENGTH_BYTES, combined.size)
+                    val secretKey = getOrCreateKeystoreSecretKey() ?: return ""
+                    val cipher = Cipher.getInstance(TRANSFORMATION)
+                    cipher.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(GCM_TAG_BITS, iv))
+                    String(cipher.doFinal(ciphertext), StandardCharsets.UTF_8)
+                }
+                payload.startsWith("b64:") -> {
+                    val raw = Base64.decode(payload.removePrefix("b64:"), Base64.NO_WRAP)
+                    String(raw, StandardCharsets.UTF_8)
+                }
+                else -> ""
+            }
+        } catch (_: Throwable) {
+            ""
+        }
+    }
+}

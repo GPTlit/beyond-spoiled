@@ -1,0 +1,532 @@
+PROJECT: BEYOND SPOILED
+Native Android Entertainment Super-App
+Act as a senior Android developer, Kotlin architect, media integration engineer, and open-source software specialist.
+Build a real, functional Android application named Beyond Spoiled, abbreviated as BS internally only where appropriate. The displayed brand name is "Beyond Spoiled".
+The app unifies the functionality of Stremio, Mangayomi, NewPipe, Free Media Heck Yeah (FMHY), and StreamRIP into one Android application.
+IMPORTANT: I will provide a separate prompt for the complete visual design later. Do not invent, finalize, or spend time polishing the UI design now. Focus on the functional application, architecture, data flow, provider integrations, and working features. Keep UI components simple, functional, and easy to redesign later.
+1. Technology requirements
+Build a genuine native Android application using:
+Kotlin
+Android Studio
+Jetpack Compose
+MVVM architecture
+Kotlin Coroutines and Flow
+Hilt dependency injection
+Navigation Compose
+Room database
+DataStore
+Retrofit and OkHttp where appropriate
+AndroidX Media3 ExoPlayer
+MediaSession and MediaSessionService
+WorkManager
+Android Storage Access Framework
+Gradle Kotlin DSL
+Use stable, compatible dependency versions. Produce a complete Android Studio project with a working Gradle configuration, manifest, source files, and build instructions.
+Do not use React Native, Flutter, JavaScript, HTML, or WebView as the primary application architecture.
+2. Core functionality
+Implement a unified platform for:
+A. Movies and television shows, inspired by Stremio.
+B. Anime, manga, manhwa, comics, and webtoons, inspired by Mangayomi.
+C. Online video and audio, inspired by NewPipe.
+D. Media discovery resources and external links from FMHY.
+E. StreamRIP integration, subject to identifying the exact service and confirming a supported integration method.
+F. Local media playback for files selected by the user.
+These are separate media categories backed by a shared application architecture. Do not assume they all use the same API, streaming protocol, content model, or playback method.
+3. Application architecture
+Build reusable modules for:
+Application initialization
+Navigation
+Media models
+Provider management
+Search
+Metadata
+Streaming
+Playback
+Manga reading
+Anime episodes
+Local media
+Downloads
+Bookmarks
+History
+Reading progress
+Watch progress
+Resource directory
+Settings
+Error handling
+Logging
+Testing
+Define provider interfaces such as:
+MediaProvider
+CatalogProvider
+MetadataProvider
+StreamProvider
+VideoProvider
+MangaProvider
+DownloadProvider
+ResourceDirectoryProvider
+Adapt the interfaces to actual provider capabilities.
+Each provider must declare which operations it supports. A provider that only supplies metadata must not be treated as a playback provider.
+Keep business logic out of composables and provider-specific logic out of shared repositories.
+4. Stremio integration
+Investigate the official Stremio add-on protocol and documentation.
+Where supported, implement:
+Add-on configuration
+Manifest retrieval
+Catalog queries
+Metadata retrieval
+Stream discovery
+Stream-source selection
+Provider-specific errors
+Configuration persistence
+Use documented interfaces rather than inventing endpoints.
+If an add-on provides an external URL or requires a compatible player, handle it appropriately. Do not assume every stream can be played by ExoPlayer.
+Support authorized sources and respect content rights, DRM, and access restrictions.
+5. Manga and anime integration
+Create a functional manga reader and anime browsing system.
+Manga features:
+Search and browse catalogs
+Manga details
+Chapter lists
+Page navigation
+Vertical reading where supported
+Right-to-left and left-to-right reading options
+Zoom
+Reading progress
+Bookmarks
+Recently read chapters
+Offline access to permitted downloads
+Anime features:
+Anime search
+Series information
+Episode lists
+Playback progress
+Continue watching
+Favorites
+Episode history
+Source selection when multiple authorized sources exist
+Investigate Mangayomi's repository, extension architecture, and license before reusing code.
+Do not assume Dart or Flutter extensions can execute directly inside a Kotlin application. Create native adapters or an explicitly supported integration layer.
+6. Online video and audio
+Create a provider-based video and audio subsystem inspired by NewPipe.
+Support the following where the chosen provider permits them:
+Search
+Video details
+Audio metadata
+Stream resolution
+Audio-only playback
+Background playback
+Playback queues
+Playlist support
+Picture-in-picture
+Media notifications
+Media-session controls
+Playback speed
+Resume from previous position
+Source-specific error handling
+Investigate official NewPipe repositories and interfaces before integration.
+Respect GPL-3.0 licensing obligations if reusing NewPipe or NewPipe Extractor code. If direct integration is unsuitable, build a clean provider adapter around an authorized, documented source.
+Do not circumvent DRM or platform restrictions.
+7. FMHY resources
+Implement a resource-directory subsystem using permitted public directory data or official links.
+Features:
+Load resource categories
+Search resources
+Display titles and descriptions
+Open links in an appropriate external browser or app
+Bookmark resources
+Handle invalid or unavailable links
+Refresh the directory when supported
+Treat FMHY as a resource directory, not a media API or content-hosting backend.
+8. StreamRIP integration
+Identify the exact StreamRIP service intended for integration.
+Investigate its documentation, public API, supported links, and license.
+If a permitted API exists, implement an adapter.
+If no suitable API exists, provide a safe external-link integration or leave the provider disabled with a clear explanation.
+Never invent endpoints, fabricate streaming functionality, or claim integration is complete without testing it.
+9. Universal search
+Implement one search system across all configured providers.
+Requirements:
+Search by title
+Category filtering
+Concurrent provider queries
+Cancellation
+Pagination where supported
+Result deduplication
+Provider attribution
+Error isolation
+Search history
+Cached results
+Partial results when some providers fail
+Normalize results into shared models while retaining provider-specific identifiers and playback information.
+Do not fabricate results or claim that an unavailable provider returned content.
+10. Native playback engine
+Use AndroidX Media3 for compatible local and online media.
+Implement:
+Playback controls
+Seeking
+Playback speed
+Full-screen playback
+Subtitle selection when available
+Audio-track selection when available
+Picture-in-picture
+Background playback when appropriate
+MediaSession
+Playback notifications
+Queue management
+Resume position
+Lifecycle management
+Audio focus
+Error recovery
+Use provider-specific playback flows when a source cannot be played directly by Media3.
+11. Downloads and offline access
+Implement a real download subsystem for media that the provider permits users to download.
+Support:
+Download queue
+Progress
+Pause and resume when supported
+Cancellation
+Completed downloads
+Retry
+Download metadata
+Storage usage
+Offline playback
+Recovery after app restart
+Use appropriate Android storage APIs and WorkManager when suitable.
+Do not fake download progress or promise offline access to content that cannot legally or technically be downloaded.
+12. Persistent data
+Use Room for:
+Favorites
+Bookmarks
+Viewing history
+Listening history
+Reading progress
+Watch progress
+Search history
+User-created lists
+Download records
+Provider configurations
+Use DataStore for app preferences.
+Include database migrations and repository interfaces. Preserve progress when the app restarts.
+13. Security and reliability
+Implement:
+Network timeouts
+Bounded retries
+Coroutine cancellation
+Safe URL validation
+Secure credential handling
+Input validation
+Error reporting
+Offline handling
+Cache management
+Database transactions where appropriate
+Lifecycle-aware resource management
+Do not execute arbitrary provider code with unrestricted privileges. Avoid unnecessary permissions and do not hardcode API keys.
+14. UI implementation at this stage
+Build only the functional Compose screens needed to operate and test the app.
+Create basic screens for:
+Home
+Search
+Media details
+Player
+Manga reader
+Library
+Downloads
+Resource directory
+Provider manager
+Settings
+Use simple placeholder layouts with correct navigation and working interactions.
+Do not invent a new brand palette, elaborate visual effects, custom typography, or a final design system. I will provide a dedicated design prompt later.
+Keep the UI architecture modular so a future visual redesign can replace the components without rewriting repositories, playback services, databases, or provider integrations.
+15. Testing and build verification
+Add unit tests for:
+Provider adapters
+Search aggregation
+Result deduplication
+Repository behavior
+Database operations
+Reading progress
+Playback progress
+Download-state recovery
+Provider failures
+Add basic Compose navigation tests.
+Provide a README explaining how to open, configure, build, test, and run the project in Android Studio.
+Do not claim the project builds unless it has actually been built and verified.
+16. Development workflow
+Work in phases.
+Phase 1: Create the complete Android project and verify that it builds and launches.
+Phase 2: Implement the database, repositories, navigation, provider interfaces, and persistent library.
+Phase 3: Implement local media playback and the native Media3 player.
+Phase 4: Implement universal search using a real, documented metadata provider.
+Phase 5: Implement the manga reader and anime data models.
+Phase 6: Add Stremio, NewPipe-inspired, FMHY, and StreamRIP integrations individually, based on their actual technical and licensing requirements.
+Phase 7: Implement permitted downloads, error recovery, testing, and performance improvements.
+Phase 8: Prepare the project for my separate visual redesign prompt.
+At every phase, generate actual source files and connect them to the existing project. Do not stop after producing an architecture document.
+If the environment cannot create files directly, provide the exact file paths and complete file contents. Avoid replacing existing working code unnecessarily.
+If an integration is blocked by missing documentation, credentials, or incompatible technology, identify the blocker and continue with everything else that can be implemented.
+Begin with Phase 1 and continue through the available implementation steps. The final goal is a working, modular native Android application, not a mockup. Start by setting up the project structure with dependency injection and repository patterns. # TASK: RECREATE THE BEYOND STREAMING APP HOME SCREEN WITH PIXEL-PERFECT 1:1 ACCURACY
+Use the provided reference screenshot as the absolute source of truth. Rebuild the Home screen to match the reference as closely as technically possible. Do not redesign, modernize, simplify, reinterpret, or add your own creative ideas. The objective is a faithful reproduction of the exact visible interface, not an inspired-by version.
+1. CORE REQUIREMENTS
+Reproduce the screenshot's exact layout, proportions, spacing, alignment, typography, colors, borders, corner radii, shadows, icons, and image placements.
+Preserve the original hierarchy, ordering, text, and visual density.
+Use native Android-compatible UI components and smooth scrolling, with the existing project's architecture and language.
+The result must look like the same screenshot when rendered on a device with the same screen dimensions and aspect ratio.
+Use the reference screenshot directly to measure dimensions and proportions. Account for device density and screen insets.
+Do not replace the actual design with generic streaming-app components.
+Do not add buttons, labels, menus, backgrounds, or sections that are absent from the screenshot.
+Do not leave placeholder boxes, broken images, loading skeletons, or emoji in place of actual icons or posters.
+2. SCREEN BACKGROUND AND OVERALL COMPOSITION
+The screen is a portrait-oriented streaming application called Beyond.
+Main background: pure or near-pure black, approximately #000000.
+Main content fills the entire available width.
+Content is vertically scrollable.
+The bottom navigation remains fixed at the bottom of the screen.
+The overall visual style is dark, minimal, premium, and cinematic.
+Use white for primary text, gray for secondary text and inactive icons, and subtle dark-gray surfaces.
+No colored accent theme, bright gradients, or unnecessary decoration.
+Preserve the screenshot's exact content density and the visible amount of each horizontal carousel.
+Match the reference's screen edges, content clipping, and spacing.
+3. TOP HEADER
+Create a compact header at the top of the screen.
+Place the word "Beyond" horizontally centered near the top.
+Use a bold, clean sans-serif font resembling Apple's SF Pro Display or a close Android-compatible equivalent.
+The title is white, approximately 30 to 32 sp at the reference display size.
+Align the title near the horizontal center of the screen.
+On the upper-right side, place two circular controls in one horizontal row.
+First control: a dark-gray circular button containing a white cast-to-device icon.
+Second control: a medium-gray circular profile avatar containing the white initials "SM".
+Both controls must have matching circular dimensions, approximately 62 to 66 reference pixels in the supplied screenshot.
+Use consistent spacing between the controls and maintain the reference's right-side margin.
+The profile avatar uses centered initials with a medium-weight sans-serif font.
+Do not add a back button, hamburger menu, notification bell, or search icon to this header.
+4. SECTION ONE: CONTINUE WATCHING
+Directly below the header, add the section heading:
+"Continue Watching on Beyond"
+White, bold sans-serif text.
+Approximately 20 to 22 sp at the reference display size.
+Left aligned with the main content margin.
+Place a small, thin, gray-white right-facing chevron immediately after the heading.
+Keep the heading on one line.
+Match the reference's vertical gap between the header and this heading.
+Below the heading, create a horizontally scrolling row of large landscape media cards.
+CARD DIMENSIONS AND POSITIONING:
+Each card is approximately 450 reference pixels wide and 315 reference pixels tall in the supplied screenshot, with proportions adjusted to match the reference device.
+Use a landscape aspect ratio close to 1.43:1.
+Rounded corners, approximately 25 to 28 reference pixels.
+Cards are arranged horizontally with approximately 20 to 24 reference pixels of separation.
+The first card begins at the main content's left margin.
+The second card is partially visible on the right edge.
+Preserve horizontal clipping exactly as shown.
+Do not automatically resize cards to fit the entire screen.
+FIRST CARD:
+Use the exact "Severance" poster/artwork visible in the reference screenshot, if the supplied image assets are available.
+The artwork shows a man in a suit peeking through a narrow opening between blue partitions.
+The dominant image color is muted blue and cyan.
+Display the word "Severance" in large white text across the central-right portion of the artwork.
+Overlay a thin playback progress bar near the bottom of the card.
+The played portion is white, and the remaining portion is muted gray-blue.
+Under the bar, place the small gray-white metadata text "S1, E2 · 53m".
+Add a vertical three-dot overflow icon near the bottom-right of the card.
+Keep all overlays positioned above the artwork, not in separate containers.
+SECOND CARD:
+Use the exact "Ted Lasso" artwork shown in the screenshot, with the mustached man wearing sunglasses and a light-colored visor.
+Preserve the visible crop and position of the artwork.
+Add a playback progress bar near the bottom.
+Add a small play triangle and the text "S1, E1 · 33m" beneath the bar.
+The card should extend beyond the right edge of the viewport and be partially clipped.
+5. SECTION TWO: GREAT MOVIES NOW ON BEYOND
+Position this section beneath the Continue Watching carousel with the same left alignment and section-heading style.
+Exact heading:
+"Great Movies Now on Beyond"
+Bold white text.
+Approximately 20 to 22 sp.
+One line.
+Maintain the vertical whitespace shown in the screenshot between the first carousel and this heading.
+Create a horizontal carousel of portrait movie posters.
+POSTER GEOMETRY:
+Approximate reference width: 188 to 190 pixels.
+Approximate reference height: 280 pixels.
+Aspect ratio approximately 0.67:1.
+Corner radius approximately 23 to 27 reference pixels.
+Horizontal spacing approximately 22 to 24 reference pixels.
+Poster images must fill their entire cards using center-crop behavior.
+No white borders around the posters.
+Keep the carousel on a single horizontal row.
+Posters must continue beyond the viewport, with the last visible poster clipped at the right edge.
+POSTER ORDER AND ARTWORK:
+"Going the Distance": use the original movie poster showing the romantic couple and supporting characters, with the blue and white vertical background.
+"I, Robot": use the original movie poster featuring Will Smith in dark clothing against a cool, futuristic blue-white background.
+"The Sixth Sense": use the original poster featuring the child and Bruce Willis in a dark, warm-toned composition.
+The next poster begins at the far-right edge and is only partially visible. Match its placement and crop using the reference image.
+Each poster must use authentic artwork rather than generated approximations when actual assets can be sourced. Never display an unrelated movie image.
+OVERLAY TEXT:
+Reproduce any embedded typography that is part of the original poster artwork.
+Near the bottom of each poster, overlay the small gray-white availability label "Leaving Saturday".
+Use a subtle dark gradient at the bottom only if needed to preserve readability and match the screenshot.
+Do not add rating stars, descriptions, prices, or extra metadata.
+6. SECTION THREE: TOP 10 DOWNLOADS
+Place this section below the movie carousel.
+Exact heading:
+"Top 10 Downloads"
+Bold white sans-serif font.
+Approximately 20 to 22 sp.
+Left aligned with the other section headings.
+Maintain the reference's vertical spacing.
+Create another horizontal carousel containing tall portrait posters.
+POSTER GEOMETRY:
+Approximately 188 to 190 reference pixels wide.
+Approximately 280 reference pixels tall.
+Rounded corners of approximately 23 to 27 reference pixels.
+Approximately 22 to 24 reference pixels of horizontal spacing.
+Artwork fills the entire poster.
+Maintain identical dimensions and alignment across all posters.
+POSTER ORDER:
+"Ted Lasso": portrait artwork featuring the mustached man against a light background.
+"Slow Horses": dark green cinematic artwork showing two older men facing each other, separated by vertical green lights.
+"Brothers": artwork showing two men in cowboy hats against a blue sky.
+A fourth poster is partially visible at the right edge. Reproduce the visible crop from the reference.
+NUMBERING:
+Put a large white ranking number in the upper-left corner of each poster.
+Use "1", "2", "3", and "4" respectively.
+Numbers should be approximately 36 to 40 reference pixels in size, bold, with consistent positioning and padding.
+Do not place the numbers in separate badges or circles.
+CATEGORY LABELS:
+On the first card, show "Comedy" near the bottom.
+On the second card, show "Thriller".
+On the third card, show "Comedy".
+On the fourth card, reproduce the visible category only if it is legible in the reference.
+Use small gray-white text centered horizontally near the bottom of each poster.
+Preserve the dark overlay necessary for text contrast without obscuring the artwork.
+7. FIXED BOTTOM NAVIGATION BAR
+The bottom navigation is essential. Reproduce it as accurately as possible.
+Fixed to the bottom of the screen.
+Full viewport width.
+Dark charcoal background, approximately #171717 to #202020.
+A subtle separation from the content above.
+Five evenly distributed navigation items.
+Each item contains a line-style icon above a small text label.
+Icons are gray-white, approximately 32 to 38 reference pixels.
+Labels are approximately 13 to 15 sp.
+The active item is Home, shown in a brighter gray-white.
+Inactive items are muted gray.
+Center every icon and label within its navigation column.
+Keep the bottom safe area and system navigation behavior correct for Android.
+Never allow scrolling content to cover the navigation bar.
+EXACT LEFT-TO-RIGHT ORDER:
+HOME
+House outline icon.
+Label: "Home".
+Active state.
+Use a brighter icon and label than the other items.
+MOVIES
+Filmstrip icon.
+Label: "Movies".
+Inactive gray state.
+SEARCH
+Magnifying glass outline icon.
+Label: "Search".
+Inactive gray state.
+DOWNLOADS
+Downward arrow pointing toward a horizontal line.
+Label: "Downloads".
+Inactive gray state.
+ANIME
+Stylized letter A with a small sparkle/star detail near the upper-right.
+Label: "Anime".
+Inactive gray state.
+Use matching vector icons, preferably native vector drawables or a consistent line-icon library. Do not mix filled icons with outlined icons. Do not replace the anime icon with a generic star or emoji.
+8. PRECISE SPACING AND VISUAL MEASUREMENTS
+Use the supplied screenshot as the measurement reference.
+The screenshot is approximately 737 × 1600 pixels. Normalize measurements to the reference image so the interface scales proportionally on other devices.
+Important visual measurements:
+Main content left margin: approximately 42 reference pixels.
+Main content right margin: approximately 42 reference pixels, except for horizontally scrolling content that extends past the viewport.
+Top title starts approximately 30 reference pixels below the top edge.
+The header controls are approximately 60 to 66 reference pixels in diameter.
+Continue Watching heading starts around 130 reference pixels from the top.
+First landscape card starts around 193 reference pixels from the top.
+Landscape cards are approximately 450 × 315 reference pixels.
+Great Movies heading starts around 580 reference pixels from the top.
+Movie posters start around 643 reference pixels from the top.
+Movie poster dimensions are approximately 188 × 280 reference pixels.
+Top 10 Downloads heading starts around 996 reference pixels from the top.
+Download posters start around 1058 reference pixels from the top.
+Bottom navigation begins around 1405 reference pixels from the top and occupies the remainder of the screen.
+Maintain the relative gaps between each heading, carousel, and subsequent section.
+Ensure the final carousel can scroll horizontally without changing the fixed bottom navigation.
+These are reference-image pixel measurements, not universal Android dp values. Convert them appropriately for the target device density. Prioritize matching the proportions and visual positions over blindly applying raw pixel values.
+9. TYPOGRAPHY
+Use a clean, modern sans-serif font.
+Preferred font:
+SF Pro Display, if legally available and included in the project.
+Otherwise use a close system sans-serif such as Roboto with carefully matched weights and sizes.
+Typography hierarchy:
+App title: bold, around 30 to 32 reference pixels.
+Section headings: bold, around 20 to 22 reference pixels.
+Card titles: artwork-specific or medium-weight white text.
+Card metadata: regular, small gray-white text.
+Navigation labels: regular, small gray text.
+Ranking numbers: large, bold white text.
+Avoid excessive letter spacing. Match the reference's natural, compact text appearance. Prevent unwanted line breaks, ellipses, and font scaling differences.
+10. IMAGE ASSETS AND POSTER ACCURACY
+Use the provided screenshot as the definitive guide for image composition and crop.
+Reuse existing project assets if they match the reference.
+Otherwise source authentic movie and TV artwork from legally accessible sources.
+Use stable, appropriately sized images.
+Preserve each image's aspect ratio.
+Use the correct image-fitting mode for each card.
+Ensure the app does not display broken images or remote-image loading placeholders in the final screenshot.
+Preload or cache the images as appropriate.
+Do not create fake posters or replace the named shows with unrelated artwork.
+Do not add image labels that are already embedded in the artwork.
+If an exact image is unavailable, use the closest authentic matching poster and keep the rest of the layout exact.
+11. FUNCTIONAL BEHAVIOR
+The screen should not only look correct but behave like a real app.
+Continue Watching, Great Movies, and Top 10 Downloads are independently horizontally scrollable.
+The main page scrolls vertically.
+Horizontal gestures should not accidentally trigger vertical scrolling.
+Tapping a media card opens its corresponding details or playback screen if that functionality exists in the project.
+The cast control, profile avatar, overflow menu, and bottom navigation should be interactive.
+Bottom navigation items must navigate to their respective app sections.
+The Home tab is selected initially.
+Keep the scroll position and layout stable during image loading.
+Support Android back navigation and screen rotation or resizing without layout corruption.
+Do not implement interactions that are visually represented but nonfunctional.
+12. IMPLEMENTATION RULES
+Before making changes:
+Inspect the existing project and identify its UI framework, language, navigation structure, image assets, and theme configuration.
+Reuse the current architecture and dependencies wherever possible.
+Identify the device's target dimensions and density.
+Build the screen as reusable components without changing the appearance.
+Suggested components:
+BeyondHomeScreen
+BeyondHeader
+ContinueWatchingSection
+ContinueWatchingCard
+GreatMoviesSection
+MoviePosterCard
+TopDownloadsSection
+RankedDownloadCard
+BeyondBottomNavigation
+Use consistent shared spacing, typography, corner-radius, and color values.
+If the project is native Android, implement the interface using the existing native UI framework. If it uses Jetpack Compose, use Compose. If it uses XML layouts, retain XML unless there is a compelling technical reason to migrate. If it is a web-based Android wrapper, use the existing React or web architecture.
+Do not replace the existing application, break authentication, remove current functionality, change application identifiers, or rewrite unrelated files.
+13. FINAL VISUAL VALIDATION
+Do not stop after creating a vaguely similar screen.
+Render the app on a device or emulator with the same aspect ratio as the reference screenshot. Capture a screenshot and compare it against the reference.
+Perform at least three refinement passes:
+Pass 1: overall geometry, section positions, and card dimensions.
+Pass 2: typography, image crops, icons, colors, and corner radii.
+Pass 3: fine spacing, progress bars, overlays, navigation alignment, and clipping.
+Compare the screenshots directly. Fix the largest differences first, then refine individual details.
+Verify:
+The same five bottom navigation items appear in the same order.
+The same section headings and media ordering are present.
+The same portions of the second and fourth cards are visible at the right edge.
+The same background colors and image crops are used.
+The header, cards, and bottom navigation occupy the same relative positions.
+No extra content is introduced.
+No visual element is missing.
+FINAL INSTRUCTION
+The screenshot is the design specification. Match it as closely to a 1:1 reproduction as possible, down to individual pixels wherever the platform allows. Do not invent a new design. Do not simplify the layout. Do not stop at a rough approximation. Inspect, implement, render, compare, and refine until the result closely matches the original reference.
+Use the ChatGPT image I sent you as a reference. Start building.

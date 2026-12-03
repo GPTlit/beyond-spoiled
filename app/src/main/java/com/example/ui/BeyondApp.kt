@@ -1,0 +1,588 @@
+package com.example.ui
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.download.RealDownloadManager
+import com.example.data.model.MediaItem
+import com.example.live.player.LiveTvPlayerScreen
+import com.example.live.ui.LiveViewModel
+import com.example.live.ui.components.ClubOverviewSheet
+import com.example.live.ui.components.CompetitionOverviewSheet
+import com.example.live.ui.components.PlayerProfileDialog
+import com.example.live.ui.screens.LiveHubScreen
+import com.example.live.ui.screens.LiveSettingsScreen
+import com.example.live.ui.screens.MatchDetailScreen
+import com.example.ui.addons.AddonsScreen
+import com.example.ui.anime.AnimeMangaScreen
+import com.example.ui.details.MediaDetailScreen
+import com.example.ui.downloads.DownloadsScreen
+import com.example.ui.home.BeyondHomeScreen
+import com.example.ui.home.HomeViewModel
+import com.example.ui.movies.MoviesScreen
+import com.example.ui.navigation.BeyondBottomNavigation
+import com.example.ui.navigation.Screen
+import com.example.ui.player.VideoPlayerScreen
+import com.example.ui.profile.ProfileScreen
+import com.example.ui.resources.FmhyDirectorySheet
+import com.example.ui.search.UniversalSearchScreen
+import com.example.ui.theme.BlackBackground
+import kotlinx.coroutines.launch
+
+private val PrimaryTabScreens = listOf(
+    Screen.Home,
+    Screen.Movies,
+    Screen.Live,
+    Screen.Anime,
+    Screen.Downloads
+)
+
+data class WidgetMovieLaunchRequest(
+    val id: String,
+    val title: String,
+    val posterUrl: String?,
+    val year: String,
+    val overview: String,
+    val nonce: Int
+)
+
+@Composable
+fun BeyondApp(
+    viewModel: HomeViewModel = viewModel(),
+    liveViewModel: LiveViewModel = viewModel(),
+    isInPipMode: Boolean = false,
+    requestedRoute: String? = null,
+    requestedRouteNonce: Int = 0,
+    widgetMovieLaunchRequest: WidgetMovieLaunchRequest? = null
+) {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { PrimaryTabScreens.size })
+    var isSearchOpen by remember { mutableStateOf(false) }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ -> }
+
+    fun ensureNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    LaunchedEffect(requestedRoute, requestedRouteNonce) {
+        if (!requestedRoute.isNullOrBlank()) {
+            val targetIdx = PrimaryTabScreens.indexOfFirst { it.route.equals(requestedRoute, ignoreCase = true) }
+            if (targetIdx >= 0) {
+                isSearchOpen = false
+                viewModel.dismissProfile()
+                viewModel.dismissAddons()
+                viewModel.dismissDetail()
+                pagerState.scrollToPage(targetIdx)
+            }
+        }
+    }
+
+    LaunchedEffect(widgetMovieLaunchRequest?.nonce) {
+        val req = widgetMovieLaunchRequest ?: return@LaunchedEffect
+        isSearchOpen = false
+        viewModel.dismissProfile()
+        viewModel.dismissAddons()
+        viewModel.openMovieFromWidget(
+            id = req.id,
+            title = req.title,
+            posterUrl = req.posterUrl,
+            year = req.year,
+            overview = req.overview
+        )
+    }
+
+    val currentRoute = if (isSearchOpen) {
+        Screen.Search.route
+    } else {
+        PrimaryTabScreens.getOrElse(pagerState.currentPage) { Screen.Home }.route
+    }
+
+    fun navigateToScreen(screen: Screen) {
+        if (screen == Screen.Search) {
+            isSearchOpen = true
+            return
+        }
+        isSearchOpen = false
+        val idx = PrimaryTabScreens.indexOf(screen)
+        if (idx >= 0) {
+            coroutineScope.launch {
+                pagerState.animateScrollToPage(idx)
+            }
+        }
+    }
+
+    val selectedMedia by viewModel.selectedMedia.collectAsState()
+    val activePlayerMedia by viewModel.activePlayerMedia.collectAsState()
+    val isAddonsOpen by viewModel.isAddonsOpen.collectAsState()
+    val isProfileOpen by viewModel.isProfileOpen.collectAsState()
+
+    val activeLiveChannel by liveViewModel.activeLiveChannel.collectAsState()
+    val isLiveSettingsOpen by liveViewModel.isLiveSettingsOpen.collectAsState()
+    val selectedMatchDetail by liveViewModel.selectedMatchDetail.collectAsState()
+    val competitionOverview by liveViewModel.competitionOverview.collectAsState()
+    val clubOverview by liveViewModel.clubOverview.collectAsState()
+    val activePlayerProfile by liveViewModel.activePlayerProfile.collectAsState()
+    val liveStatusMessage by liveViewModel.statusMessage.collectAsState()
+
+    LaunchedEffect(liveStatusMessage) {
+        val msg = liveStatusMessage
+        if (!msg.isNullOrBlank()) {
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            liveViewModel.clearStatusMessage()
+        }
+    }
+
+    val activePlayer = activePlayerProfile
+    if (activePlayer != null) {
+        val activePlayerPortrait by liveViewModel.activePlayerPortrait.collectAsState()
+        PlayerProfileDialog(
+            player = activePlayer,
+            resolvedPortrait = activePlayerPortrait,
+            onDismiss = { liveViewModel.dismissPlayerProfile() }
+        )
+    }
+
+    val hasFullPageOverlay = activePlayerMedia != null ||
+        activeLiveChannel != null ||
+        isLiveSettingsOpen ||
+        clubOverview != null ||
+        competitionOverview != null ||
+        selectedMatchDetail != null ||
+        activePlayerProfile != null ||
+        isAddonsOpen ||
+        isProfileOpen ||
+        selectedMedia != null
+
+    if (!hasFullPageOverlay && isSearchOpen) {
+        BackHandler { isSearchOpen = false }
+    } else if (!hasFullPageOverlay && pagerState.currentPage != 0) {
+        BackHandler {
+            coroutineScope.launch { pagerState.animateScrollToPage(0) }
+        }
+    }
+
+    val liveChannel = activeLiveChannel
+    if (liveChannel != null) {
+        val pickerChannels by liveViewModel.pickerChannels.collectAsState()
+        val livePlaybackPrefs by liveViewModel.playbackPreferences.collectAsState()
+        LiveTvPlayerScreen(
+            channel = liveChannel,
+            allChannels = pickerChannels,
+            preferences = livePlaybackPrefs,
+            isInPipMode = isInPipMode,
+            onSelectChannel = { next -> liveViewModel.playLiveChannel(next) },
+            onToggleFavorite = { ch -> liveViewModel.toggleFavorite(ch) },
+            onSearchChannels = { q -> liveViewModel.searchLiveChannels(q) },
+            onBack = { liveViewModel.dismissLivePlayer() }
+        )
+        return
+    }
+
+    val playerMedia = activePlayerMedia
+    if (playerMedia != null) {
+        val bookmarkedIds by viewModel.bookmarkedIds.collectAsState()
+        val activeEpisodes by viewModel.activeEpisodes.collectAsState()
+        val activeEpisodeIndex by viewModel.activeEpisodeIndex.collectAsState()
+        VideoPlayerScreen(
+            item = playerMedia,
+            isBookmarked = bookmarkedIds.contains(playerMedia.id),
+            hasPreviousEpisode = activeEpisodes.isNotEmpty() && activeEpisodeIndex > 0,
+            hasNextEpisode = activeEpisodes.isNotEmpty() && activeEpisodeIndex in 0 until (activeEpisodes.size - 1),
+            onPreviousEpisode = { viewModel.playPreviousEpisode() },
+            onNextEpisode = { viewModel.playNextEpisode() },
+            onToggleBookmark = { viewModel.toggleBookmark(it) },
+            onFetchStreams = { media -> viewModel.fetchStreams(media) },
+            onFetchSubtitles = { media -> viewModel.fetchSubtitles(media) },
+            onBack = { viewModel.dismissPlayer() },
+            onUpdateProgress = { pos, dur ->
+                viewModel.updateWatchProgress(playerMedia, pos, dur)
+            }
+        )
+        return
+    }
+
+    if (isLiveSettingsOpen) {
+        val liveProviders by liveViewModel.providers.collectAsState()
+        val pickerChannels by liveViewModel.pickerChannels.collectAsState()
+        val liveMappings by liveViewModel.mappings.collectAsState()
+        val livePlaybackPrefs by liveViewModel.playbackPreferences.collectAsState()
+        val hasFootballApiKey by liveViewModel.hasFootballApiKey.collectAsState()
+        val hasFootballDataOrgKey by liveViewModel.hasFootballDataOrgKey.collectAsState()
+        val hasSportmonksToken by liveViewModel.hasSportmonksToken.collectAsState()
+        val hasFootballApiNetKey by liveViewModel.hasFootballApiNetKey.collectAsState()
+        val isLiveProviderBusy by liveViewModel.isProviderBusy.collectAsState()
+        val favoriteCompetitions by liveViewModel.favoriteCompetitions.collectAsState()
+        LiveSettingsScreen(
+            providers = liveProviders,
+            channels = pickerChannels,
+            mappings = liveMappings,
+            preferences = livePlaybackPrefs,
+            hasFootballApiKey = hasFootballApiKey,
+            hasFootballDataOrgKey = hasFootballDataOrgKey,
+            hasSportmonksToken = hasSportmonksToken,
+            hasFootballApiNetKey = hasFootballApiNetKey,
+            isBusy = isLiveProviderBusy,
+            favoriteCompetitions = favoriteCompetitions,
+            onToggleFavoriteCompetition = { liveViewModel.toggleFavoriteCompetition(it) },
+            onSearchChannels = { q -> liveViewModel.searchLiveChannels(q) },
+            onSaveFootballApiKey = { liveViewModel.saveFootballApiKey(it) },
+            onSaveFootballDataOrgKey = { liveViewModel.saveFootballDataOrgKey(it) },
+            onSaveSportmonksToken = { liveViewModel.saveSportmonksToken(it) },
+            onSaveFootballApiNetKey = { liveViewModel.saveFootballApiNetKey(it) },
+            onAddM3uUrl = { name, url, ua, ref -> liveViewModel.addRemoteM3uProvider(name, url, ua, ref) },
+            onImportLocalM3u = { name, uri -> liveViewModel.importLocalM3u(name, uri) },
+            onAddXtream = { name, url, user, pass -> liveViewModel.addXtreamProvider(name, url, user, pass) },
+            onAddManualChannel = { name, url, logo, cat, ua, ref ->
+                liveViewModel.addManualChannel(name, url, logo, cat, ua, ref)
+            },
+            onRefreshProvider = { liveViewModel.refreshProvider(it) },
+            onSetProviderEnabled = { id, enabled -> liveViewModel.setProviderEnabled(id, enabled) },
+            onRenameProvider = { id, newName -> liveViewModel.renameProvider(id, newName) },
+            onDeleteProvider = { liveViewModel.deleteProvider(it) },
+            onToggleFavorite = { liveViewModel.toggleFavorite(it) },
+            onSaveCompetitionMapping = { chId, cat ->
+                liveViewModel.saveManualMapping(channelId = chId, competitionCategory = cat)
+            },
+            onDeleteMapping = { liveViewModel.deleteMapping(it) },
+            onUpdatePreferences = { ua, autoRec, pip, fmt ->
+                liveViewModel.updatePlaybackPreferences(ua, autoRec, pip, fmt)
+            },
+            onRefreshAll = { liveViewModel.refreshAll() },
+            onClearCaches = { liveViewModel.clearAllCaches() },
+            onRestorePublicIptv = { liveViewModel.restorePublicIptvSource() },
+            onBack = { liveViewModel.dismissSettings() }
+        )
+        return
+    }
+
+    val club = clubOverview
+    if (club != null) {
+        val isLoadingClub by liveViewModel.isLoadingClub.collectAsState()
+        ClubOverviewSheet(
+            bundle = club,
+            isLoading = isLoadingClub,
+            onPlayerClick = { player -> liveViewModel.openPlayerProfile(player) },
+            onMatchClick = { m ->
+                liveViewModel.dismissClubOverview()
+                liveViewModel.dismissCompetitionOverview()
+                liveViewModel.openMatchDetail(m)
+            },
+            onBack = { liveViewModel.dismissClubOverview() }
+        )
+        return
+    }
+
+    val compOverview = competitionOverview
+    if (compOverview != null) {
+        val isLoadingCompetition by liveViewModel.isLoadingCompetition.collectAsState()
+        CompetitionOverviewSheet(
+            bundle = compOverview,
+            isLoading = isLoadingCompetition,
+            onLeaderClick = { leader -> liveViewModel.openPlayerProfileFromLeader(leader) },
+            onClubClick = { teamId, teamName, teamLogo ->
+                liveViewModel.openClubOverview(
+                    category = compOverview.category,
+                    teamId = teamId,
+                    teamName = teamName,
+                    teamLogoUrl = teamLogo
+                )
+            },
+            onMatchClick = { m ->
+                liveViewModel.dismissCompetitionOverview()
+                liveViewModel.openMatchDetail(m)
+            },
+            onBack = { liveViewModel.dismissCompetitionOverview() }
+        )
+        return
+    }
+
+    val matchDetail = selectedMatchDetail
+    if (matchDetail != null) {
+        val pickerChannels by liveViewModel.pickerChannels.collectAsState()
+        val matchDetailBundle by liveViewModel.matchDetailBundle.collectAsState()
+        val isLoadingMatchDetail by liveViewModel.isLoadingMatchDetail.collectAsState()
+        val matchDetailError by liveViewModel.matchDetailError.collectAsState()
+        MatchDetailScreen(
+            matchWithChannels = matchDetail,
+            allChannels = pickerChannels,
+            detailBundle = matchDetailBundle,
+            isLoadingDetails = isLoadingMatchDetail,
+            detailError = matchDetailError,
+            onRefreshDetails = { liveViewModel.loadMatchDetails(matchDetail.match) },
+            onWatchChannel = { ch -> liveViewModel.playLiveChannel(ch) },
+            onAssignChannelToMatch = { ch ->
+                liveViewModel.saveManualMapping(
+                    channelId = ch.id,
+                    matchId = matchDetail.match.id
+                )
+            },
+            onOpenLiveSettings = { liveViewModel.openSettings() },
+            onBack = { liveViewModel.dismissMatchDetail() },
+            onPlayerClick = { player -> liveViewModel.openPlayerProfile(player) },
+            onLeaderClick = { leader -> liveViewModel.openPlayerProfileFromLeader(leader) },
+            onClubClick = { teamId, teamName, teamLogo, category ->
+                liveViewModel.openClubOverview(
+                    category = category,
+                    teamId = teamId,
+                    teamName = teamName,
+                    teamLogoUrl = teamLogo
+                )
+            },
+            onCompetitionClick = { category ->
+                liveViewModel.openCompetitionOverview(category)
+            },
+            onSearchChannels = { q -> liveViewModel.searchLiveChannels(q) }
+        )
+        return
+    }
+
+    if (isAddonsOpen) {
+        AddonsScreen(
+            addonManager = viewModel.repository.addonManager,
+            onBack = { viewModel.dismissAddons() }
+        )
+        return
+    }
+
+    if (isProfileOpen) {
+        val currentUser by viewModel.currentUser.collectAsState()
+        val bookmarks by viewModel.bookmarks.collectAsState()
+        val isFmhyOpen by viewModel.isFmhyOpen.collectAsState()
+        Box(modifier = Modifier.fillMaxSize()) {
+            ProfileScreen(
+                currentUser = currentUser,
+                bookmarks = bookmarks,
+                onBack = { viewModel.dismissProfile() },
+                onSignInClick = {
+                    viewModel.signInWithGoogle(context) { result ->
+                        if (result.isSuccess) {
+                            Toast.makeText(
+                                context,
+                                "Signed in as ${result.getOrNull()?.displayName ?: "Google User"}",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        } else {
+                            Toast.makeText(
+                                context,
+                                "Sign-in error: ${result.exceptionOrNull()?.message ?: "Check connection"}",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
+                },
+                onSignOutClick = {
+                    viewModel.signOut()
+                    Toast.makeText(context, "Signed out", Toast.LENGTH_SHORT).show()
+                },
+                onBookmarkClick = { item ->
+                    viewModel.dismissProfile()
+                    viewModel.onMediaClicked(item)
+                },
+                onOpenFmhy = { viewModel.openFmhy() },
+                onOpenAddons = { viewModel.openAddons() }
+            )
+
+            FmhyDirectorySheet(
+                isOpen = isFmhyOpen,
+                onDismiss = { viewModel.dismissFmhy() },
+                resources = viewModel.repository.fmhyResources
+            )
+        }
+        return
+    }
+
+    val detailMedia = selectedMedia
+    if (detailMedia != null) {
+        val recommendedMedia by viewModel.recommendedMedia.collectAsState()
+        val bookmarkedIds by viewModel.bookmarkedIds.collectAsState()
+        MediaDetailScreen(
+            item = detailMedia,
+            recommendedItems = recommendedMedia,
+            isBookmarked = bookmarkedIds.contains(detailMedia.id),
+            onBack = { viewModel.dismissDetail() },
+            onPlayClick = { playable, eps, idx -> viewModel.playMedia(playable, eps, idx) },
+            onRecommendedClick = { rec -> viewModel.onMediaClicked(rec) },
+            onToggleBookmark = { viewModel.toggleBookmark(it) },
+            onDownloadClick = { media, url, headers ->
+                ensureNotificationPermissionIfNeeded()
+                viewModel.startDownload(media, url, headers)
+            },
+            onSmartDownloadClick = { media, streamList ->
+                ensureNotificationPermissionIfNeeded()
+                viewModel.startBestDownload(media, streamList)
+            },
+            onBatchDownload = { seriesMedia, batchReq ->
+                ensureNotificationPermissionIfNeeded()
+                viewModel.startBatchEpisodeDownloads(seriesMedia, batchReq)
+            },
+            onFetchStreams = { media, episodeId -> viewModel.fetchStreams(media, episodeId) },
+            onFetchDetails = { media -> viewModel.fetchMediaDetails(media) },
+            onFetchSubtitles = { media, episodeId -> viewModel.fetchSubtitles(media, episodeId) }
+        )
+        return
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(BlackBackground)
+    ) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) {
+            HorizontalPager(
+                state = pagerState,
+                beyondViewportPageCount = 0,
+                modifier = Modifier.fillMaxSize()
+            ) { pageIndex ->
+                when (PrimaryTabScreens[pageIndex]) {
+                    Screen.Home -> {
+                        BeyondHomeScreen(
+                            viewModel = viewModel,
+                            onNavigate = ::navigateToScreen
+                        )
+                    }
+                    Screen.Movies -> {
+                        val greatMovies by viewModel.greatMovies.collectAsState()
+                        val continueWatching by viewModel.continueWatching.collectAsState()
+                        val addonFeeds by viewModel.addonFeeds.collectAsState()
+                        MoviesScreen(
+                            movies = greatMovies,
+                            onMovieClick = { viewModel.onMediaClicked(it) },
+                            onGenreSelected = { genre -> viewModel.loadCatalogs("movie", genre) },
+                            continueWatching = continueWatching,
+                            addonFeeds = addonFeeds
+                        )
+                    }
+                    Screen.Live -> {
+                        LiveHubScreen(viewModel = liveViewModel)
+                    }
+                    Screen.Anime -> {
+                        val animeCatalog by viewModel.animeCatalog.collectAsState()
+                        AnimeMangaScreen(
+                            animeList = animeCatalog,
+                            onMediaClick = { viewModel.onMediaClicked(it) }
+                        )
+                    }
+                    Screen.Downloads -> {
+                        val downloadedMedia by viewModel.downloadedMedia.collectAsState(initial = emptyList())
+                        val storageSummary by viewModel.storageSummary.collectAsState()
+                        DownloadsScreen(
+                            downloadItems = downloadedMedia,
+                            storageSummary = storageSummary,
+                            onPauseDownload = { id -> viewModel.pauseDownload(id) },
+                            onResumeDownload = { entity ->
+                                ensureNotificationPermissionIfNeeded()
+                                viewModel.resumeDownload(entity)
+                            },
+                            onPlayDownload = { entity ->
+                                viewModel.playMedia(
+                                    MediaItem(
+                                        id = entity.mediaId,
+                                        title = entity.title,
+                                        overview = "Downloaded offline media on phone storage (${RealDownloadManager.formatFileSize(entity.fileSizeBytes)})",
+                                        year = entity.year,
+                                        rating = "Offline",
+                                        category = entity.category,
+                                        posterUrl = entity.posterUrl,
+                                        landscapeUrl = entity.backdropUrl ?: entity.posterUrl,
+                                        streamUrl = entity.filePath,
+                                        localSubtitlePath = entity.subtitleLocalPath,
+                                        provider = "Phone Storage"
+                                    )
+                                )
+                            },
+                            onDeleteDownload = { id -> viewModel.deleteDownload(id) },
+                            onDeleteDownloads = { ids -> viewModel.deleteDownloads(ids) },
+                            onDownloadSubtitle = { entity ->
+                                viewModel.downloadSubtitleForOfflineItem(entity) { ok ->
+                                    Toast.makeText(
+                                        context,
+                                        if (ok) "Offline subtitle saved" else "No subtitle available right now",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                        )
+                    }
+                    else -> Unit
+                }
+            }
+
+            // Animated Search Overlay triggered from Homepage top shelf Search Bar
+            androidx.compose.animation.AnimatedVisibility(
+                visible = isSearchOpen,
+                enter = fadeIn() + slideInVertically { it / 10 },
+                exit = fadeOut() + slideOutVertically { it / 10 }
+            ) {
+                val continueWatching by viewModel.continueWatching.collectAsState()
+                val greatMovies by viewModel.greatMovies.collectAsState()
+                val topDownloads by viewModel.topDownloads.collectAsState()
+                val animeCatalog by viewModel.animeCatalog.collectAsState()
+                val addonFeeds by viewModel.addonFeeds.collectAsState()
+                val allMedia = remember(continueWatching, greatMovies, topDownloads, animeCatalog, addonFeeds) {
+                    (continueWatching + greatMovies + addonFeeds.flatMap { it.items } + topDownloads + animeCatalog)
+                        .distinctBy { it.id }
+                }
+                UniversalSearchScreen(
+                    allItems = allMedia,
+                    onItemClick = { viewModel.onMediaClicked(it) },
+                    onSearchOnline = { query -> viewModel.searchOnlineStremio(query) },
+                    onLiveChannelClick = { ch -> liveViewModel.playLiveChannel(ch) },
+                    onSearchLiveChannels = { query -> liveViewModel.searchLiveChannels(query, limit = 30) },
+                    onSearchPlayers = { query -> liveViewModel.searchPlayers(query) },
+                    onPlayerClick = { playerResult -> liveViewModel.openPlayerProfileFromSearch(playerResult) },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+
+        BeyondBottomNavigation(
+            currentRoute = currentRoute,
+            onNavigate = ::navigateToScreen,
+            pagerPosition = if (isSearchOpen) null else (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+        )
+    }
+}

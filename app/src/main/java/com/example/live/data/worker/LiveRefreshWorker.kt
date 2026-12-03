@@ -1,0 +1,78 @@
+package com.example.live.data.worker
+
+import android.content.Context
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import com.example.live.data.api.ApiFootballProvider
+import com.example.live.data.database.LiveCredentialVault
+import com.example.live.data.database.LiveDatabase
+import com.example.live.data.models.MatchDateFilter
+import com.example.live.data.repositories.FootballRepository
+import com.example.live.data.repositories.IptvRepository
+import java.util.concurrent.TimeUnit
+
+class LiveRefreshWorker(
+    appContext: Context,
+    params: WorkerParameters
+) : CoroutineWorker(appContext, params) {
+
+    override suspend fun doWork(): Result {
+        return try {
+            val db = LiveDatabase.getInstance(applicationContext)
+            val vault = LiveCredentialVault(applicationContext)
+            val footballRepo = FootballRepository(
+                fixtureDao = db.fixtureDao(),
+                credentialVault = vault,
+                provider = ApiFootballProvider()
+            )
+            val iptvRepo = IptvRepository(
+                context = applicationContext,
+                providerDao = db.providerDao(),
+                channelDao = db.channelDao(),
+                mappingDao = db.mappingDao(),
+                credentialVault = vault,
+                unifiedChannelDao = db.unifiedChannelDao(),
+                channelSourceDao = db.channelSourceDao()
+            )
+            val epgRepo = com.example.live.data.repositories.BeinEpgRepository(
+                epgDao = db.epgProgrammeDao(),
+                credentialVault = vault
+            )
+
+            footballRepo.refreshFixturesForDate(MatchDateFilter.TODAY, forceRefresh = false)
+            footballRepo.refreshLiveFixtures(forceRefresh = false)
+            iptvRepo.refreshAllEnabledProviders()
+            epgRepo.refreshIfStale()
+            Result.success()
+        } catch (_: Exception) {
+            Result.retry()
+        }
+    }
+
+    companion object {
+        private const val UNIQUE_WORK_NAME = "beyond_live_periodic_refresh"
+
+        fun schedulePeriodicRefresh(context: Context) {
+            try {
+                val constraints = Constraints.Builder()
+                    .setRequiredNetworkType(NetworkType.CONNECTED)
+                    .build()
+                val request = PeriodicWorkRequestBuilder<LiveRefreshWorker>(30, TimeUnit.MINUTES)
+                    .setConstraints(constraints)
+                    .build()
+                WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
+                    UNIQUE_WORK_NAME,
+                    ExistingPeriodicWorkPolicy.KEEP,
+                    request
+                )
+            } catch (_: Throwable) {
+                // Safe no-op in host unit test environments without WorkManager init
+            }
+        }
+    }
+}

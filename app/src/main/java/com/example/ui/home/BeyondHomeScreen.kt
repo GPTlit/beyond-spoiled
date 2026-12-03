@@ -1,0 +1,277 @@
+package com.example.ui.home
+
+import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.rounded.Extension
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.ui.cast.CastDialog
+import com.example.ui.components.BeyondInfinityLoader
+import com.example.ui.details.OverflowActionSheet
+import com.example.ui.navigation.Screen
+import com.example.ui.theme.BlackBackground
+import com.example.ui.theme.SurfaceCard
+import com.example.ui.theme.TextSecondary
+import kotlinx.coroutines.delay
+
+@Composable
+fun BeyondHomeScreen(
+    viewModel: HomeViewModel,
+    onNavigate: (Screen) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val currentUser by viewModel.currentUser.collectAsState()
+    val continueWatching by viewModel.continueWatching.collectAsState()
+    val addonFeeds by viewModel.addonFeeds.collectAsState()
+    val heroItems by viewModel.heroSpotlightItems.collectAsState()
+    val isLoadingFeeds by viewModel.isLoadingFeeds.collectAsState()
+
+    val overflowMedia by viewModel.overflowMedia.collectAsState()
+    val isCastDialogOpen by viewModel.isCastDialogOpen.collectAsState()
+    val listState = rememberLazyListState()
+
+    var heroIndex by remember { mutableIntStateOf(0) }
+    LaunchedEffect(heroItems) {
+        heroIndex = 0
+        if (heroItems.size > 1) {
+            while (true) {
+                delay(6500L)
+                heroIndex = (heroIndex + 1) % heroItems.size
+            }
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(BlackBackground)
+            .testTag("beyond_home_screen")
+    ) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 28.dp)
+        ) {
+            item(key = "home_header", contentType = "header") {
+                BeyondHeader(
+                    currentUser = currentUser,
+                    onProfileClick = { viewModel.openProfile() }
+                )
+            }
+
+            item(key = "home_search_shelf", contentType = "search") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .minimumInteractiveComponentSize()
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(SurfaceCard)
+                        .clickable { onNavigate(Screen.Search) }
+                        .padding(horizontal = 14.dp)
+                        .testTag("home_search_bar"),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = "Search",
+                        tint = TextSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = "Search movies, shows, anime, live TV...",
+                        color = TextSecondary,
+                        fontSize = 14.sp
+                    )
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+            }
+
+            val activeHero = heroItems.getOrNull(heroIndex.coerceIn(0, (heroItems.size - 1).coerceAtLeast(0)))
+            if (activeHero != null) {
+                item(key = "hero_spotlight_slot", contentType = "hero") {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Crossfade(targetState = activeHero, label = "hero_rotate") { hero ->
+                            HeroSpotlightBanner(
+                                item = hero,
+                                onPlayClick = { viewModel.quickPlayOrOpenDetails(it) },
+                                onDetailsClick = { viewModel.onMediaClicked(it) }
+                            )
+                        }
+                        if (heroItems.size > 1) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("hero_rotation_dots"),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                heroItems.forEachIndexed { idx, _ ->
+                                    val selected = idx == heroIndex
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(horizontal = 3.dp)
+                                            .height(5.dp)
+                                            .width(if (selected) 18.dp else 6.dp)
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(if (selected) Color.White else Color(0xFF3A3A44))
+                                            .clickable { heroIndex = idx }
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(14.dp))
+                    }
+                }
+            }
+
+            if (continueWatching.isNotEmpty()) {
+                item(key = "continue_watching_section", contentType = "continue_watching") {
+                    ContinueWatchingSection(
+                        items = continueWatching,
+                        onItemClick = { viewModel.quickPlayOrOpenDetails(it) },
+                        onOverflowClick = { viewModel.openOverflow(it) }
+                    )
+                    Spacer(modifier = Modifier.height(18.dp))
+                }
+            }
+
+            if (addonFeeds.isNotEmpty()) {
+                items(
+                    items = addonFeeds,
+                    key = { feed -> "${feed.addonId}_${feed.catalogId}_${feed.type}" },
+                    contentType = { "catalog_row" }
+                ) { feed ->
+                    AddonCatalogSection(
+                        feed = feed,
+                        onItemClick = { viewModel.onMediaClicked(it) }
+                    )
+                    Spacer(modifier = Modifier.height(18.dp))
+                }
+            } else if (isLoadingFeeds) {
+                item(key = "home_loading", contentType = "loading") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(320.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        BeyondInfinityLoader(
+                            subtitle = "Loading real catalogs from your Beyond add-ons..."
+                        )
+                    }
+                }
+            } else {
+                item(key = "home_empty_addons", contentType = "empty") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 48.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(SurfaceCard)
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Extension,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(36.dp)
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = "No Catalog Feeds Loaded",
+                            color = Color.White,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Check your internet connection or manage your installed Beyond add-ons to load real movies and shows.",
+                            color = TextSecondary,
+                            fontSize = 13.sp,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Button(
+                            onClick = { viewModel.refreshFeeds() },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color.White,
+                                contentColor = Color.Black
+                            )
+                        ) {
+                            Text("Retry", fontWeight = FontWeight.Bold)
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Button(
+                            onClick = { viewModel.openAddons() },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFF222228),
+                                contentColor = Color.White
+                            )
+                        ) {
+                            Text("Open Add-ons", color = Color.White)
+                        }
+                    }
+                }
+            }
+        }
+
+        OverflowActionSheet(
+            item = overflowMedia,
+            onDismiss = { viewModel.dismissOverflow() },
+            onRemoveFromContinue = { viewModel.removeFromContinueWatching(it) },
+            onViewDetails = {
+                viewModel.dismissOverflow()
+                viewModel.onMediaClicked(it)
+            }
+        )
+
+        CastDialog(
+            isOpen = isCastDialogOpen,
+            onDismiss = { viewModel.dismissCastDialog() }
+        )
+    }
+}
