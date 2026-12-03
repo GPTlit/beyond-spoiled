@@ -46,6 +46,123 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+data class DetailMediaShelves(
+    val similarMovies: List<MediaItem> = emptyList(),
+    val recommendedMovies: List<MediaItem> = emptyList(),
+    val topRatedMovies: List<MediaItem> = emptyList(),
+    val anime: List<MediaItem> = emptyList()
+)
+
+internal fun buildDetailMediaShelves(
+    selected: MediaItem?,
+    feeds: List<AddonCatalogFeed>,
+    greatMovies: List<MediaItem>,
+    animeCatalog: List<MediaItem>,
+    continueWatching: List<MediaItem>,
+    animeFallback: List<MediaItem> = emptyList()
+): DetailMediaShelves {
+    if (selected == null) return DetailMediaShelves()
+
+    val feedItems = feeds.flatMap { it.items }
+    val allPool = (feedItems + greatMovies + animeCatalog + continueWatching + animeFallback)
+        .filter {
+            it.id != selected.id &&
+                !it.title.equals(selected.title, ignoreCase = true) &&
+                it.title.isNotBlank()
+        }
+        .distinctBy { it.id }
+
+    val moviePool = allPool.filter { it.type == MediaType.MOVIE }.ifEmpty { allPool }
+    val selectedYear = selected.year.take(4).toIntOrNull()
+    val genericTokens = setOf("movies", "movie", "series", "show", "tv", "entertainment", "popular", "featured", "top", "trending")
+    val selectedGenreTokens = selected.category
+        .split(",", "·", "/", "|")
+        .map { it.trim().lowercase() }
+        .filter { it.isNotBlank() && it !in genericTokens }
+    val selectedOverviewTokens = selected.overview
+        .lowercase()
+        .split(Regex("[^a-z0-9]+"))
+        .filter { it.length >= 5 }
+        .toSet()
+
+    val similarCandidatePool = when (selected.type) {
+        MediaType.MOVIE -> moviePool
+        else -> allPool.filter { it.type == selected.type }.ifEmpty { allPool }
+    }
+
+    val similarMovies = similarCandidatePool
+        .sortedByDescending { candidate ->
+            var score = 0
+            val candidateCat = candidate.category.lowercase()
+            if (selectedGenreTokens.any { token -> candidateCat.contains(token) }) {
+                score += 25
+            }
+            if (selectedOverviewTokens.isNotEmpty() && candidate.overview.isNotBlank()) {
+                val candWords = candidate.overview.lowercase().split(Regex("[^a-z0-9]+"))
+                val overlap = candWords.count { it.length >= 5 && it in selectedOverviewTokens }
+                score += (overlap.coerceAtMost(3) * 8)
+            }
+            val candYear = candidate.year.take(4).toIntOrNull()
+            if (selectedYear != null && candYear != null && kotlin.math.abs(selectedYear - candYear) <= 5) {
+                score += 8
+            }
+            val ratingNum = candidate.rating.toDoubleOrNull() ?: 0.0
+            if (ratingNum >= 7.0) score += 4
+            if (!candidate.posterUrl.isNullOrBlank()) score += 3
+            score * 100.0 + ratingNum
+        }
+        .take(15)
+
+    val similarIds = similarMovies.map { it.id }.toSet()
+    val nonSimilarMovies = moviePool.filter { it.id !in similarIds }
+    val recommendedPool = if (nonSimilarMovies.size >= 6) nonSimilarMovies else moviePool
+
+    val recommendedMovies = recommendedPool
+        .sortedByDescending { candidate ->
+            val ratingNum = candidate.rating.toDoubleOrNull() ?: 0.0
+            var score = ratingNum * 5.0
+            if (!candidate.posterUrl.isNullOrBlank()) score += 10.0
+            if (!candidate.landscapeUrl.isNullOrBlank()) score += 6.0
+            if (candidate.id !in similarIds) score += 12.0
+            if (selectedGenreTokens.none { candidate.category.lowercase().contains(it) }) score += 2.0
+            score
+        }
+        .take(15)
+
+    val shownEarlyIds = (similarMovies.take(4) + recommendedMovies.take(4)).map { it.id }.toSet()
+    val topRatedMovies = moviePool
+        .sortedWith(
+            compareByDescending<MediaItem> { it.rating.toDoubleOrNull() ?: 0.0 }
+                .thenByDescending { if (it.id !in shownEarlyIds) 1 else 0 }
+                .thenByDescending { if (!it.posterUrl.isNullOrBlank()) 1 else 0 }
+        )
+        .take(15)
+
+    val animeFromFeeds = feeds
+        .filter { it.type.equals("anime", ignoreCase = true) || it.catalogName.contains("anime", ignoreCase = true) }
+        .flatMap { it.items }
+    val animeFromPool = allPool.filter {
+        it.type == MediaType.ANIME ||
+            it.category.contains("anime", ignoreCase = true) ||
+            it.category.contains("animation", ignoreCase = true)
+    }
+    val animeShelf = (animeCatalog + animeFromFeeds + animeFallback + animeFromPool)
+        .filter {
+            it.id != selected.id &&
+                !it.title.equals(selected.title, ignoreCase = true) &&
+                it.title.isNotBlank()
+        }
+        .distinctBy { it.id }
+        .take(15)
+
+    return DetailMediaShelves(
+        similarMovies = similarMovies,
+        recommendedMovies = recommendedMovies,
+        topRatedMovies = topRatedMovies,
+        anime = animeShelf
+    )
+}
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -181,35 +298,48 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             initialValue = null
         )
 
-    val recommendedMedia: StateFlow<List<MediaItem>> = combine(
+    private val _detailAnimeFallback = MutableStateFlow<List<MediaItem>>(emptyList())
+
+    val detailShelves: StateFlow<DetailMediaShelves> = combine(
         selectedMedia,
         addonFeeds,
         greatMovies,
         animeCatalog,
-        continueWatching
-    ) { selected, feeds, movies, anime, cw ->
-        if (selected == null) return@combine emptyList()
-        val pool = (feeds.flatMap { it.items } + movies + anime + cw)
-            .filter { it.id != selected.id && it.title.isNotBlank() }
-            .distinctBy { it.id }
-
-        val selectedGenres = selected.category.split(",", "·", "/")
-            .map { it.trim().lowercase() }
-            .filter { it.isNotBlank() }
-
-        pool.sortedByDescending { candidate ->
-            var score = 0
-            if (candidate.type == selected.type) score += 10
-            val candidateCat = candidate.category.lowercase()
-            if (selectedGenres.any { g -> candidateCat.contains(g) }) score += 8
-            if (!candidate.posterUrl.isNullOrBlank()) score += 2
-            score
-        }.take(15)
+        continueWatching,
+        _detailAnimeFallback
+    ) { values ->
+        val selected = values[0] as MediaItem?
+        @Suppress("UNCHECKED_CAST")
+        val feeds = values[1] as List<AddonCatalogFeed>
+        @Suppress("UNCHECKED_CAST")
+        val movies = values[2] as List<MediaItem>
+        @Suppress("UNCHECKED_CAST")
+        val anime = values[3] as List<MediaItem>
+        @Suppress("UNCHECKED_CAST")
+        val cw = values[4] as List<MediaItem>
+        @Suppress("UNCHECKED_CAST")
+        val animeFallback = values[5] as List<MediaItem>
+        buildDetailMediaShelves(
+            selected = selected,
+            feeds = feeds,
+            greatMovies = movies,
+            animeCatalog = anime,
+            continueWatching = cw,
+            animeFallback = animeFallback
+        )
     }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
-        initialValue = emptyList()
+        initialValue = DetailMediaShelves()
     )
+
+    val recommendedMedia: StateFlow<List<MediaItem>> = detailShelves
+        .map { it.recommendedMovies }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
 
     private val _activePlayerMedia = MutableStateFlow<MediaItem?>(null)
     val activePlayerMedia: StateFlow<MediaItem?> = _activePlayerMedia.asStateFlow()
@@ -418,6 +548,22 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         val current = _mediaDetailStack.value
         if (current.lastOrNull()?.id != item.id) {
             _mediaDetailStack.value = current + item
+        }
+        if (animeCatalog.value.isEmpty() && _detailAnimeFallback.value.isEmpty()) {
+            viewModelScope.launch {
+                val catalogAnime = runCatching { repository.fetchCatalogItems("anime") }.getOrDefault(emptyList())
+                if (catalogAnime.isNotEmpty()) {
+                    _detailAnimeFallback.value = catalogAnime
+                } else {
+                    val searchedAnime = runCatching { repository.searchOnlineStremio("anime") }
+                        .getOrDefault(emptyList())
+                        .distinctBy { it.id }
+                        .take(15)
+                    if (searchedAnime.isNotEmpty()) {
+                        _detailAnimeFallback.value = searchedAnime
+                    }
+                }
+            }
         }
     }
 

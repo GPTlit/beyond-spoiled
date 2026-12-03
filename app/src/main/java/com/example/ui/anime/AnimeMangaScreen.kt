@@ -37,7 +37,6 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -76,6 +75,7 @@ import coil.compose.SubcomposeAsyncImage
 import com.example.data.manga.MangaSummary
 import com.example.data.model.MediaItem
 import com.example.data.model.MediaType
+import com.example.ui.components.BeyondWaveLoader
 import com.example.ui.home.RealMoviePosterCard
 
 private data class AnimeShelf(
@@ -404,15 +404,9 @@ fun MangaCatalogSection(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        CircularProgressIndicator()
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Text(
-                            text = "Fetching manga, comics & manhwa…",
-                            color = colorScheme.onSurfaceVariant,
-                            fontSize = 13.sp
-                        )
-                    }
+                    BeyondWaveLoader(
+                        subtitle = "Fetching manga, comics & manhwa…"
+                    )
                 }
             }
 
@@ -516,7 +510,11 @@ fun MangaCatalogSection(
                                 contentAlignment = Alignment.Center
                             ) {
                                 if (isLoadingMore) {
-                                    CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                                    BeyondWaveLoader(
+                                        width = 60.dp,
+                                        height = 14.dp,
+                                        fontSizeSp = 11f
+                                    )
                                 } else {
                                     OutlinedButton(
                                         onClick = { mangaViewModel.loadNextPage() },

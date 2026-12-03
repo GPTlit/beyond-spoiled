@@ -60,7 +60,9 @@ fun BeyondWaveLoader(
     width: Dp = 84.dp,
     height: Dp = 18.dp,
     fontSizeSp: Float = 16f,
-    subtitle: String? = null
+    subtitle: String? = null,
+    tint: Color = MaterialTheme.colorScheme.onBackground,
+    subtitleColor: Color = MaterialTheme.colorScheme.onSurfaceVariant
 ) {
     val transition = rememberInfiniteTransition(label = "beyond_wave_loader")
     val phase by transition.animateFloat(
@@ -82,8 +84,7 @@ fun BeyondWaveLoader(
         label = "wave_word_shimmer"
     )
 
-    val wordBaseColor = MaterialTheme.colorScheme.onBackground
-    val subtitleColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val wordGap = if (fontSizeSp < 12f) 2.dp else 4.dp
 
     Column(
         modifier = modifier.testTag("beyond_infinity_loader"),
@@ -96,20 +97,20 @@ fun BeyondWaveLoader(
             style = TextStyle(
                 brush = Brush.linearGradient(
                     colors = listOf(
-                        wordBaseColor.copy(alpha = 0.50f),
-                        wordBaseColor,
-                        wordBaseColor.copy(alpha = 0.50f)
+                        tint.copy(alpha = 0.50f),
+                        tint,
+                        tint.copy(alpha = 0.50f)
                     ),
                     start = Offset(sweepCenter - 80f, 0f),
                     end = Offset(sweepCenter + 80f, 0f)
                 ),
                 fontSize = fontSizeSp.sp,
                 fontWeight = FontWeight.Bold,
-                letterSpacing = 1.4.sp
+                letterSpacing = if (fontSizeSp < 12f) 0.9.sp else 1.4.sp
             )
         )
 
-        Spacer(modifier = Modifier.height(4.dp))
+        Spacer(modifier = Modifier.height(wordGap))
 
         Canvas(
             modifier = Modifier
@@ -118,7 +119,7 @@ fun BeyondWaveLoader(
         ) {
             val midY = size.height * 0.5f
             val amp = size.height * 0.34f
-            val strokePx = 2.dp.toPx()
+            val strokePx = (if (height < 14.dp) 1.5.dp else 2.dp).toPx()
             val samples = 64
 
             val primaryWave = Path()
@@ -145,7 +146,7 @@ fun BeyondWaveLoader(
             )
             drawPath(
                 path = primaryWave,
-                color = wordBaseColor,
+                color = tint,
                 style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
             )
         }
@@ -168,14 +169,18 @@ fun BeyondInfinityLoader(
     width: Dp = 84.dp,
     height: Dp = 18.dp,
     fontSizeSp: Float = 16f,
-    subtitle: String? = null
+    subtitle: String? = null,
+    tint: Color = MaterialTheme.colorScheme.onBackground,
+    subtitleColor: Color = MaterialTheme.colorScheme.onSurfaceVariant
 ) {
     BeyondWaveLoader(
         modifier = modifier,
         width = width.coerceAtMost(96.dp),
         height = height.coerceAtMost(24.dp),
         fontSizeSp = fontSizeSp.coerceAtMost(18f),
-        subtitle = subtitle
+        subtitle = subtitle,
+        tint = tint,
+        subtitleColor = subtitleColor
     )
 }
 

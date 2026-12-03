@@ -492,7 +492,7 @@ fun BeyondApp(
 
     val detailMedia = selectedMedia
     if (detailMedia != null) {
-        val recommendedMedia by viewModel.recommendedMedia.collectAsState()
+        val detailShelves by viewModel.detailShelves.collectAsState()
         val bookmarkedIds by viewModel.bookmarkedIds.collectAsState()
         val ownLibraryState by viewModel.ownLibraryState.collectAsState()
         val reminders by viewModel.reminders.collectAsState()
@@ -503,7 +503,10 @@ fun BeyondApp(
         val isReminderArmed = reminders.any { it.mediaId == detailMedia.id }
         MediaDetailScreen(
             item = detailMedia,
-            recommendedItems = recommendedMedia,
+            similarItems = detailShelves.similarMovies,
+            recommendedItems = detailShelves.recommendedMovies,
+            topRatedItems = detailShelves.topRatedMovies,
+            animeItems = detailShelves.anime,
             isBookmarked = bookmarkedIds.contains(detailMedia.id),
             onBack = { viewModel.dismissDetail() },
             onPlayClick = { playable, eps, idx -> viewModel.playMedia(playable, eps, idx) },

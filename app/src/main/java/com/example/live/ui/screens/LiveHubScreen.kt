@@ -78,6 +78,7 @@ import com.example.live.ui.components.LiveChannelGridButton
 import com.example.live.ui.components.LiveEmptySetupCard
 import com.example.prefs.LocalAppStrings
 import com.example.ui.components.BeyondInfinityLoader
+import com.example.ui.components.BeyondWaveLoader
 
 private val FILTER_SPORT_OPTIONS = listOf("Arabic Sports", "International Sports", "Football", "Sports")
 private val FILTER_DEFAULT_FEATURES = listOf(
@@ -507,10 +508,10 @@ fun LiveHubScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 if (isLoadingMoreChannels) {
-                                    CircularProgressIndicator(
-                                        color = MaterialTheme.colorScheme.primary,
-                                        strokeWidth = 2.dp,
-                                        modifier = Modifier.size(20.dp)
+                                    BeyondWaveLoader(
+                                        width = 56.dp,
+                                        height = 12.dp,
+                                        fontSizeSp = 10f
                                     )
                                 } else {
                                     Text(

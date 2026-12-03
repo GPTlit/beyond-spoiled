@@ -40,7 +40,6 @@ import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.ViewCarousel
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -77,6 +76,7 @@ import com.example.data.manga.MangaDetail
 import com.example.data.manga.MangaReadingMode
 import com.example.data.manga.MangaRepository
 import com.example.data.manga.MangaSummary
+import com.example.ui.components.BeyondWaveLoader
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -346,16 +346,15 @@ fun MangaDetailOverlay(
             when (detailState) {
                 is MangaUiState.Loading -> {
                     item(key = "chapters_loading") {
-                        Row(
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(vertical = 24.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
+                            contentAlignment = Alignment.Center
                         ) {
-                            CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.5.dp)
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Text("Loading chapters from mangahook-api…", color = colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                            BeyondWaveLoader(
+                                subtitle = "Loading chapters…"
+                            )
                         }
                     }
                 }
@@ -479,14 +478,12 @@ fun MangaChapterReaderOverlay(
     ) {
         when (readerState) {
             is MangaUiState.Loading -> {
-                Column(
-                    modifier = Modifier.align(Alignment.Center),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    CircularProgressIndicator(color = Color.White)
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text("Loading pages…", color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp)
-                }
+                BeyondWaveLoader(
+                    tint = Color.White,
+                    subtitleColor = Color.White.copy(alpha = 0.85f),
+                    subtitle = "Loading pages…",
+                    modifier = Modifier.align(Alignment.Center)
+                )
             }
 
             is MangaUiState.Error -> {
@@ -741,15 +738,14 @@ private fun MangaPageImage(
                     .background(Color(0xFF141414)),
                 contentAlignment = Alignment.Center
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    CircularProgressIndicator(
-                        color = Color.White.copy(alpha = 0.7f),
-                        modifier = Modifier.size(22.dp),
-                        strokeWidth = 2.dp
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text("Page $pageNumber", color = Color.White.copy(alpha = 0.55f), fontSize = 11.sp)
-                }
+                BeyondWaveLoader(
+                    width = 64.dp,
+                    height = 14.dp,
+                    fontSizeSp = 12f,
+                    tint = Color.White.copy(alpha = 0.85f),
+                    subtitleColor = Color.White.copy(alpha = 0.58f),
+                    subtitle = "Page $pageNumber"
+                )
             }
         },
         error = {

@@ -78,10 +78,15 @@ import com.example.data.stremio.model.StremioVideoEpisode
 import com.example.prefs.LocalAppStrings
 import kotlinx.coroutines.launch
 
+import com.example.data.model.MediaType
+
 @Composable
 fun MediaDetailScreen(
     item: MediaItem,
+    similarItems: List<MediaItem> = emptyList(),
     recommendedItems: List<MediaItem> = emptyList(),
+    topRatedItems: List<MediaItem> = emptyList(),
+    animeItems: List<MediaItem> = emptyList(),
     isBookmarked: Boolean = false,
     onBack: () -> Unit,
     onPlayClick: (MediaItem, List<StremioVideoEpisode>, Int) -> Unit,
@@ -734,69 +739,70 @@ fun MediaDetailScreen(
                     }
                 }
 
-                // Similar & Recommended Movies & Shows below on the full detail page
-                if (recommendedItems.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(26.dp))
-                    Text(
-                        text = "Similar & Recommended",
-                        color = colorScheme.onBackground,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.testTag("recommended_section_title")
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    LazyRow(
-                        contentPadding = PaddingValues(end = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("recommended_section_list")
-                    ) {
-                        items(recommendedItems, key = { it.id }) { rec ->
-                            Column(
-                                modifier = Modifier
-                                    .width(120.dp)
-                                    .clickable { onRecommendedClick(rec) }
-                                    .testTag("recommended_card_${rec.id}")
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(120.dp)
-                                        .height(176.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(colorScheme.surfaceVariant)
-                                ) {
-                                    val recPoster = rec.posterUrl ?: rec.landscapeUrl
-                                    if (!recPoster.isNullOrBlank()) {
-                                        AsyncImage(
-                                            model = recPoster,
-                                            contentDescription = rec.title,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                    }
-                                }
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Text(
-                                    text = rec.title,
-                                    color = colorScheme.onBackground,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (rec.year.isNotBlank()) {
-                                    Text(
-                                        text = rec.year,
-                                        color = colorScheme.onSurfaceVariant,
-                                        fontSize = 11.sp,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
+                val loadedGenres = remember(metaDetail) {
+                    metaDetail?.genres.orEmpty().map { it.trim().lowercase() }.filter { it.isNotBlank() }
+                }
+                val refinedSimilarItems = remember(similarItems, loadedGenres) {
+                    if (loadedGenres.isEmpty()) {
+                        similarItems
+                    } else {
+                        similarItems.sortedByDescending { candidate ->
+                            val cat = candidate.category.lowercase()
+                            val desc = candidate.overview.lowercase()
+                            val genreHits = loadedGenres.count { g -> cat.contains(g) || desc.contains(g) }
+                            genreHits * 10.0 + (candidate.rating.toDoubleOrNull() ?: 0.0)
                         }
                     }
+                }
+
+                val similarTitle = when (item.type) {
+                    MediaType.TV_SHOW -> "Similar Shows"
+                    MediaType.ANIME -> "Similar Anime"
+                    else -> "Similar Movies"
+                }
+
+                if (refinedSimilarItems.isNotEmpty()) {
+                    MediaRecommendationShelf(
+                        title = similarTitle,
+                        items = refinedSimilarItems,
+                        titleTestTag = "similar_section_title",
+                        listTestTag = "similar_section_list",
+                        cardTagPrefix = "similar_card_",
+                        onItemClick = onRecommendedClick
+                    )
+                }
+
+                if (recommendedItems.isNotEmpty()) {
+                    MediaRecommendationShelf(
+                        title = "Recommended Movies",
+                        items = recommendedItems,
+                        titleTestTag = "recommended_section_title",
+                        listTestTag = "recommended_section_list",
+                        cardTagPrefix = "recommended_card_",
+                        onItemClick = onRecommendedClick
+                    )
+                }
+
+                if (topRatedItems.isNotEmpty()) {
+                    MediaRecommendationShelf(
+                        title = "Top-Rated Movies",
+                        items = topRatedItems,
+                        titleTestTag = "top_rated_section_title",
+                        listTestTag = "top_rated_section_list",
+                        cardTagPrefix = "top_rated_card_",
+                        onItemClick = onRecommendedClick
+                    )
+                }
+
+                if (animeItems.isNotEmpty()) {
+                    MediaRecommendationShelf(
+                        title = "Anime",
+                        items = animeItems,
+                        titleTestTag = "anime_section_title",
+                        listTestTag = "anime_section_list",
+                        cardTagPrefix = "anime_card_",
+                        onItemClick = onRecommendedClick
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(36.dp))
@@ -824,3 +830,107 @@ fun MediaDetailScreen(
         }
     }
 }
+
+@Composable
+private fun MediaRecommendationShelf(
+    title: String,
+    items: List<MediaItem>,
+    titleTestTag: String,
+    listTestTag: String,
+    cardTagPrefix: String,
+    onItemClick: (MediaItem) -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Spacer(modifier = Modifier.height(24.dp))
+    Text(
+        text = title,
+        color = colorScheme.onBackground,
+        fontSize = 18.sp,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier.testTag(titleTestTag)
+    )
+    Spacer(modifier = Modifier.height(12.dp))
+
+    LazyRow(
+        contentPadding = PaddingValues(end = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(listTestTag)
+    ) {
+        items(items, key = { "${cardTagPrefix}${it.id}" }) { rec ->
+            Column(
+                modifier = Modifier
+                    .width(120.dp)
+                    .clickable { onItemClick(rec) }
+                    .testTag("$cardTagPrefix${rec.id}")
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(120.dp)
+                        .height(176.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(colorScheme.surfaceVariant)
+                ) {
+                    val recPoster = rec.posterUrl ?: rec.landscapeUrl
+                    if (!recPoster.isNullOrBlank()) {
+                        AsyncImage(
+                            model = recPoster,
+                            contentDescription = rec.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    if (rec.rating.isNotBlank()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(6.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color(0xCC000000))
+                                .padding(horizontal = 5.dp, vertical = 2.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Star,
+                                contentDescription = null,
+                                tint = Color(0xFFFFD60A),
+                                modifier = Modifier.size(11.dp)
+                            )
+                            Spacer(modifier = Modifier.width(2.dp))
+                            Text(
+                                text = rec.rating,
+                                color = Color.White,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = rec.title,
+                    color = colorScheme.onBackground,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val subtitle = listOfNotNull(
+                    rec.year.takeIf { it.isNotBlank() },
+                    rec.category.takeIf { it.isNotBlank() }
+                ).joinToString(" · ")
+                if (subtitle.isNotBlank()) {
+                    Text(
+                        text = subtitle,
+                        color = colorScheme.onSurfaceVariant,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+

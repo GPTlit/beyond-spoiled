@@ -56,7 +56,6 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -117,6 +116,7 @@ import com.example.live.data.database.ChannelSourceEntity
 import com.example.live.data.models.LiveChannel
 import com.example.live.data.models.LivePlaybackPreferences
 import com.example.live.data.repositories.NowNextEpg
+import com.example.ui.components.BeyondWaveLoader
 import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.SurfaceCard
 import kotlinx.coroutines.delay
@@ -423,7 +423,10 @@ fun LiveTvPlayerScreen(
                 modifier = Modifier.align(Alignment.Center),
                 contentAlignment = Alignment.Center
             ) {
-                com.example.ui.player.BeyondCircularLoader()
+                BeyondWaveLoader(
+                    tint = Color.White,
+                    subtitleColor = Color.White.copy(alpha = 0.72f)
+                )
             }
         }
 

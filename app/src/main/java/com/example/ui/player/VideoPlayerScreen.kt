@@ -126,6 +126,7 @@ import com.example.data.stremio.model.StremioSubtitle
 import com.example.data.torrent.CachedSegment
 import com.example.data.torrent.LocalTorrentStreamEngine
 import com.example.data.torrent.TorrentStreamStatus
+import com.example.ui.components.BeyondWaveLoader
 import kotlinx.coroutines.delay
 import java.io.File
 import kotlin.math.roundToInt
@@ -916,7 +917,9 @@ fun VideoPlayerScreen(
                     )
                 }
 
-                BeyondCircularLoader(
+                BeyondWaveLoader(
+                    tint = Color.White,
+                    subtitleColor = Color.White.copy(alpha = 0.72f),
                     modifier = Modifier.align(Alignment.Center)
                 )
             }
@@ -1206,9 +1209,12 @@ fun VideoPlayerScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         if (isBuffering) {
-                            BeyondCircularLoader(
-                                diameter = 58.dp,
-                                fontSizeSp = 11f
+                            BeyondWaveLoader(
+                                width = 46.dp,
+                                height = 12.dp,
+                                fontSizeSp = 9.5f,
+                                tint = Color.White,
+                                subtitleColor = Color.White.copy(alpha = 0.72f)
                             )
                         } else {
                             Icon(
@@ -1372,9 +1378,11 @@ fun VideoPlayerScreen(
             }
         }
 
-        // Genuine Buffering Spinner ONLY when ExoPlayer reports STATE_BUFFERING
+        // Genuine Buffering Waves ONLY when ExoPlayer reports STATE_BUFFERING
         if (isBuffering && !controlsVisible && displayError == null && resolvedStreamUri.isNotBlank()) {
-            BeyondCircularLoader(
+            BeyondWaveLoader(
+                tint = Color.White,
+                subtitleColor = Color.White.copy(alpha = 0.72f),
                 modifier = Modifier.align(Alignment.Center)
             )
         }
