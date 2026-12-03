@@ -1,0 +1,24 @@
+project_id = "beyond-hybrid"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public", "graphql_public"]
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+
+[db]
+port = 54322
+major_version = 15
+
+[functions.sync-iptv-epg]
+verify_jwt = false
+
+[functions.check-stream-health]
+verify_jwt = false
+
+[functions.sync-football]
+verify_jwt = false
+
+[functions.get-match-detail]
+verify_jwt = false

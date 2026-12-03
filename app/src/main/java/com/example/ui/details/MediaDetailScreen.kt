@@ -29,14 +29,19 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -44,6 +49,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,10 +75,7 @@ import com.example.data.stremio.model.StremioMetaDetail
 import com.example.data.stremio.model.StremioStream
 import com.example.data.stremio.model.StremioSubtitle
 import com.example.data.stremio.model.StremioVideoEpisode
-import com.example.ui.theme.BlackBackground
-import com.example.ui.theme.SurfaceCard
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
+import com.example.prefs.LocalAppStrings
 import kotlinx.coroutines.launch
 
 @Composable
@@ -89,10 +92,19 @@ fun MediaDetailScreen(
     onBatchDownload: ((MediaItem, BatchDownloadRequest) -> Unit)? = null,
     onFetchStreams: (suspend (MediaItem, String?) -> List<StremioStream>)? = null,
     onFetchDetails: (suspend (MediaItem) -> StremioMetaDetail?)? = null,
-    onFetchSubtitles: (suspend (MediaItem, String?) -> List<StremioSubtitle>)? = null
+    onFetchSubtitles: (suspend (MediaItem, String?) -> List<StremioSubtitle>)? = null,
+    isAnticipated: Boolean = false,
+    isReminderArmed: Boolean = false,
+    initialUserRating: Double? = null,
+    initialUserComment: String? = null,
+    onToggleAnticipate: ((MediaItem) -> Unit)? = null,
+    onToggleRemindMe: ((MediaItem) -> Unit)? = null,
+    onSaveReview: ((MediaItem, Double?, String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalAppStrings.current
 
     var metaDetail by remember(item.id) { mutableStateOf<StremioMetaDetail?>(null) }
     var selectedEpisode by remember(item.id) { mutableStateOf<StremioVideoEpisode?>(null) }
@@ -101,6 +113,13 @@ fun MediaDetailScreen(
     var streams by remember(item.id) { mutableStateOf<List<StremioStream>>(item.resolvedStreams) }
     var isPreparingDownload by remember(item.id) { mutableStateOf(false) }
     var showEpisodeDownloadSheet by remember(item.id) { mutableStateOf(false) }
+
+    var userRatingInput by remember(item.id, initialUserRating) {
+        mutableDoubleStateOf(initialUserRating ?: 0.0)
+    }
+    var userCommentInput by remember(item.id, initialUserComment) {
+        mutableStateOf(initialUserComment.orEmpty())
+    }
 
     BackHandler {
         onBack()
@@ -169,7 +188,7 @@ fun MediaDetailScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(BlackBackground)
+            .background(colorScheme.background)
             .testTag("media_detail_screen")
     ) {
         Column(
@@ -184,7 +203,7 @@ fun MediaDetailScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(250.dp)
-                    .background(SurfaceCard)
+                    .background(colorScheme.surfaceVariant)
             ) {
                 if (!backdropUrl.isNullOrBlank()) {
                     AsyncImage(
@@ -195,7 +214,7 @@ fun MediaDetailScreen(
                     )
                 }
 
-                // Vertical gradient scrim into BlackBackground
+                // Vertical gradient scrim into background
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -204,7 +223,7 @@ fun MediaDetailScreen(
                                 colors = listOf(
                                     Color(0xBB000000),
                                     Color(0x44000000),
-                                    BlackBackground
+                                    colorScheme.background
                                 )
                             )
                         )
@@ -274,7 +293,7 @@ fun MediaDetailScreen(
                             .width(104.dp)
                             .height(154.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(SurfaceCard)
+                            .background(colorScheme.surfaceVariant)
                     ) {
                         if (!posterUrl.isNullOrBlank()) {
                             AsyncImage(
@@ -289,7 +308,7 @@ fun MediaDetailScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = metaDetail?.name ?: item.title,
-                            color = TextPrimary,
+                            color = colorScheme.onBackground,
                             fontSize = 23.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -298,7 +317,7 @@ fun MediaDetailScreen(
                         val displayCategory = metaDetail?.genres?.joinToString(", ") ?: item.category
                         Text(
                             text = listOf(displayYear, displayCategory).filter { it.isNotBlank() }.joinToString(" · "),
-                            color = TextSecondary,
+                            color = colorScheme.onSurfaceVariant,
                             fontSize = 13.sp,
                             maxLines = 2
                         )
@@ -315,7 +334,7 @@ fun MediaDetailScreen(
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
                                     text = ratingText,
-                                    color = Color.White,
+                                    color = colorScheme.onBackground,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )
@@ -323,7 +342,7 @@ fun MediaDetailScreen(
                             }
                             Text(
                                 text = item.provider,
-                                color = Color(0xFF64D2FF),
+                                color = colorScheme.tertiary,
                                 fontSize = 12.sp
                             )
                         }
@@ -331,7 +350,7 @@ fun MediaDetailScreen(
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
                                 text = metaDetail?.runtime ?: "",
-                                color = Color(0xFFA1A1A6),
+                                color = colorScheme.onSurfaceVariant,
                                 fontSize = 12.sp
                             )
                         }
@@ -339,7 +358,7 @@ fun MediaDetailScreen(
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
                                 text = "S${selectedEpisode?.season ?: 1} E${selectedEpisode?.episode ?: 1} · ${selectedEpisode?.title ?: "Episode"}",
-                                color = Color(0xFF38BDF8),
+                                color = colorScheme.tertiary,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium
                             )
@@ -353,7 +372,7 @@ fun MediaDetailScreen(
                 if (description.isNotBlank()) {
                     Text(
                         text = description,
-                        color = Color(0xFFD1D1D6),
+                        color = colorScheme.onBackground.copy(alpha = 0.88f),
                         fontSize = 14.sp,
                         lineHeight = 20.sp
                     )
@@ -363,7 +382,7 @@ fun MediaDetailScreen(
                     Spacer(modifier = Modifier.height(10.dp))
                     Text(
                         text = "Cast: " + metaDetail!!.cast!!.take(4).joinToString(", "),
-                        color = Color(0xFF8E8E93),
+                        color = colorScheme.onSurfaceVariant,
                         fontSize = 12.sp
                     )
                 }
@@ -384,7 +403,6 @@ fun MediaDetailScreen(
                             if (best != null) {
                                 launchStreamInApp(best)
                             } else {
-                                // Start player immediately so it resolves & tries all streams in background
                                 onPlayClick(
                                     canonicalTargetItem.copy(
                                         posterUrl = metaDetail?.poster ?: item.posterUrl,
@@ -396,8 +414,8 @@ fun MediaDetailScreen(
                             }
                         },
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = Color.White,
-                            contentColor = Color.Black
+                            containerColor = colorScheme.primary,
+                            contentColor = colorScheme.onPrimary
                         ),
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier
@@ -468,8 +486,8 @@ fun MediaDetailScreen(
                             }
                         },
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = SurfaceCard,
-                            contentColor = Color.White
+                            containerColor = colorScheme.surfaceVariant,
+                            contentColor = colorScheme.onSurface
                         ),
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier
@@ -479,11 +497,11 @@ fun MediaDetailScreen(
                         if (isPreparingDownload) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(18.dp),
-                                color = Color.White,
+                                color = colorScheme.onSurface,
                                 strokeWidth = 2.dp
                             )
                         } else {
-                            Icon(imageVector = Icons.Default.Download, contentDescription = "Download", tint = Color.White)
+                            Icon(imageVector = Icons.Default.Download, contentDescription = "Download", tint = colorScheme.onSurface)
                         }
                     }
 
@@ -497,8 +515,8 @@ fun MediaDetailScreen(
                             ).show()
                         },
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = SurfaceCard,
-                            contentColor = Color.White
+                            containerColor = colorScheme.surfaceVariant,
+                            contentColor = colorScheme.onSurface
                         ),
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier
@@ -508,8 +526,132 @@ fun MediaDetailScreen(
                         Icon(
                             imageVector = if (isBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
                             contentDescription = "Bookmark",
-                            tint = if (isBookmarked) Color(0xFF38BDF8) else Color.White
+                            tint = if (isBookmarked) colorScheme.tertiary else colorScheme.onSurface
                         )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Anticipation + Auto-Clearing Release Reminder Actions
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { onToggleAnticipate?.invoke(canonicalTargetItem) },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .testTag("detail_anticipate_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Schedule,
+                            contentDescription = null,
+                            tint = if (isAnticipated) colorScheme.tertiary else colorScheme.onBackground,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (isAnticipated) strings.anticipatedLabel else strings.anticipateAction,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isAnticipated) colorScheme.tertiary else colorScheme.onBackground
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = { onToggleRemindMe?.invoke(canonicalTargetItem) },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .testTag("detail_remind_button")
+                    ) {
+                        Icon(
+                            imageVector = if (isReminderArmed) Icons.Default.NotificationsActive else Icons.Default.NotificationsNone,
+                            contentDescription = null,
+                            tint = if (isReminderArmed) Color(0xFF30D158) else colorScheme.onBackground,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (isReminderArmed) strings.reminderArmedLabel else strings.remindMeAction,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isReminderArmed) Color(0xFF30D158) else colorScheme.onBackground
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // User Rating (0-10) & Comment Box synced to Profile
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(colorScheme.surfaceVariant)
+                        .padding(14.dp)
+                        .testTag("detail_review_card"),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = strings.rateAndReviewTitle,
+                        color = colorScheme.onSurface,
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items((1..10).toList(), key = { it }) { score ->
+                            val selected = userRatingInput.toInt() == score
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (selected) colorScheme.primary else colorScheme.surface)
+                                    .clickable { userRatingInput = score.toDouble() },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "$score",
+                                    color = if (selected) colorScheme.onPrimary else colorScheme.onSurface,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = userCommentInput,
+                        onValueChange = { userCommentInput = it.take(300) },
+                        placeholder = { Text("Write a short thought or review…", fontSize = 13.sp) },
+                        maxLines = 3,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("detail_review_comment_input")
+                    )
+                    Button(
+                        onClick = {
+                            onSaveReview?.invoke(
+                                canonicalTargetItem,
+                                userRatingInput.takeIf { it > 0.0 },
+                                userCommentInput.trim()
+                            )
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colorScheme.primary,
+                            contentColor = colorScheme.onPrimary
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(42.dp)
+                            .testTag("detail_review_save_button")
+                    ) {
+                        Text(strings.saveReviewAction, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     }
                 }
 
@@ -523,7 +665,7 @@ fun MediaDetailScreen(
                     Spacer(modifier = Modifier.height(22.dp))
                     Text(
                         text = "SEASONS & EPISODES",
-                        color = TextSecondary,
+                        color = colorScheme.onSurfaceVariant,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 0.8.sp
@@ -536,7 +678,7 @@ fun MediaDetailScreen(
                         ScrollableTabRow(
                             selectedTabIndex = selectedIdx,
                             containerColor = Color.Transparent,
-                            contentColor = Color.White,
+                            contentColor = colorScheme.onBackground,
                             edgePadding = 0.dp,
                             divider = {}
                         ) {
@@ -547,7 +689,7 @@ fun MediaDetailScreen(
                                     text = {
                                         Text(
                                             text = "Season $seasonNum",
-                                            color = if (selectedSeason == seasonNum) Color.White else Color.Gray,
+                                            color = if (selectedSeason == seasonNum) colorScheme.onBackground else colorScheme.onSurfaceVariant,
                                             fontWeight = if (selectedSeason == seasonNum) FontWeight.Bold else FontWeight.Normal
                                         )
                                     }
@@ -568,20 +710,20 @@ fun MediaDetailScreen(
                                 modifier = Modifier
                                     .width(150.dp)
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(if (isSelected) Color(0xFF1E3A8A) else SurfaceCard)
+                                    .background(if (isSelected) Color(0xFF1E3A8A) else colorScheme.surfaceVariant)
                                     .clickable { selectedEpisode = ep }
                                     .padding(10.dp)
                             ) {
                                 Text(
                                     text = "Episode ${ep.episode ?: 1}",
-                                    color = if (isSelected) Color(0xFF93C5FD) else Color(0xFF38BDF8),
+                                    color = if (isSelected) Color(0xFF93C5FD) else colorScheme.tertiary,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Spacer(modifier = Modifier.height(3.dp))
                                 Text(
                                     text = ep.title ?: "Episode ${ep.episode ?: 1}",
-                                    color = Color.White,
+                                    color = if (isSelected) Color.White else colorScheme.onSurface,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
@@ -597,7 +739,7 @@ fun MediaDetailScreen(
                     Spacer(modifier = Modifier.height(26.dp))
                     Text(
                         text = "Similar & Recommended",
-                        color = TextPrimary,
+                        color = colorScheme.onBackground,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.testTag("recommended_section_title")
@@ -623,7 +765,7 @@ fun MediaDetailScreen(
                                         .width(120.dp)
                                         .height(176.dp)
                                         .clip(RoundedCornerShape(10.dp))
-                                        .background(SurfaceCard)
+                                        .background(colorScheme.surfaceVariant)
                                 ) {
                                     val recPoster = rec.posterUrl ?: rec.landscapeUrl
                                     if (!recPoster.isNullOrBlank()) {
@@ -638,7 +780,7 @@ fun MediaDetailScreen(
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Text(
                                     text = rec.title,
-                                    color = Color.White,
+                                    color = colorScheme.onBackground,
                                     fontSize = 12.5.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
@@ -647,7 +789,7 @@ fun MediaDetailScreen(
                                 if (rec.year.isNotBlank()) {
                                     Text(
                                         text = rec.year,
-                                        color = TextSecondary,
+                                        color = colorScheme.onSurfaceVariant,
                                         fontSize = 11.sp,
                                         maxLines = 1
                                     )

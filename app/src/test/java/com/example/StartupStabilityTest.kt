@@ -201,7 +201,7 @@ class StartupStabilityTest {
         composeRule.onNodeWithTag("live_settings_list")
             .performScrollToNode(hasTestTag("settings_football_source_card"))
         composeRule.onNodeWithTag("settings_football_source_card").assertIsDisplayed()
-        composeRule.onNodeWithText("livescoreFootball Snapshot API (worldcup26.ir)").assertIsDisplayed()
+        composeRule.onNodeWithText("Football Fixtures Snapshot Sync").assertIsDisplayed()
         composeRule.onNodeWithText("2026-12-03T01:15:00Z", substring = true).assertIsDisplayed()
         composeRule.onNodeWithTag("settings_football_source_card").performClick()
         assertTrue(syncTriggered)

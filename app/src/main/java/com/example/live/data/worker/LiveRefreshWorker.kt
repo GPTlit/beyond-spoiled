@@ -25,11 +25,13 @@ class LiveRefreshWorker(
         return try {
             val db = LiveDatabase.getInstance(applicationContext)
             val vault = LiveCredentialVault(applicationContext)
+            val supabaseClient = com.example.live.data.api.SupabaseRestClient(vault)
             val footballRepo = FootballRepository(
                 fixtureDao = db.fixtureDao(),
                 footballCacheDao = db.footballCacheDao(),
                 credentialVault = vault,
-                provider = LivescoreFootballProvider()
+                provider = LivescoreFootballProvider(),
+                supabaseClient = supabaseClient
             )
             val iptvRepo = IptvRepository(
                 context = applicationContext,
@@ -38,7 +40,9 @@ class LiveRefreshWorker(
                 mappingDao = db.mappingDao(),
                 credentialVault = vault,
                 unifiedChannelDao = db.unifiedChannelDao(),
-                channelSourceDao = db.channelSourceDao()
+                channelSourceDao = db.channelSourceDao(),
+                supabaseClient = supabaseClient,
+                epgDao = db.epgProgrammeDao()
             )
             val epgRepo = com.example.live.data.repositories.BeinEpgRepository(
                 epgDao = db.epgProgrammeDao(),
@@ -47,8 +51,12 @@ class LiveRefreshWorker(
 
             footballRepo.refreshFixturesForDate(MatchDateFilter.TODAY, forceRefresh = false)
             footballRepo.refreshLiveFixtures(forceRefresh = false)
-            iptvRepo.refreshAllEnabledProviders()
-            epgRepo.refreshIfStale()
+            if (supabaseClient.isConfigured()) {
+                iptvRepo.syncSupabasePriorityChannels(forceRefresh = false)
+            } else {
+                iptvRepo.syncCuratedArabicAndSportsRepos(forceRefresh = false)
+                epgRepo.refreshIfStale()
+            }
             Result.success()
         } catch (_: Exception) {
             Result.retry()

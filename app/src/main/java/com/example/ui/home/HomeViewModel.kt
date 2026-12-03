@@ -2,6 +2,7 @@ package com.example.ui.home
 
 import android.app.Application
 import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.auth.GoogleAuthManager
@@ -15,26 +16,81 @@ import com.example.data.stremio.model.StremioMetaDetail
 import com.example.data.stremio.model.StremioStream
 import com.example.data.stremio.model.StremioSubtitle
 import com.example.data.stremio.model.StremioVideoEpisode
+import com.example.media.LocalMediaEntry
+import com.example.media.LocalMediaQueueStore
+import com.example.prefs.AppLanguage
+import com.example.prefs.ThemeMode
+import com.example.prefs.UserPreferencesStore
+import com.example.reminders.ReleaseReminderItem
+import com.example.reminders.ReleaseReminderManager
+import com.example.reminders.ReleaseReminderStore
+import com.example.social.PublicLibraryItemDoc
+import com.example.social.PublicProfileDoc
+import com.example.social.SocialProfileRepository
+import com.example.social.SocialUiState
+import com.example.social.UserPublicBundle
 import com.google.firebase.auth.FirebaseUser
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     private val database = AppDatabase.getInstance(application)
     val repository = MediaRepository(database, application.applicationContext)
     val googleAuthManager = GoogleAuthManager(application.applicationContext)
+    val preferencesStore = UserPreferencesStore(application.applicationContext)
+    val socialRepository = SocialProfileRepository(application.applicationContext)
 
     private val _currentUser = MutableStateFlow<FirebaseUser?>(googleAuthManager.currentUser)
     val currentUser: StateFlow<FirebaseUser?> = _currentUser.asStateFlow()
+
+    val themeMode: StateFlow<ThemeMode> = preferencesStore.themeMode
+    val appLanguage: StateFlow<AppLanguage> = preferencesStore.appLanguage
+    val reminders: StateFlow<List<ReleaseReminderItem>> = ReleaseReminderStore.reminders
+    val localMediaQueue: StateFlow<List<LocalMediaEntry>> = LocalMediaQueueStore.queue
+
+    val ownProfileState: StateFlow<SocialUiState<PublicProfileDoc?>> = _currentUser
+        .map { it?.uid }
+        .distinctUntilChanged()
+        .flatMapLatest { uid -> socialRepository.observeOwnProfile(uid) }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = SocialUiState.Idle
+        )
+
+    val ownLibraryState: StateFlow<SocialUiState<List<PublicLibraryItemDoc>>> = _currentUser
+        .map { it?.uid }
+        .distinctUntilChanged()
+        .flatMapLatest { uid -> socialRepository.observeOwnLibrary(uid) }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = SocialUiState.Success(emptyList())
+        )
+
+    private val _userSearchResults = MutableStateFlow<SocialUiState<List<PublicProfileDoc>>>(SocialUiState.Idle)
+    val userSearchResults: StateFlow<SocialUiState<List<PublicProfileDoc>>> = _userSearchResults.asStateFlow()
+
+    private val _selectedPublicUser = MutableStateFlow<SocialUiState<UserPublicBundle>?>(null)
+    val selectedPublicUser: StateFlow<SocialUiState<UserPublicBundle>?> = _selectedPublicUser.asStateFlow()
+
+    private val _socialStatusMessage = MutableStateFlow<String?>(null)
+    val socialStatusMessage: StateFlow<String?> = _socialStatusMessage.asStateFlow()
 
     private var removeAuthListener: (() -> Unit)? = null
 
@@ -98,11 +154,9 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             blockbusterScore + ratingScore + landscapeBonus
         }
 
-        val spotlight = (if (sorted.isNotEmpty()) sorted else feeds.flatMap { it.items }.distinctBy { it.id })
+        (if (sorted.isNotEmpty()) sorted else feeds.flatMap { it.items }.distinctBy { it.id })
             .take(8)
-        persistWidgetCatalogSnapshot(spotlight)
-        spotlight
-    }.stateIn(
+    }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
         started = SharingStarted.Eagerly,
         initialValue = emptyList()
@@ -148,7 +202,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             if (!candidate.posterUrl.isNullOrBlank()) score += 2
             score
         }.take(15)
-    }.stateIn(
+    }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = emptyList()
@@ -179,8 +233,25 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     val isAddonsOpen: StateFlow<Boolean> = _isAddonsOpen.asStateFlow()
 
     init {
+        ReleaseReminderStore.loadIfNeeded(application.applicationContext)
+        LocalMediaQueueStore.loadIfNeeded(application.applicationContext)
         removeAuthListener = googleAuthManager.observeAuthState { user ->
             _currentUser.value = user
+            if (user != null) {
+                viewModelScope.launch {
+                    socialRepository.ensureUserBootstrapped(
+                        user = user,
+                        favoriteCompetitions = emptySet(),
+                        themeMode = themeMode.value,
+                        appLanguage = appLanguage.value
+                    )
+                }
+            }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            heroSpotlightItems.collect { spotlight ->
+                persistWidgetCatalogSnapshot(spotlight)
+            }
         }
     }
 
@@ -206,6 +277,89 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             com.example.widget.BeyondMovieWidgetProvider.requestUpdate(getApplication())
         } catch (_: Throwable) {
         }
+    }
+
+    fun setThemeMode(mode: ThemeMode) {
+        preferencesStore.setThemeMode(mode)
+        if (_currentUser.value != null) {
+            viewModelScope.launch {
+                socialRepository.syncAccountPreferences(mode, appLanguage.value)
+            }
+        }
+    }
+
+    fun setAppLanguage(language: AppLanguage) {
+        preferencesStore.setAppLanguage(language)
+        if (_currentUser.value != null) {
+            viewModelScope.launch {
+                socialRepository.syncAccountPreferences(themeMode.value, language)
+            }
+        }
+    }
+
+    fun clearSocialStatusMessage() {
+        _socialStatusMessage.value = null
+    }
+
+    fun updateProfileCustomization(
+        displayName: String,
+        handle: String,
+        bio: String,
+        avatarUri: String?,
+        discoverable: Boolean,
+        favoriteCompetitions: List<String>
+    ) {
+        viewModelScope.launch {
+            val res = socialRepository.updateCustomProfile(
+                displayName = displayName,
+                handle = handle,
+                bio = bio,
+                avatarUri = avatarUri,
+                discoverable = discoverable,
+                favoriteCompetitions = favoriteCompetitions
+            )
+            _socialStatusMessage.value = res.fold(
+                onSuccess = { "Profile updated" },
+                onFailure = { it.message ?: "Unable to update profile" }
+            )
+        }
+    }
+
+    fun syncFavoriteCompetitionsToCloud(competitions: Set<String>) {
+        if (_currentUser.value == null) return
+        viewModelScope.launch {
+            socialRepository.syncFavoriteCompetitions(competitions)
+        }
+    }
+
+    fun searchPublicUsers(query: String) {
+        if (_currentUser.value == null) {
+            _userSearchResults.value = SocialUiState.Error("Sign in with Google to search community profiles.")
+            return
+        }
+        viewModelScope.launch {
+            _userSearchResults.value = SocialUiState.Loading
+            val res = socialRepository.searchPublicProfiles(query)
+            _userSearchResults.value = res.fold(
+                onSuccess = { SocialUiState.Success(it) },
+                onFailure = { SocialUiState.Error(it.message ?: "Unable to search profiles right now") }
+            )
+        }
+    }
+
+    fun openPublicUserProfile(userId: String) {
+        viewModelScope.launch {
+            _selectedPublicUser.value = SocialUiState.Loading
+            val res = socialRepository.fetchPublicUserBundle(userId)
+            _selectedPublicUser.value = res.fold(
+                onSuccess = { SocialUiState.Success(it) },
+                onFailure = { SocialUiState.Error(it.message ?: "Unable to open user profile") }
+            )
+        }
+    }
+
+    fun dismissPublicUserProfile() {
+        _selectedPublicUser.value = null
     }
 
     fun openMovieFromWidget(
@@ -234,7 +388,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun warmUpTorrentLazily() {
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+        viewModelScope.launch(Dispatchers.IO) {
             try {
                 com.example.data.torrent.LocalTorrentStreamEngine.warmUpSession()
             } catch (_: Throwable) {
@@ -281,7 +435,6 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             playMedia(item)
             return
         }
-        // Immediately enter the player with the circular Beyond loader while resolving & ranking all sources
         playMedia(item)
     }
 
@@ -368,9 +521,105 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleBookmark(item: MediaItem) {
+        val wasBookmarked = bookmarkedIds.value.contains(item.id)
         viewModelScope.launch {
             repository.toggleBookmark(item)
+            if (_currentUser.value != null) {
+                socialRepository.upsertLibraryItem(
+                    item = item,
+                    favorite = !wasBookmarked,
+                    watchlist = !wasBookmarked
+                )
+            }
         }
+    }
+
+    fun toggleAnticipated(item: MediaItem) {
+        val libList = (ownLibraryState.value as? SocialUiState.Success)?.data.orEmpty()
+        val key = socialRepository.safeDocId(item.id.ifBlank { item.imdbId ?: item.title })
+        val currentlyAnticipated = libList.firstOrNull { it.docId == key || it.mediaId == item.id }?.anticipated ?: false
+        if (_currentUser.value == null) {
+            _socialStatusMessage.value = "Sign in with Google to save to your Anticipation list"
+            return
+        }
+        viewModelScope.launch {
+            val res = socialRepository.upsertLibraryItem(
+                item = item,
+                anticipated = !currentlyAnticipated
+            )
+            _socialStatusMessage.value = res.fold(
+                onSuccess = { if (!currentlyAnticipated) "Added to Anticipation" else "Removed from Anticipation" },
+                onFailure = { it.message ?: "Unable to update Anticipation" }
+            )
+        }
+    }
+
+    fun toggleReleaseReminder(item: MediaItem): Boolean {
+        val appCtx = getApplication<Application>().applicationContext
+        val currentlyArmed = ReleaseReminderStore.isReminderArmed(appCtx, item.id)
+        val nextState = !currentlyArmed
+        if (nextState) {
+            val typeStr = when (item.type) {
+                MediaType.TV_SHOW -> "TV_SHOW"
+                MediaType.ANIME -> "ANIME"
+                else -> "MOVIE"
+            }
+            ReleaseReminderManager.scheduleReminder(
+                context = appCtx,
+                mediaId = item.id,
+                title = item.title,
+                mediaType = typeStr
+            )
+        } else {
+            ReleaseReminderManager.cancelReminder(appCtx, item.id)
+        }
+        if (_currentUser.value != null) {
+            viewModelScope.launch {
+                socialRepository.upsertLibraryItem(
+                    item = item,
+                    remindRelease = nextState,
+                    anticipated = if (nextState) true else null
+                )
+            }
+        }
+        return nextState
+    }
+
+    fun saveRatingAndComment(item: MediaItem, rating: Double?, comment: String) {
+        if (_currentUser.value == null) {
+            _socialStatusMessage.value = "Sign in with Google to rate and comment on titles"
+            return
+        }
+        viewModelScope.launch {
+            val res = socialRepository.upsertLibraryItem(
+                item = item,
+                rating = rating,
+                comment = comment,
+                favorite = if ((rating ?: 0.0) >= 7.0) true else null
+            )
+            _socialStatusMessage.value = res.fold(
+                onSuccess = { "Saved rating & comment to Profile" },
+                onFailure = { it.message ?: "Unable to save review" }
+            )
+        }
+    }
+
+    fun importLocalMediaUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val added = LocalMediaQueueStore.addPickedUris(getApplication(), uris)
+            if (added.isNotEmpty()) {
+                _socialStatusMessage.value = "Added ${added.size} file(s) to Device Media Queue"
+            }
+        }
+    }
+
+    fun playLocalMediaEntry(entry: LocalMediaEntry) {
+        playMedia(entry.toMediaItem())
+    }
+
+    fun removeLocalMediaEntry(id: String) {
+        LocalMediaQueueStore.removeEntry(getApplication(), id)
     }
 
     fun openCastDialog() {
@@ -478,7 +727,16 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val result = authManager.signInWithGoogle()
             if (result.isSuccess) {
-                _currentUser.value = result.getOrNull()
+                val signedInUser = result.getOrNull()
+                _currentUser.value = signedInUser
+                if (signedInUser != null) {
+                    socialRepository.ensureUserBootstrapped(
+                        user = signedInUser,
+                        favoriteCompetitions = emptySet(),
+                        themeMode = themeMode.value,
+                        appLanguage = appLanguage.value
+                    )
+                }
             }
             onComplete?.invoke(result)
         }
@@ -488,6 +746,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             googleAuthManager.signOut()
             _currentUser.value = null
+            _selectedPublicUser.value = null
+            _userSearchResults.value = SocialUiState.Idle
         }
     }
 

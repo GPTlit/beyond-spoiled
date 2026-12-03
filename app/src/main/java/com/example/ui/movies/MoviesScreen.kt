@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -23,7 +24,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -31,10 +31,9 @@ import androidx.compose.ui.unit.sp
 import com.example.data.model.MediaItem
 import com.example.data.model.MediaType
 import com.example.data.stremio.model.AddonCatalogFeed
+import com.example.prefs.LocalAppStrings
 import com.example.ui.components.BeyondInfinityLoader
 import com.example.ui.home.RealMoviePosterCard
-import com.example.ui.theme.BlackBackground
-import com.example.ui.theme.TextPrimary
 
 private data class MovieShelf(
     val id: String,
@@ -61,16 +60,18 @@ fun MoviesScreen(
         buildMovieShelves(movies, continueWatching, addonFeeds)
     }
 
+    val strings = LocalAppStrings.current
+
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(BlackBackground)
+            .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
             .testTag("movies_screen")
     ) {
         Text(
-            text = "Movies",
-            color = TextPrimary,
+            text = strings.navMovies,
+            color = MaterialTheme.colorScheme.onBackground,
             fontSize = 28.sp,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 10.dp)
@@ -102,7 +103,7 @@ fun MoviesScreen(
                         ) {
                             Text(
                                 text = shelf.title,
-                                color = Color.White,
+                                color = MaterialTheme.colorScheme.onBackground,
                                 fontSize = 18.sp,
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = (-0.2).sp
@@ -110,12 +111,12 @@ fun MoviesScreen(
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(6.dp))
-                                    .background(Color(0xFF1E1E24))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant)
                                     .padding(horizontal = 8.dp, vertical = 3.dp)
                             ) {
                                 Text(
                                     text = "${shelf.items.size}",
-                                    color = Color(0xFFA1A1AA),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )

@@ -35,6 +35,19 @@ data class XtreamCredentials(
     val password: String
 )
 
+data class SupabaseConfig(
+    val url: String = "",
+    val anonKey: String = ""
+) {
+    val baseUrl: String
+        get() = url.trim().trimEnd('/')
+
+    val isConfigured: Boolean
+        get() = (baseUrl.startsWith("http://", ignoreCase = true) ||
+            baseUrl.startsWith("https://", ignoreCase = true)) &&
+            anonKey.isNotBlank()
+}
+
 class LiveCredentialVault(private val context: Context) {
 
     companion object {
@@ -124,6 +137,14 @@ class LiveCredentialVault(private val context: Context) {
         }.getOrNull()
         return sanitizeSecretValue(raw)
     }
+
+    fun getSupabaseConfig(): SupabaseConfig {
+        val url = readBuildConfigField("SUPABASE_URL")
+        val anonKey = readBuildConfigField("SUPABASE_ANON_KEY")
+        return SupabaseConfig(url = url, anonKey = anonKey)
+    }
+
+    fun isSupabaseConfigured(): Boolean = getSupabaseConfig().isConfigured
 
     val hasTheSportsDbKeyFlow: Flow<Boolean> = context.liveVaultDataStore.data.map { prefs ->
         !prefs[KEY_THESPORTSDB_KEY].isNullOrBlank() || readBuildConfigField("THESPORTSDB_API_KEY").isNotBlank()

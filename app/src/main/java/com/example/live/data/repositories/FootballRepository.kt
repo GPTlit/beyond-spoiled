@@ -6,6 +6,7 @@ import com.example.live.data.api.LivescoreClubSummaryItem
 import com.example.live.data.api.LivescoreFootballProvider
 import com.example.live.data.api.LivescorePlaySignal
 import com.example.live.data.api.LivescoreStandingsResult
+import com.example.live.data.api.SupabaseRestClient
 import com.example.live.data.database.CachedFixtureDao
 import com.example.live.data.database.CachedFixtureEntity
 import com.example.live.data.database.CachedFootballPayloadEntity
@@ -50,7 +51,8 @@ class FootballRepository(
     private val footballCacheDao: FootballCacheDao,
     private val credentialVault: LiveCredentialVault,
     private val provider: LivescoreFootballProvider = LivescoreFootballProvider(),
-    private val clockMs: () -> Long = { System.currentTimeMillis() }
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val supabaseClient: SupabaseRestClient = SupabaseRestClient(credentialVault)
 ) {
     companion object {
         private const val META_CACHE_KEY = "meta_soccer"
@@ -85,6 +87,10 @@ class FootballRepository(
 
     private var lastLiveRefreshMs: Long = 0L
     private var lastUpcomingMonthRefreshMs: Long = 0L
+    private var lastMetaRefreshMs: Long = 0L
+    private var lastLeaguesRefreshMs: Long = 0L
+    @Volatile
+    private var cachedLeaguesMemory: List<LeagueCatalogItem> = emptyList()
     private val lastDateRefreshMs = ConcurrentHashMap<String, Long>()
 
     @Volatile
@@ -241,12 +247,29 @@ class FootballRepository(
     suspend fun refreshMeta(forceRefresh: Boolean = false): FootballFreshnessInfo {
         return coalesce("meta_$forceRefresh") {
             val now = clockMs()
+            if (!forceRefresh && lastMetaRefreshMs > 0L && (now - lastMetaRefreshMs) < META_TTL_MS &&
+                _freshnessInfo.value.lastSuccessfulSyncAt != null
+            ) {
+                return@coalesce _freshnessInfo.value
+            }
+
             val cached = footballCacheDao.getPayload(META_CACHE_KEY)
             if (!forceRefresh && cached != null && cached.expiresAtMs > now) {
                 val parsed = provider.parseMetaJson(cached.jsonPayload)
                 _freshnessInfo.value = parsed
+                lastMetaRefreshMs = now
                 return@coalesce parsed
             }
+
+            if (supabaseClient.isConfigured()) {
+                val sbMeta = supabaseClient.fetchFootballMeta().getOrNull()
+                if (sbMeta != null) {
+                    lastMetaRefreshMs = now
+                    _freshnessInfo.value = sbMeta
+                    return@coalesce sbMeta
+                }
+            }
+
             if (isRateLimitedNow(now)) {
                 return@coalesce cached?.let { provider.parseMetaJson(it.jsonPayload) } ?: _freshnessInfo.value
             }
@@ -266,6 +289,7 @@ class FootballRepository(
                             expiresAtMs = now + ttl
                         )
                     )
+                    lastMetaRefreshMs = now
                     _freshnessInfo.value = payload.data
                     payload.data
                 }
@@ -282,12 +306,29 @@ class FootballRepository(
     suspend fun getAvailableLeagues(forceRefresh: Boolean = false): List<LeagueCatalogItem> {
         return coalesce("leagues_$forceRefresh") {
             val now = clockMs()
+            if (!forceRefresh && cachedLeaguesMemory.isNotEmpty() && (now - lastLeaguesRefreshMs) < LEAGUES_TTL_MS) {
+                return@coalesce cachedLeaguesMemory
+            }
+
             val cached = footballCacheDao.getPayload(LEAGUES_CACHE_KEY)
             if (!forceRefresh && cached != null && cached.expiresAtMs > now) {
-                return@coalesce provider.parseLeaguesJson(cached.jsonPayload)
+                return@coalesce provider.parseLeaguesJson(cached.jsonPayload).also {
+                    cachedLeaguesMemory = it
+                    lastLeaguesRefreshMs = now
+                }
             }
+
+            if (supabaseClient.isConfigured()) {
+                val sbLeagues = supabaseClient.fetchLeagues().getOrNull()
+                if (!sbLeagues.isNullOrEmpty()) {
+                    cachedLeaguesMemory = sbLeagues
+                    lastLeaguesRefreshMs = now
+                    return@coalesce sbLeagues
+                }
+            }
+
             if (isRateLimitedNow(now)) {
-                return@coalesce cached?.let { provider.parseLeaguesJson(it.jsonPayload) }.orEmpty()
+                return@coalesce cached?.let { provider.parseLeaguesJson(it.jsonPayload) } ?: cachedLeaguesMemory
             }
 
             when (val res = provider.fetchLeagues(kind = "club", availableOnly = true)) {
@@ -305,13 +346,15 @@ class FootballRepository(
                             expiresAtMs = now + ttl
                         )
                     )
+                    cachedLeaguesMemory = payload.data
+                    lastLeaguesRefreshMs = now
                     payload.data
                 }
                 is FootballApiResult.Error -> {
                     handleApiError(res)
-                    cached?.let { provider.parseLeaguesJson(it.jsonPayload) }.orEmpty()
+                    cached?.let { provider.parseLeaguesJson(it.jsonPayload) } ?: cachedLeaguesMemory
                 }
-                is FootballApiResult.MissingApiKey -> emptyList()
+                is FootballApiResult.MissingApiKey -> cachedLeaguesMemory
             }
         }
     }
@@ -329,12 +372,27 @@ class FootballRepository(
             if (!forceRefresh && cachedCount > 0 && lastFetched > 0L && (now - lastFetched) < ttl) {
                 return@coalesce
             }
-            if (isRateLimitedNow(now)) return@coalesce
-
             _isLoading.value = true
             _errorMessage.value = null
             try {
-                refreshMeta(forceRefresh = false)
+                val meta = refreshMeta(forceRefresh = false)
+                if (supabaseClient.isConfigured()) {
+                    val sbRes = supabaseClient.fetchFixturesInRange(dateKey, dateKey)
+                    if (sbRes.isSuccess) {
+                        val sbMatches = deduplicateMatches(sbRes.getOrNull().orEmpty())
+                        if (sbMatches.isNotEmpty() || meta.matchesCount > 0) {
+                            val savedAt = clockMs()
+                            lastDateRefreshMs[dateKey] = savedAt
+                            fixtureDao.clearFixturesForDate(dateKey)
+                            if (sbMatches.isNotEmpty()) {
+                                fixtureDao.upsertFixtures(sbMatches.map { it.toEntity(savedAt) })
+                            }
+                            return@coalesce
+                        }
+                    }
+                }
+                if (isRateLimitedNow(now)) return@coalesce
+
                 val slugs = resolvePrioritizedLeagueSlugs()
                 val compactDate = dateKey.replace("-", "")
                 val collected = mutableListOf<FootballMatch>()
@@ -374,8 +432,8 @@ class FootballRepository(
                     if (filteredForDate.isNotEmpty()) {
                         fixtureDao.upsertFixtures(filteredForDate.map { it.toEntity(savedAt) })
                     }
-                } else if (cachedCount == 0) {
-                    _errorMessage.value = firstError?.message
+                } else if (cachedCount == 0 && firstError != null) {
+                    _errorMessage.value = "Your internet connection is beyond our capabilities"
                 }
             } finally {
                 _isLoading.value = false
@@ -389,10 +447,27 @@ class FootballRepository(
             if (!forceRefresh && lastLiveRefreshMs > 0L && (now - lastLiveRefreshMs) < LIVE_CACHE_TTL_MS) {
                 return@coalesce
             }
-            if (isRateLimitedNow(now)) return@coalesce
-
             _isLoading.value = true
             try {
+                if (supabaseClient.isConfigured()) {
+                    val sbLive = supabaseClient.fetchLiveFixtures()
+                    if (sbLive.isSuccess) {
+                        val dedupedSb = deduplicateMatches(sbLive.getOrNull().orEmpty())
+                        val metaCount = _freshnessInfo.value.matchesCount
+                        if (dedupedSb.isNotEmpty() || metaCount > 0) {
+                            val savedAt = clockMs()
+                            lastLiveRefreshMs = savedAt
+                            fixtureDao.markStaleLiveAsFinished((savedAt / 1000L) - 3 * 3600L)
+                            if (dedupedSb.isNotEmpty()) {
+                                fixtureDao.upsertFixtures(dedupedSb.map { it.toEntity(savedAt) })
+                            }
+                            _errorMessage.value = null
+                            return@coalesce
+                        }
+                    }
+                }
+                if (isRateLimitedNow(now)) return@coalesce
+
                 val slugs = resolvePrioritizedLeagueSlugs()
                 val liveCollected = mutableListOf<FootballMatch>()
                 var firstError: FootballApiResult.Error? = null
@@ -432,7 +507,7 @@ class FootballRepository(
                     fixtureDao.upsertFixtures(deduped.map { it.toEntity(savedAt) })
                     _errorMessage.value = null
                 } else if (firstError != null) {
-                    _errorMessage.value = firstError?.message
+                    _errorMessage.value = "Your internet connection is beyond our capabilities"
                 }
             } finally {
                 _isLoading.value = false
@@ -448,14 +523,27 @@ class FootballRepository(
             ) {
                 return@coalesce
             }
-            if (isRateLimitedNow(now)) return@coalesce
-
             val (startKey, endKey) = fullTwoMonthBounds()
             val fromCompact = startKey.replace("-", "")
             val toCompact = endKey.replace("-", "")
 
             _isLoadingUpcoming.value = true
             try {
+                if (supabaseClient.isConfigured()) {
+                    val sbUpcoming = supabaseClient.fetchFixturesInRange(startKey, endKey)
+                    if (sbUpcoming.isSuccess) {
+                        val mergedSb = deduplicateMatches(sbUpcoming.getOrNull().orEmpty())
+                        if (mergedSb.isNotEmpty()) {
+                            val savedAt = clockMs()
+                            lastUpcomingMonthRefreshMs = savedAt
+                            fixtureDao.upsertFixtures(mergedSb.map { it.toEntity(savedAt) })
+                            _errorMessage.value = null
+                            return@coalesce
+                        }
+                    }
+                }
+                if (isRateLimitedNow(now)) return@coalesce
+
                 val slugs = resolvePrioritizedLeagueSlugs()
                 val collected = mutableListOf<FootballMatch>()
                 var firstError: FootballApiResult.Error? = null
@@ -493,7 +581,7 @@ class FootballRepository(
                     fixtureDao.upsertFixtures(merged.map { it.toEntity(savedAt) })
                     _errorMessage.value = null
                 } else if (firstError != null && lastUpcomingMonthRefreshMs == 0L) {
-                    _errorMessage.value = firstError?.message
+                    _errorMessage.value = "Your internet connection is beyond our capabilities"
                 }
             } finally {
                 _isLoadingUpcoming.value = false
@@ -509,7 +597,7 @@ class FootballRepository(
             val now = clockMs()
             val leagueSlug = resolveLeagueSlugForMatch(match)
                 ?: return@coalesce Result.failure(
-                    IllegalStateException("This competition (${match.competitionName}) is not active in livescoreFootball.")
+                    IllegalStateException("Fixtures for ${match.competitionName} are not available right now.")
                 )
             val rawEventId = LivescoreFootballProvider.extractRawEventId(match.id)
             val summaryCacheKey = "summary_${leagueSlug}_$rawEventId"
@@ -527,24 +615,57 @@ class FootballRepository(
             val playsList: List<LivescorePlaySignal>
             var errorMessage: String? = null
 
+            var resolvedFromSupabase = false
+            var sbSummaryJson: String? = null
+            var sbPlaysList: List<LivescorePlaySignal> = emptyList()
+
             if (!forceRefresh && cachedSummary != null && cachedSummary.expiresAtMs > now) {
                 summaryJson = cachedSummary.jsonPayload
                 playsList = cachedPlays?.let { provider.parsePlaysJson(it.jsonPayload) }.orEmpty()
-            } else if (isRateLimitedNow(now) && cachedSummary != null) {
-                summaryJson = cachedSummary.jsonPayload
-                playsList = cachedPlays?.let { provider.parsePlaysJson(it.jsonPayload) }.orEmpty()
             } else {
-                val (summaryRes, playsRes) = coroutineScope {
-                    val sDef = async(Dispatchers.IO) { provider.fetchMatchSummary(leagueSlug, rawEventId) }
-                    val pDef = async(Dispatchers.IO) {
-                        if (cachedPlays != null && cachedPlays.expiresAtMs > now && !forceRefresh) {
-                            null
-                        } else {
-                            provider.fetchMatchPlays(leagueSlug, rawEventId, page = 1, limit = 300, importantOnly = true)
-                        }
+                if (supabaseClient.isConfigured()) {
+                    val sbDetail = supabaseClient.fetchMatchDetail(
+                        matchId = match.id,
+                        leagueSlug = leagueSlug,
+                        rawEventId = rawEventId,
+                        isLive = match.isLive,
+                        forceRefresh = forceRefresh
+                    ).getOrNull()
+                    if (sbDetail != null && sbDetail.summaryJson.isNotBlank()) {
+                        resolvedFromSupabase = true
+                        sbSummaryJson = sbDetail.summaryJson
+                        sbPlaysList = sbDetail.plays
+                        footballCacheDao.upsertPayload(
+                            CachedFootballPayloadEntity(
+                                cacheKey = summaryCacheKey,
+                                payloadType = "SUMMARY",
+                                jsonPayload = sbDetail.summaryJson,
+                                lastSyncedAt = sbDetail.lastSyncedAt,
+                                fetchedAtMs = now,
+                                expiresAtMs = now + defaultDetailTtl
+                            )
+                        )
                     }
-                    sDef.await() to pDef.await()
                 }
+
+                if (resolvedFromSupabase && sbSummaryJson != null) {
+                    summaryJson = sbSummaryJson
+                    playsList = sbPlaysList
+                } else if (isRateLimitedNow(now) && cachedSummary != null) {
+                    summaryJson = cachedSummary.jsonPayload
+                    playsList = cachedPlays?.let { provider.parsePlaysJson(it.jsonPayload) }.orEmpty()
+                } else {
+                    val (summaryRes, playsRes) = coroutineScope {
+                        val sDef = async(Dispatchers.IO) { provider.fetchMatchSummary(leagueSlug, rawEventId) }
+                        val pDef = async(Dispatchers.IO) {
+                            if (cachedPlays != null && cachedPlays.expiresAtMs > now && !forceRefresh) {
+                                null
+                            } else {
+                                provider.fetchMatchPlays(leagueSlug, rawEventId, page = 1, limit = 300, importantOnly = true)
+                            }
+                        }
+                        sDef.await() to pDef.await()
+                    }
 
                 when (summaryRes) {
                     is FootballApiResult.Success -> {
@@ -589,6 +710,7 @@ class FootballRepository(
                         playsRes.data.data
                     }
                     else -> cachedPlays?.let { provider.parsePlaysJson(it.jsonPayload) }.orEmpty()
+                }
                 }
             }
 
@@ -653,7 +775,7 @@ class FootballRepository(
                 category = category,
                 competitionName = category.displayName,
                 upcomingMatches = cachedMatches,
-                availabilityNote = "International & continental cups are currently inactive in livescoreFootball (0 active international competitions)."
+                availabilityNote = "International & continental cup tables are temporarily unavailable."
             )
         }
 
@@ -671,7 +793,7 @@ class FootballRepository(
             upcomingMatches = cachedMatches,
             leagueSlug = slug,
             lastSyncedAt = standingsRes.lastSyncedAt ?: catalogItem?.lastSyncedAt,
-            availabilityNote = "League-wide top scorers & assist leaderboards are not exposed by livescoreFootball."
+            availabilityNote = "League-wide top scorers & assist leaderboards are unavailable for this competition."
         )
     }
 
@@ -750,6 +872,22 @@ class FootballRepository(
             val cached = footballCacheDao.getPayload(cacheKey)
             if (!forceRefresh && cached != null && cached.expiresAtMs > now) {
                 return@coalesce provider.parseStandingsJson(cached.jsonPayload)
+            }
+            if (supabaseClient.isConfigured()) {
+                val sbStandings = supabaseClient.fetchStandings(leagueSlug).getOrNull()
+                if (sbStandings != null && sbStandings.data.rows.isNotEmpty()) {
+                    footballCacheDao.upsertPayload(
+                        CachedFootballPayloadEntity(
+                            cacheKey = cacheKey,
+                            payloadType = "STANDINGS",
+                            jsonPayload = sbStandings.rawJson,
+                            lastSyncedAt = sbStandings.lastSyncedAt,
+                            fetchedAtMs = now,
+                            expiresAtMs = now + STANDINGS_TTL_MS
+                        )
+                    )
+                    return@coalesce sbStandings.data
+                }
             }
             if (isRateLimitedNow(now)) {
                 return@coalesce cached?.let { provider.parseStandingsJson(it.jsonPayload) }
@@ -837,6 +975,28 @@ class FootballRepository(
                     fallbackTeamLogoUrl = teamLogoUrl,
                     upcomingMatches = upcomingMatches
                 )
+            }
+            if (supabaseClient.isConfigured()) {
+                val sbClubJson = supabaseClient.fetchClubDetailJson(leagueSlug, teamId).getOrNull()
+                if (!sbClubJson.isNullOrBlank()) {
+                    footballCacheDao.upsertPayload(
+                        CachedFootballPayloadEntity(
+                            cacheKey = cacheKey,
+                            payloadType = "CLUB_DETAIL",
+                            jsonPayload = sbClubJson,
+                            fetchedAtMs = now,
+                            expiresAtMs = now + CLUB_TTL_MS
+                        )
+                    )
+                    return@coalesce provider.parseClubDetailJson(
+                        rawJson = sbClubJson,
+                        category = category,
+                        fallbackTeamId = teamId,
+                        fallbackTeamName = teamName,
+                        fallbackTeamLogoUrl = teamLogoUrl,
+                        upcomingMatches = upcomingMatches
+                    )
+                }
             }
             if (isRateLimitedNow(now)) {
                 return@coalesce cached?.let {

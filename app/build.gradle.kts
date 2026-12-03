@@ -119,7 +119,7 @@ dependencies {
   implementation(libs.converter.moshi)
   // implementation(libs.firebase.ai)
   // Uncomment to use Firestore:
-  // implementation(libs.firebase.firestore)
+  implementation(libs.firebase.firestore)
 
   implementation(libs.firebase.auth)
   implementation(libs.androidx.credentials)

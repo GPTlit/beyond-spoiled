@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -81,6 +82,9 @@ fun BeyondWaveLoader(
         label = "wave_word_shimmer"
     )
 
+    val wordBaseColor = MaterialTheme.colorScheme.onBackground
+    val subtitleColor = MaterialTheme.colorScheme.onSurfaceVariant
+
     Column(
         modifier = modifier.testTag("beyond_infinity_loader"),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -92,9 +96,9 @@ fun BeyondWaveLoader(
             style = TextStyle(
                 brush = Brush.linearGradient(
                     colors = listOf(
-                        Color.White.copy(alpha = 0.50f),
-                        Color.White,
-                        Color.White.copy(alpha = 0.50f)
+                        wordBaseColor.copy(alpha = 0.50f),
+                        wordBaseColor,
+                        wordBaseColor.copy(alpha = 0.50f)
                     ),
                     start = Offset(sweepCenter - 80f, 0f),
                     end = Offset(sweepCenter + 80f, 0f)
@@ -141,7 +145,7 @@ fun BeyondWaveLoader(
             )
             drawPath(
                 path = primaryWave,
-                color = Color.White,
+                color = wordBaseColor,
                 style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
             )
         }
@@ -150,7 +154,7 @@ fun BeyondWaveLoader(
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = subtitle,
-                color = TextSecondary,
+                color = subtitleColor,
                 fontSize = 11.sp,
                 textAlign = TextAlign.Center
             )

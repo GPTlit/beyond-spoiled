@@ -135,36 +135,7 @@ class MediaRepository(
         }
     }
 
-    val fmhyResources = listOf(
-        FmhyResource(
-            id = "fmhy_stremio_guide",
-            category = "Streaming",
-            title = "Stremio Community Addons Guide",
-            description = "Comprehensive guide for Torrentio, Cyberflix, OpenSubtitles, and anime addons.",
-            url = "https://fmhy.net/videopiracyguide#stremio"
-        ),
-        FmhyResource(
-            id = "fmhy_manga_sources",
-            category = "Manga & Comics",
-            title = "Mangayomi & Mihon Extensions",
-            description = "Curated multi-source repositories for MangaDex, MangaLife, and Webtoons.",
-            url = "https://fmhy.net/readingpiracyguide#manga"
-        ),
-        FmhyResource(
-            id = "fmhy_newpipe_audio",
-            category = "Audio & Video",
-            title = "NewPipe & PipePipe Extractor",
-            description = "Open source frontends for YouTube, PeerTube, and SoundCloud with background play.",
-            url = "https://fmhy.net/audiopiracyguide#youtube-downloaders"
-        ),
-        FmhyResource(
-            id = "fmhy_streamrip",
-            category = "Lossless Audio",
-            title = "StreamRIP High-Res Audio Downloader",
-            description = "CLI and script integrations for Qobuz, Tidal, and Deezer lossless media.",
-            url = "https://github.com/nathom/streamrip"
-        )
-    )
+    val fmhyResources: List<FmhyResource> = emptyList()
 
     suspend fun fetchStreamsForMedia(item: MediaItem, episodeId: String? = null): List<StremioStream> = coroutineScope {
         val targetId = episodeId ?: item.imdbId ?: item.id

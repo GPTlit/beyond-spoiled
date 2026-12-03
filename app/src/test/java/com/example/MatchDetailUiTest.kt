@@ -45,7 +45,7 @@ class MatchDetailUiTest {
     @Test
     fun `match detail screen displays details lineups pitch coaches stats standings and watch subtitles`() {
         val match = FootballMatch(
-            id = "espn_uefa.champions_901",
+            id = "lsf_uefa.champions_901",
             competitionId = 2,
             competitionName = "UEFA Champions League",
             competitionCategory = CompetitionCategory.CHAMPIONS_LEAGUE,

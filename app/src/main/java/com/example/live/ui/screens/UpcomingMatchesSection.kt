@@ -309,26 +309,30 @@ fun UpcomingMatchesSection(
 
         Spacer(modifier = Modifier.height(8.dp))
 
+        val strings = com.example.prefs.LocalAppStrings.current
         when {
-            isLoadingUpcoming && matches.isEmpty() -> {
-                Box(
+            matches.isEmpty() -> {
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(220.dp),
-                    contentAlignment = Alignment.Center
+                        .padding(horizontal = 24.dp, vertical = 48.dp)
+                        .testTag("upcoming_researching_state"),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
                 ) {
                     BeyondInfinityLoader(
-                        subtitle = "Syncing upcoming month & next month fixtures..."
+                        subtitle = strings.searchingFixtures
                     )
+                    if (!errorMessage.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        LiveEmptySetupCard(
+                            title = strings.searchingFixtures,
+                            message = strings.connectionBeyondError,
+                            actionLabel = strings.retryLabel,
+                            onActionClick = onRefresh
+                        )
+                    }
                 }
-            }
-            matches.isEmpty() -> {
-                LiveEmptySetupCard(
-                    title = "No Scheduled Fixtures Found",
-                    message = errorMessage ?: "No upcoming matches matched this date window for ${selectedCompetition.displayName}. Tap below to sync full upcoming schedules.",
-                    actionLabel = "Sync 2-Month Schedule",
-                    onActionClick = onRefresh
-                )
             }
             else -> {
                 LazyColumn(

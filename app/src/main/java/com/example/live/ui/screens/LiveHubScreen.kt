@@ -6,10 +6,13 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -27,20 +30,33 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,18 +75,20 @@ import com.example.live.ui.LiveViewModel
 import com.example.live.ui.components.ChannelDetailsSheetDialog
 import com.example.live.ui.components.LiveChannelGridButton
 import com.example.live.ui.components.LiveEmptySetupCard
-import com.example.ui.theme.BlackBackground
-import com.example.ui.theme.ButtonDarkGray
-import com.example.ui.theme.SurfaceCard
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
+import com.example.prefs.LocalAppStrings
+import com.example.ui.components.BeyondInfinityLoader
 
-@OptIn(ExperimentalFoundationApi::class)
+private val FILTER_SPORT_OPTIONS = listOf("Arabic Sports", "International Sports")
+private val FILTER_REGION_OPTIONS = listOf("Tunisia", "Mauritania", "Morocco", "Algeria")
+private val FILTER_LANGUAGE_OPTIONS = listOf("Arabic", "English", "French", "Spanish")
+
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun LiveHubScreen(
     viewModel: LiveViewModel,
     modifier: Modifier = Modifier
 ) {
+    val strings = LocalAppStrings.current
     val selectedTab by viewModel.selectedTab.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
     val selectedChannelCategory by viewModel.selectedChannelCategory.collectAsState()
@@ -90,6 +108,18 @@ fun LiveHubScreen(
     val isLoadingFixtures by viewModel.isLoadingFixtures.collectAsState()
     val fixtureError by viewModel.fixtureError.collectAsState()
     val isProviderBusy by viewModel.isProviderBusy.collectAsState()
+    val hasMoreRemoteChannels by viewModel.hasMoreRemoteChannels.collectAsState()
+    val isLoadingMoreChannels by viewModel.isLoadingMoreChannels.collectAsState()
+
+    var showFilterSheet by remember { mutableStateOf(false) }
+
+    val activeFilterCount = remember(selectedChannelCategory, selectedCountryRegion, selectedLanguageFilter) {
+        var count = 0
+        if (!selectedChannelCategory.equals("All", ignoreCase = true)) count++
+        if (!selectedCountryRegion.equals("All Regions", ignoreCase = true)) count++
+        if (!selectedLanguageFilter.equals("All Languages", ignoreCase = true)) count++
+        count
+    }
 
     LaunchedEffect(Unit) {
         viewModel.onLiveHubOpened()
@@ -100,7 +130,7 @@ fun LiveHubScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(BlackBackground)
+            .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
             .testTag("live_hub_screen")
     ) {
@@ -129,7 +159,7 @@ fun LiveHubScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = "Beyond",
-                            color = TextPrimary,
+                            color = MaterialTheme.colorScheme.onBackground,
                             fontSize = 23.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = (-0.5).sp
@@ -138,12 +168,12 @@ fun LiveHubScreen(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
-                                .background(SurfaceCard)
+                                .background(MaterialTheme.colorScheme.surface)
                                 .padding(horizontal = 8.dp, vertical = 3.dp)
                         ) {
                             Text(
                                 text = if (liveMatches.isNotEmpty()) "LIVE · ${liveMatches.size}" else "LIVE TV",
-                                color = Color.White,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -153,7 +183,7 @@ fun LiveHubScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (isProviderBusy || isLoadingFixtures) {
                             CircularProgressIndicator(
-                                color = Color.White,
+                                color = MaterialTheme.colorScheme.primary,
                                 strokeWidth = 2.dp,
                                 modifier = Modifier
                                     .padding(end = 8.dp)
@@ -165,47 +195,29 @@ fun LiveHubScreen(
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
                                     .clip(CircleShape)
-                                    .background(ButtonDarkGray)
+                                    .background(MaterialTheme.colorScheme.surfaceVariant)
                                     .testTag("live_refresh_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Refresh,
                                     contentDescription = "Refresh Live Feeds",
-                                    tint = Color.White,
+                                    tint = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
-                            Spacer(modifier = Modifier.width(8.dp))
-                        }
-
-                        IconButton(
-                            onClick = { viewModel.openSettings() },
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(CircleShape)
-                                .background(ButtonDarkGray)
-                                .testTag("live_settings_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Settings,
-                                contentDescription = "Live Settings",
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
                         }
                     }
                 }
             }
 
             // Clean 2-Step Monochrome Switcher: [ Fixtures ] | [ Live Channels ]
-            // Scrolls up cleanly when swiping down while sticky search bar remains pinned
             item(key = "live_two_step_switcher") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(ButtonDarkGray)
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
                         .padding(4.dp)
                         .testTag("live_two_step_switcher"),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -213,7 +225,7 @@ fun LiveHubScreen(
                     LiveSectionTab.entries.forEach { tab ->
                         val isSelected = tab == selectedTab
                         val bgColor by animateColorAsState(
-                            targetValue = if (isSelected) Color.White else Color.Transparent,
+                            targetValue = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
                             animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
                             label = "liveStepBg_${tab.name}"
                         )
@@ -242,7 +254,7 @@ fun LiveHubScreen(
                         ) {
                             Text(
                                 text = labelText,
-                                color = if (isSelected) Color.Black else TextPrimary,
+                                color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
                                 fontSize = 13.5.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
                                 textAlign = TextAlign.Center,
@@ -253,66 +265,124 @@ fun LiveHubScreen(
                 }
             }
 
-            // Sticky Thin Search Bar: stays pinned at top as everything else scrolls up
+            // Sticky Thin Search Bar + Right-Side YouTube-style Filter Button
             stickyHeader(key = "live_sticky_search") {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(BlackBackground)
+                        .background(MaterialTheme.colorScheme.background)
                         .padding(horizontal = 16.dp, vertical = 6.dp)
                 ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(42.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(SurfaceCard)
-                            .padding(horizontal = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Search,
-                            contentDescription = null,
-                            tint = TextSecondary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Box(
-                            modifier = Modifier.weight(1f),
-                            contentAlignment = Alignment.CenterStart
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.surface)
+                                .border(
+                                    width = 1.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant,
+                                    shape = RoundedCornerShape(12.dp)
+                                )
+                                .padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (searchQuery.isEmpty()) {
-                                Text(
-                                    text = "Search live channels",
-                                    color = TextSecondary,
-                                    fontSize = 13.5.sp
+                            Icon(
+                                imageVector = Icons.Default.Search,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Box(
+                                modifier = Modifier.weight(1f),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                if (searchQuery.isEmpty()) {
+                                    Text(
+                                        text = strings.searchLiveChannels,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontSize = 13.5.sp,
+                                        maxLines = 1
+                                    )
+                                }
+                                BasicTextField(
+                                    value = searchQuery,
+                                    onValueChange = { viewModel.updateSearchQuery(it) },
+                                    singleLine = true,
+                                    textStyle = TextStyle(
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        fontSize = 13.5.sp
+                                    ),
+                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("live_search_field")
                                 )
                             }
-                            BasicTextField(
-                                value = searchQuery,
-                                onValueChange = { viewModel.updateSearchQuery(it) },
-                                singleLine = true,
-                                textStyle = TextStyle(
-                                    color = TextPrimary,
-                                    fontSize = 13.5.sp
-                                ),
-                                cursorBrush = SolidColor(Color.White),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("live_search_field")
-                            )
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(
+                                    onClick = { viewModel.updateSearchQuery("") },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Clear Search",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
                         }
-                        if (searchQuery.isNotEmpty()) {
+
+                        Box(contentAlignment = Alignment.TopEnd) {
                             IconButton(
-                                onClick = { viewModel.updateSearchQuery("") },
-                                modifier = Modifier.size(28.dp)
+                                onClick = { showFilterSheet = true },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        if (activeFilterCount > 0) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.surface
+                                    )
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (activeFilterCount > 0) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.outlineVariant,
+                                        shape = RoundedCornerShape(12.dp)
+                                    )
+                                    .testTag("live_filter_button")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = "Clear Search",
-                                    tint = TextSecondary,
-                                    modifier = Modifier.size(16.dp)
+                                    imageVector = Icons.Rounded.Tune,
+                                    contentDescription = strings.filterTitle,
+                                    tint = if (activeFilterCount > 0) MaterialTheme.colorScheme.onPrimary
+                                    else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(20.dp)
                                 )
+                            }
+                            if (activeFilterCount > 0) {
+                                Box(
+                                    modifier = Modifier
+                                        .padding(2.dp)
+                                        .size(16.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.secondary),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "$activeFilterCount",
+                                        color = MaterialTheme.colorScheme.onSecondary,
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         }
                     }
@@ -354,14 +424,18 @@ fun LiveHubScreen(
                                             scaleY = popScale
                                         }
                                         .clip(RoundedCornerShape(18.dp))
-                                        .background(if (active) Color.White else ButtonDarkGray)
+                                        .background(
+                                            if (active) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.surfaceVariant
+                                        )
                                         .clickable { viewModel.selectChannelCategory(cat) }
                                         .padding(horizontal = 13.dp, vertical = 7.dp)
                                         .testTag("channel_category_${cat.lowercase()}")
                                 ) {
                                     Text(
                                         text = cat,
-                                        color = if (active) Color.Black else TextPrimary,
+                                        color = if (active) MaterialTheme.colorScheme.onPrimary
+                                        else MaterialTheme.colorScheme.onSurface,
                                         fontSize = 12.sp,
                                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
                                     )
@@ -381,14 +455,18 @@ fun LiveHubScreen(
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(16.dp))
-                                    .background(if (active) Color.White else SurfaceCard)
+                                    .background(
+                                        if (active) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.surface
+                                    )
                                     .clickable { viewModel.selectCountryRegion(region) }
                                     .padding(horizontal = 11.dp, vertical = 5.dp)
                                     .testTag("region_filter_${region.lowercase().replace(' ', '_')}")
                             ) {
                                 Text(
                                     text = region,
-                                    color = if (active) Color.Black else TextSecondary,
+                                    color = if (active) MaterialTheme.colorScheme.onPrimary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
                                     fontSize = 11.sp,
                                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
                                 )
@@ -408,14 +486,18 @@ fun LiveHubScreen(
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(16.dp))
-                                        .background(if (active) Color.White else SurfaceCard)
+                                        .background(
+                                            if (active) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.surface
+                                        )
                                         .clickable { viewModel.selectLanguageFilter(lang) }
                                         .padding(horizontal = 11.dp, vertical = 5.dp)
                                         .testTag("language_filter_${lang.lowercase().replace(' ', '_')}")
                                 ) {
                                     Text(
                                         text = lang,
-                                        color = if (active) Color.Black else TextSecondary,
+                                        color = if (active) MaterialTheme.colorScheme.onPrimary
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
                                         fontSize = 11.sp,
                                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
                                     )
@@ -427,20 +509,41 @@ fun LiveHubScreen(
 
                 if (displayedChannels.isEmpty()) {
                     item(key = "live_channels_empty") {
-                        if (searchQuery.isNotBlank() && totalChannelCount > 0) {
-                            LiveEmptySetupCard(
-                                title = "No Matching Channels",
-                                message = "No live channels matched \"${searchQuery.trim()}\" in $selectedChannelCategory ($selectedCountryRegion).",
-                                actionLabel = "Clear Search",
-                                onActionClick = { viewModel.updateSearchQuery("") }
-                            )
-                        } else {
-                            LiveEmptySetupCard(
-                                title = "No Live TV Channels Available",
-                                message = "Tap Live Settings to connect an M3U playlist, Xtream server, or refresh public Live TV channels.",
-                                actionLabel = "Open Live Settings",
-                                onActionClick = { viewModel.openSettings() }
-                            )
+                        when {
+                            searchQuery.isNotBlank() && totalChannelCount > 0 -> {
+                                LiveEmptySetupCard(
+                                    title = "No Matching Channels",
+                                    message = "No live channels matched \"${searchQuery.trim()}\" in $selectedChannelCategory ($selectedCountryRegion).",
+                                    actionLabel = "Clear Search",
+                                    onActionClick = { viewModel.updateSearchQuery("") }
+                                )
+                            }
+                            activeFilterCount > 0 && totalChannelCount > 0 -> {
+                                LiveEmptySetupCard(
+                                    title = "No Matching Channels",
+                                    message = "Try adjusting or resetting your channel filters ($selectedChannelCategory · $selectedCountryRegion · $selectedLanguageFilter).",
+                                    actionLabel = strings.filterReset,
+                                    onActionClick = { viewModel.resetChannelFilters() }
+                                )
+                            }
+                            isProviderBusy -> {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 48.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    BeyondInfinityLoader(subtitle = "Loading Live TV channels…")
+                                }
+                            }
+                            else -> {
+                                LiveEmptySetupCard(
+                                    title = "Syncing Live TV Channels",
+                                    message = "Tap Refresh to sync priority Arabic & international Live TV streams.",
+                                    actionLabel = "Refresh Channels",
+                                    onActionClick = { viewModel.refreshAll() }
+                                )
+                            }
                         }
                     }
                 } else {
@@ -453,7 +556,7 @@ fun LiveHubScreen(
                             }
                             Text(
                                 text = hintText,
-                                color = TextSecondary,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Medium,
                                 modifier = Modifier
@@ -495,6 +598,177 @@ fun LiveHubScreen(
                             }
                         }
                     }
+
+                    if (hasMoreRemoteChannels || isLoadingMoreChannels) {
+                        item(key = "live_channels_load_more") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                                    .height(48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                                    .clickable(enabled = !isLoadingMoreChannels) {
+                                        viewModel.loadMoreRemoteChannels()
+                                    }
+                                    .testTag("load_more_channels_button"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (isLoadingMoreChannels) {
+                                    CircularProgressIndicator(
+                                        color = MaterialTheme.colorScheme.primary,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                } else {
+                                    Text(
+                                        text = "Load More Channels",
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (showFilterSheet) {
+            val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            var draftCategory by remember(selectedChannelCategory) { mutableStateOf(selectedChannelCategory) }
+            var draftRegion by remember(selectedCountryRegion) { mutableStateOf(selectedCountryRegion) }
+            var draftLanguage by remember(selectedLanguageFilter) { mutableStateOf(selectedLanguageFilter) }
+
+            ModalBottomSheet(
+                onDismissRequest = { showFilterSheet = false },
+                sheetState = sheetState,
+                containerColor = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.testTag("live_filter_sheet")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
+                        .padding(bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = strings.filterTitle,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        IconButton(
+                            onClick = { showFilterSheet = false },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Close",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    // Sports Section
+                    FilterGroupSection(
+                        title = strings.filterSports,
+                        options = FILTER_SPORT_OPTIONS,
+                        selectedOption = draftCategory,
+                        tagPrefix = "filter_sport_",
+                        onSelect = { option ->
+                            draftCategory = if (draftCategory.equals(option, ignoreCase = true)) "All" else option
+                        }
+                    )
+
+                    // Region Section
+                    FilterGroupSection(
+                        title = strings.filterRegion,
+                        options = FILTER_REGION_OPTIONS,
+                        selectedOption = draftRegion,
+                        tagPrefix = "filter_region_",
+                        onSelect = { option ->
+                            draftRegion = if (draftRegion.equals(option, ignoreCase = true)) "All Regions" else option
+                        }
+                    )
+
+                    // Languages Section
+                    FilterGroupSection(
+                        title = strings.filterLanguages,
+                        options = FILTER_LANGUAGE_OPTIONS,
+                        selectedOption = draftLanguage,
+                        tagPrefix = "filter_language_",
+                        onSelect = { option ->
+                            draftLanguage = if (draftLanguage.equals(option, ignoreCase = true)) "All Languages" else option
+                        }
+                    )
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                draftCategory = "All"
+                                draftRegion = "All Regions"
+                                draftLanguage = "All Languages"
+                                viewModel.resetChannelFilters()
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("live_filter_reset")
+                        ) {
+                            Text(
+                                text = strings.filterReset,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                viewModel.applyChannelFilters(
+                                    category = draftCategory,
+                                    region = draftRegion,
+                                    language = draftLanguage
+                                )
+                                if (selectedTab == LiveSectionTab.LIVE_MATCHES &&
+                                    (!draftCategory.equals("All", true) ||
+                                        !draftRegion.equals("All Regions", true) ||
+                                        !draftLanguage.equals("All Languages", true))
+                                ) {
+                                    viewModel.selectTab(LiveSectionTab.ALL_CHANNELS)
+                                }
+                                showFilterSheet = false
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("live_filter_apply")
+                        ) {
+                            Text(
+                                text = strings.filterApply,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -509,6 +783,62 @@ fun LiveHubScreen(
                 onPlayMirror = { src -> viewModel.playVerifiedMirrorUrl(inspected, src) },
                 onDismiss = { viewModel.dismissChannelInspection() }
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FilterGroupSection(
+    title: String,
+    options: List<String>,
+    selectedOption: String,
+    tagPrefix: String,
+    onSelect: (String) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = title,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 0.5.sp
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            options.forEach { option ->
+                val selected = selectedOption.equals(option, ignoreCase = true)
+                FilterChip(
+                    selected = selected,
+                    onClick = { onSelect(option) },
+                    label = {
+                        Text(
+                            text = option,
+                            fontSize = 12.5.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                        )
+                    },
+                    leadingIcon = if (selected) {
+                        {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    } else null,
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primary,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                        selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary,
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        labelColor = MaterialTheme.colorScheme.onSurface
+                    ),
+                    modifier = Modifier.testTag("$tagPrefix${option.lowercase().replace(' ', '_')}")
+                )
+            }
         }
     }
 }

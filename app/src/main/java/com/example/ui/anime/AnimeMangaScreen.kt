@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -47,10 +48,6 @@ import androidx.compose.ui.unit.sp
 import com.example.data.model.MediaItem
 import com.example.data.model.MediaType
 import com.example.ui.home.RealMoviePosterCard
-import com.example.ui.theme.BlackBackground
-import com.example.ui.theme.SurfaceCard
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
 
 private data class AnimeShelf(
     val id: String,
@@ -66,19 +63,20 @@ fun AnimeMangaScreen(
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var readingMode by remember { mutableStateOf("Vertical Webtoon") }
+    val colorScheme = MaterialTheme.colorScheme
 
     val shelves = remember(animeList) { buildAnimeShelves(animeList) }
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(BlackBackground)
+            .background(colorScheme.background)
             .statusBarsPadding()
             .testTag("anime_screen")
     ) {
         Text(
             text = "Anime & Manga",
-            color = TextPrimary,
+            color = colorScheme.onBackground,
             fontSize = 28.sp,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 10.dp)
@@ -89,7 +87,7 @@ fun AnimeMangaScreen(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(SurfaceCard)
+                .background(colorScheme.surfaceVariant)
                 .padding(4.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -105,14 +103,14 @@ fun AnimeMangaScreen(
                             scaleY = scale
                         }
                         .clip(RoundedCornerShape(9.dp))
-                        .background(if (isSelected) Color.White else Color.Transparent)
+                        .background(if (isSelected) colorScheme.primary else Color.Transparent)
                         .clickable { selectedTab = idx }
                         .padding(vertical = 10.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = label,
-                        color = if (isSelected) Color.Black else TextSecondary,
+                        color = if (isSelected) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
                         fontSize = 13.sp,
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                     )
@@ -135,20 +133,20 @@ fun AnimeMangaScreen(
                         Icon(
                             imageVector = Icons.Default.Movie,
                             contentDescription = null,
-                            tint = Color.White,
+                            tint = colorScheme.onBackground,
                             modifier = Modifier.size(40.dp)
                         )
                         Spacer(modifier = Modifier.height(12.dp))
                         Text(
                             text = "No Anime Catalogs Loaded",
-                            color = Color.White,
+                            color = colorScheme.onBackground,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Enable an Anime Beyond add-on (such as Anime Kitsu) in Add-ons to browse real anime catalogs.",
-                            color = TextSecondary,
+                            text = "Enable an Anime Beyond add-on in Add-ons to browse anime catalogs.",
+                            color = colorScheme.onSurfaceVariant,
                             fontSize = 13.sp,
                             textAlign = TextAlign.Center
                         )
@@ -173,7 +171,7 @@ fun AnimeMangaScreen(
                             ) {
                                 Text(
                                     text = shelf.title,
-                                    color = Color.White,
+                                    color = colorScheme.onBackground,
                                     fontSize = 18.sp,
                                     fontWeight = FontWeight.Bold,
                                     letterSpacing = (-0.2).sp
@@ -181,12 +179,12 @@ fun AnimeMangaScreen(
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(6.dp))
-                                        .background(Color(0xFF1E1E24))
+                                        .background(colorScheme.surfaceVariant)
                                         .padding(horizontal = 8.dp, vertical = 3.dp)
                                 ) {
                                     Text(
                                         text = "${shelf.items.size}",
-                                        color = Color(0xFFA1A1AA),
+                                        color = colorScheme.onSurfaceVariant,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.SemiBold
                                     )
@@ -221,14 +219,14 @@ fun AnimeMangaScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
-                        .background(SurfaceCard)
+                        .background(colorScheme.surfaceVariant)
                         .padding(12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = "Reading Mode: $readingMode",
-                        color = Color.White,
+                        color = colorScheme.onSurface,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Medium
                     )
@@ -237,52 +235,12 @@ fun AnimeMangaScreen(
                             readingMode = if (readingMode == "Vertical Webtoon") "RTL Manga" else "Vertical Webtoon"
                         },
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = Color.White,
-                            contentColor = Color.Black
+                            containerColor = colorScheme.primary,
+                            contentColor = colorScheme.onPrimary
                         ),
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Text("Toggle Mode", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                Text(
-                    text = "MANGAYOMI EXTENSION SOURCES",
-                    color = TextSecondary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.sp
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                listOf(
-                    "MangaDex" to "14,500+ series · English, Spanish, French",
-                    "Webtoons Official" to "Original vertical scroll releases",
-                    "MangaLife" to "High-quality official scans"
-                ).forEach { (source, desc) ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 6.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(SurfaceCard)
-                            .padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.AutoStories,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column {
-                            Text(text = source, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                            Text(text = desc, color = TextSecondary, fontSize = 12.sp)
-                        }
                     }
                 }
             }

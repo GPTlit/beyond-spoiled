@@ -41,13 +41,29 @@ object LiveChannelDirectoryFilter {
 
     fun matchesLanguage(channel: LiveChannel, selectedLanguage: String): Boolean {
         if (selectedLanguage.isBlank() || selectedLanguage.equals("All Languages", ignoreCase = true)) return true
-        if (selectedLanguage.equals("Arabic", ignoreCase = true)) {
-            return channel.isArabic ||
-                channel.languageCode.equals("ara", ignoreCase = true) ||
-                channel.languageName.equals("Arabic", ignoreCase = true)
+        return when {
+            selectedLanguage.equals("Arabic", ignoreCase = true) ->
+                channel.isArabic ||
+                    channel.languageCode.equals("ara", ignoreCase = true) ||
+                    channel.languageCode.equals("ar", ignoreCase = true) ||
+                    channel.languageName.equals("Arabic", ignoreCase = true)
+            selectedLanguage.equals("English", ignoreCase = true) ->
+                channel.languageCode.equals("eng", ignoreCase = true) ||
+                    channel.languageCode.equals("en", ignoreCase = true) ||
+                    channel.languageName.equals("English", ignoreCase = true)
+            selectedLanguage.equals("French", ignoreCase = true) ->
+                channel.languageCode.equals("fra", ignoreCase = true) ||
+                    channel.languageCode.equals("fre", ignoreCase = true) ||
+                    channel.languageCode.equals("fr", ignoreCase = true) ||
+                    channel.languageName.equals("French", ignoreCase = true)
+            selectedLanguage.equals("Spanish", ignoreCase = true) ->
+                channel.languageCode.equals("spa", ignoreCase = true) ||
+                    channel.languageCode.equals("es", ignoreCase = true) ||
+                    channel.languageName.equals("Spanish", ignoreCase = true)
+            else ->
+                channel.languageName.equals(selectedLanguage, ignoreCase = true) ||
+                    channel.languageCode.equals(selectedLanguage, ignoreCase = true)
         }
-        return channel.languageName.equals(selectedLanguage, ignoreCase = true) ||
-            channel.languageCode.equals(selectedLanguage, ignoreCase = true)
     }
 
     fun selectDisplayedChannels(
@@ -176,16 +192,17 @@ object LiveChannelDirectoryFilter {
         if (ch.isFavorite) return -100
         if (ch.lastWatchedAtMs > 0L) return -50
         if (ch.playbackStatus == ArabicSportsCatalog.STATUS_UNAVAILABLE) return 200
-        if (ch.playbackStatus == ArabicSportsCatalog.STATUS_WORKING && ArabicSportsCatalog.isHighlightedArabicSports(ch)) return 5
-        if (ArabicSportsCatalog.isArabicBeinChannel(ch)) return 10
-        if (ArabicSportsCatalog.isHighlightedArabicSports(ch)) return 20
-        if (ArabicSportsCatalog.isFamousNonSportsChannel(ch.name, ch.tvgId, ch.category)) return 30
+        val pRank = ArabicSportsCatalog.priorityBroadcasterRank(ch)
+        if (pRank < 100) {
+            return if (ch.playbackStatus == ArabicSportsCatalog.STATUS_WORKING) pRank else pRank + 10
+        }
         val hasLogo = !ch.logoUrl.isNullOrBlank()
-        if (ch.isArabic && (ch.isFootball || ch.isSports)) return 35
-        if (ch.isFootball && hasLogo) return 40
-        if (ch.isSports && hasLogo) return 50
-        if (hasLogo) return 60
-        if (ch.isFootball || ch.isSports) return 70
-        return 90
+        if (ArabicSportsCatalog.isFamousNonSportsChannel(ch.name, ch.tvgId, ch.category)) return 105
+        if (ch.isArabic && (ch.isFootball || ch.isSports)) return 110
+        if (ch.isFootball && hasLogo) return 115
+        if (ch.isSports && hasLogo) return 120
+        if (hasLogo) return 125
+        if (ch.isFootball || ch.isSports) return 130
+        return 140
     }
 }

@@ -59,3 +59,20 @@ To run unit and Robolectric tests from the command line:
 gradle :app:testDebugUnitTest
 ```
 Or right-click the `app/src/test/java` directory in Android Studio and select **Run 'Tests in 'example''**.
+
+---
+
+## Hybrid Supabase Live TV & Football Architecture
+
+Beyond uses a hybrid off-device Supabase backend (`/supabase/`) for heavy Live TV and Football workloads while keeping playback fast, local, and battery-friendly:
+
+1. **Priority Channels Stored Locally (`<= 350`)**: `beIN SPORTS`, `Thmanyah`, `SuperSport`, `ESPN Africa`, `SSC`, `Al Kass`, `Abu Dhabi Sports`, `Dubai Sports`, `MBC1/2/3/Action/Max/Drama`, `NBC`, `Al Jazeera`, `BBC`, `CNN`, `CNBC`, `CBC`, `National Geographic`, and `Alwan Al Arabiya`.
+2. **Full ~24,000-Channel Public Directory in Supabase**: Aggregated, EPG-enriched, and health-checked off-device via Edge Functions (`sync-iptv-epg`, `check-stream-health`) and browsed inside Beyond using paginated trigram search (`search_iptv_channels`).
+3. **Shared Football Cache in Supabase**: Scheduled `sync-football` and on-demand `get-match-detail` cache fixtures, live scores, standings, lineups, events, stats, and clubs from `worldcup26.ir` (`livescoreFootball`).
+4. **Direct Playback & Encrypted Local Vault**: ExoPlayer connects directly to stream URLs (never proxied through Supabase), and personal Xtream/M3U credentials stay hardware-encrypted on-device inside `LiveCredentialVault`.
+5. **Unchanged Systems**: Movies, TV Shows, Anime, Stremio add-ons, and local torrent playback remain completely intact on-device.
+
+### Setup
+- Add `SUPABASE_URL` and `SUPABASE_ANON_KEY` in AI Studio's **Secrets** panel (mirrored in `.env.example`).
+- Apply `/supabase/migrations/202612030001_beyond_hybrid_schema.sql`, set `CRON_SECRET` in Supabase Edge Function secrets, and deploy `/supabase/functions/*`.
+

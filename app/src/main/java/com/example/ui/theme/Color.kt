@@ -15,3 +15,12 @@ val ProgressRemaining = Color(0xFF383C48)
 val ButtonDarkGray = Color(0xFF242426)
 val AvatarMediumGray = Color(0xFF48484A)
 val AccentCyan = Color(0xFF38BDF8)
+
+// Light Mode Palette
+val LightBackground = Color(0xFFF5F6F8)
+val LightSurface = Color(0xFFFFFFFF)
+val LightSurfaceCard = Color(0xFFE9ECF2)
+val LightDivider = Color(0xFFD5D9E2)
+val LightTextPrimary = Color(0xFF111318)
+val LightTextSecondary = Color(0xFF5A6070)
+val LightAccentCyan = Color(0xFF0284C7)

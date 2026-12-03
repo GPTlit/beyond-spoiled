@@ -1,0 +1,179 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default-Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    // Entity Validators
+    function isValidUserPrivateAccount(data) {
+      return data.userId is string && data.userId == request.auth.uid && data.userId.size() <= 128 &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 320)) &&
+             data.themeMode in ['DARK', 'LIGHT', 'SYSTEM'] &&
+             data.appLanguage in ['EN', 'AR', 'FR'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPublicProfile(data) {
+      return data.userId is string && data.userId == request.auth.uid && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+             data.displayNameLower is string && data.displayNameLower.size() >= 1 && data.displayNameLower.size() <= 60 &&
+             data.handle is string && data.handle.size() >= 2 && data.handle.size() <= 32 &&
+             data.handleLower is string && data.handleLower.size() >= 2 && data.handleLower.size() <= 32 &&
+             (!('bio' in data) || (data.bio is string && data.bio.size() <= 240)) &&
+             (!('avatarUri' in data) || (data.avatarUri is string && data.avatarUri.size() <= 1024)) &&
+             data.discoverable is bool &&
+             data.favoriteCompetitions is list &&
+             data.favoriteCompetitions.size() <= 30 &&
+             (data.favoriteCompetitions.size() == 0 || data.favoriteCompetitions[0] is string) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPublicLibraryEntry(data, userId) {
+      return data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId &&
+             data.mediaId is string && data.mediaId.size() >= 1 && data.mediaId.size() <= 160 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+             (!('posterUrl' in data) || (data.posterUrl is string && data.posterUrl.size() <= 1024)) &&
+             data.mediaType in ['MOVIE', 'TV_SHOW', 'ANIME'] &&
+             data.favorite is bool &&
+             data.watchlist is bool &&
+             data.anticipated is bool &&
+             data.remindRelease is bool &&
+             data.discoverable is bool &&
+             (!('rating' in data) || (data.rating is number && data.rating >= 0 && data.rating <= 10)) &&
+             (!('comment' in data) || (data.comment is string && data.comment.size() <= 1000)) &&
+             (!('year' in data) || (data.year is string && data.year.size() <= 32)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // 1. Private User Account (Owner-only PII & settings)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if isOwner(userId);
+
+      allow create: if isValidId(userId) &&
+                       isOwner(userId) &&
+                       incoming().keys().hasAll(['userId', 'themeMode', 'appLanguage', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'email', 'themeMode', 'appLanguage', 'createdAt', 'updatedAt']) &&
+                       isValidUserPrivateAccount(incoming());
+
+      allow update: if isValidId(userId) &&
+                       isOwner(userId) &&
+                       isValidUserPrivateAccount(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().keys().hasOnly(['userId', 'email', 'themeMode', 'appLanguage', 'createdAt', 'updatedAt']) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['email', 'themeMode', 'appLanguage', 'updatedAt']);
+
+      allow delete: if isValidId(userId) && isOwner(userId);
+    }
+
+    // 2. Public Profiles (Searchable non-PII profile + library subcollection)
+    match /public_profiles/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && (isOwner(userId) || existing().discoverable == true);
+      allow list: if isSignedIn() && resource.data.discoverable == true && request.query.limit <= 30;
+
+      allow create: if isValidId(userId) &&
+                       isOwner(userId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'displayName', 'displayNameLower', 'handle', 'handleLower',
+                         'discoverable', 'favoriteCompetitions', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'displayName', 'displayNameLower', 'handle', 'handleLower',
+                         'bio', 'avatarUri', 'discoverable', 'favoriteCompetitions', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidPublicProfile(incoming());
+
+      allow update: if isValidId(userId) &&
+                       isOwner(userId) &&
+                       isValidPublicProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().keys().hasOnly([
+                         'userId', 'displayName', 'displayNameLower', 'handle', 'handleLower',
+                         'bio', 'avatarUri', 'discoverable', 'favoriteCompetitions', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'displayName', 'displayNameLower', 'handle', 'handleLower',
+                         'bio', 'avatarUri', 'discoverable', 'favoriteCompetitions', 'updatedAt'
+                       ]);
+
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      match /library/{itemKey} {
+        allow get: if isValidId(userId) &&
+                      isValidId(itemKey) &&
+                      isSignedIn() &&
+                      (isOwner(userId) ||
+                       get(/databases/$(database)/documents/public_profiles/$(userId)).data.discoverable == true);
+
+        allow list: if isSignedIn() &&
+                       (isOwner(userId) ||
+                        (resource.data.discoverable == true && request.query.limit <= 100));
+
+        allow create: if isValidId(userId) &&
+                         isValidId(itemKey) &&
+                         isOwner(userId) &&
+                         incoming().keys().hasAll([
+                           'ownerId', 'mediaId', 'title', 'mediaType',
+                           'favorite', 'watchlist', 'anticipated', 'remindRelease',
+                           'discoverable', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'ownerId', 'mediaId', 'title', 'posterUrl', 'mediaType',
+                           'favorite', 'watchlist', 'anticipated', 'remindRelease',
+                           'discoverable', 'rating', 'comment', 'year', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidPublicLibraryEntry(incoming(), userId);
+
+        allow update: if isValidId(userId) &&
+                         isValidId(itemKey) &&
+                         isOwner(userId) &&
+                         isValidPublicLibraryEntry(incoming(), userId) &&
+                         incoming().ownerId == existing().ownerId &&
+                         incoming().mediaId == existing().mediaId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().keys().hasOnly([
+                           'ownerId', 'mediaId', 'title', 'posterUrl', 'mediaType',
+                           'favorite', 'watchlist', 'anticipated', 'remindRelease',
+                           'discoverable', 'rating', 'comment', 'year', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'posterUrl', 'mediaType',
+                           'favorite', 'watchlist', 'anticipated', 'remindRelease',
+                           'discoverable', 'rating', 'comment', 'year', 'updatedAt'
+                         ]);
+
+        allow delete: if isValidId(userId) && isValidId(itemKey) && isOwner(userId);
+      }
+    }
+  }
+}

@@ -1,6 +1,9 @@
 package com.example.ui.downloads
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -26,19 +29,25 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material.icons.rounded.ClosedCaption
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -66,9 +75,9 @@ import coil.request.ImageRequest
 import com.example.data.download.DeviceStorageSummary
 import com.example.data.download.RealDownloadManager
 import com.example.data.local.DownloadedMediaEntity
-import com.example.ui.theme.BlackBackground
+import com.example.media.LocalMediaEntry
+import com.example.prefs.LocalAppStrings
 import com.example.ui.theme.SurfaceCard
-import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import java.io.File
 
@@ -99,14 +108,27 @@ fun DownloadsScreen(
     onResumeDownload: (DownloadedMediaEntity) -> Unit = {},
     onDeleteDownloads: (List<String>) -> Unit = { ids -> ids.forEach(onDeleteDownload) },
     onDownloadSubtitle: (DownloadedMediaEntity) -> Unit = {},
+    localMediaQueue: List<LocalMediaEntry> = emptyList(),
+    onImportLocalMedia: (List<Uri>) -> Unit = {},
+    onPlayLocalMedia: (LocalMediaEntry) -> Unit = {},
+    onRemoveLocalMedia: (String) -> Unit = {},
     // Preserved optional compatibility parameters (no cache UI shown)
     cacheSizeBytes: Long = 0L,
     onClearCache: () -> Unit = {}
 ) {
-    val context = LocalContext.current
+    val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalAppStrings.current
     var openShowKey by remember { mutableStateOf<String?>(null) }
     var openSeasonNumber by remember { mutableStateOf<Int?>(null) }
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+    val mediaPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            onImportLocalMedia(uris)
+        }
+    }
 
     val groupedRoot = remember(downloadItems) {
         val showBuckets = linkedMapOf<String, MutableList<DownloadedMediaEntity>>()
@@ -179,7 +201,7 @@ fun DownloadsScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(BlackBackground)
+            .background(colorScheme.background)
             .statusBarsPadding()
             .padding(horizontal = 16.dp, vertical = 12.dp)
             .testTag("downloads_screen")
@@ -190,7 +212,7 @@ fun DownloadsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xFF1D1D23))
+                    .background(colorScheme.surfaceVariant)
                     .padding(horizontal = 12.dp, vertical = 8.dp)
                     .testTag("selection_action_bar"),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -201,11 +223,11 @@ fun DownloadsScreen(
                         onClick = { selectedIds = emptySet() },
                         modifier = Modifier.testTag("selection_cancel_button")
                     ) {
-                        Icon(Icons.Default.Close, contentDescription = "Cancel selection", tint = Color.White)
+                        Icon(Icons.Default.Close, contentDescription = "Cancel selection", tint = colorScheme.onSurface)
                     }
                     Text(
                         text = "${selectedIds.size} selected",
-                        color = Color.White,
+                        color = colorScheme.onSurface,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -255,14 +277,14 @@ fun DownloadsScreen(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back",
-                        tint = Color.White
+                        contentDescription = strings.backLabel,
+                        tint = colorScheme.onBackground
                     )
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = activeShowFolder.title,
-                        color = Color.White,
+                        color = colorScheme.onBackground,
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
@@ -271,13 +293,13 @@ fun DownloadsScreen(
                     if (openSeasonNumber != null) {
                         Text(
                             text = "Season $openSeasonNumber · ${episodesInSeason.size} episodes",
-                            color = TextSecondary,
+                            color = colorScheme.onSurfaceVariant,
                             fontSize = 12.sp
                         )
                     } else {
                         Text(
                             text = "${seasonsInShow.size} season${if (seasonsInShow.size == 1) "" else "s"} · ${activeShowFolder.items.size} episodes",
-                            color = TextSecondary,
+                            color = colorScheme.onSurfaceVariant,
                             fontSize = 12.sp
                         )
                     }
@@ -285,8 +307,8 @@ fun DownloadsScreen(
             }
         } else {
             Text(
-                text = "Downloads",
-                color = TextPrimary,
+                text = strings.navDownloads,
+                color = colorScheme.onBackground,
                 fontSize = 28.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(bottom = 10.dp)
@@ -300,9 +322,29 @@ fun DownloadsScreen(
             beyondBytes = totalBeyondBytes
         )
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
-        if (downloadItems.isEmpty()) {
+        // Zero-Permission Device Media Import Button
+        Button(
+            onClick = { mediaPickerLauncher.launch(arrayOf("video/*", "audio/*")) },
+            colors = ButtonDefaults.buttonColors(
+                containerColor = colorScheme.surfaceVariant,
+                contentColor = colorScheme.onSurface
+            ),
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(42.dp)
+                .testTag("downloads_import_local_media_button")
+        ) {
+            Icon(Icons.Default.VideoFile, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(strings.importDeviceMedia, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        if (downloadItems.isEmpty() && localMediaQueue.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -319,27 +361,27 @@ fun DownloadsScreen(
                         modifier = Modifier
                             .size(68.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFF1C1C1E)),
+                            .background(colorScheme.surfaceVariant),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Default.CloudDownload,
                             contentDescription = null,
-                            tint = Color.White,
+                            tint = colorScheme.onSurface,
                             modifier = Modifier.size(34.dp)
                         )
                     }
                     Spacer(modifier = Modifier.height(14.dp))
                     Text(
                         text = "No Downloads Yet",
-                        color = Color.White,
+                        color = colorScheme.onBackground,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "Download movies or full seasons to watch offline and save directly to Movies/Beyond.",
-                        color = TextSecondary,
+                        text = "Download movies or seasons for offline playback, or import audio/video files from your phone above.",
+                        color = colorScheme.onSurfaceVariant,
                         fontSize = 13.sp,
                         lineHeight = 18.sp,
                         textAlign = TextAlign.Center
@@ -354,6 +396,60 @@ fun DownloadsScreen(
                 contentPadding = PaddingValues(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                if (localMediaQueue.isNotEmpty() && activeShowFolder == null) {
+                    item(key = "local_media_queue_header") {
+                        Text(
+                            text = strings.openDeviceMediaQueue.uppercase(),
+                            color = colorScheme.onSurfaceVariant,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.8.sp,
+                            modifier = Modifier.testTag("downloads_local_media_section")
+                        )
+                    }
+                    items(localMediaQueue, key = { "local_${it.id}" }) { entry ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(colorScheme.surfaceVariant)
+                                .clickable { onPlayLocalMedia(entry) }
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                .testTag("local_media_item_${entry.id}"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = if (entry.isAudio) Icons.Default.AudioFile else Icons.Default.VideoFile,
+                                contentDescription = null,
+                                tint = BeyondDownloadColor,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = entry.title,
+                                    color = colorScheme.onSurface,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = if (entry.isAudio) "Device Audio" else "Device Video",
+                                    color = colorScheme.onSurfaceVariant,
+                                    fontSize = 11.5.sp
+                                )
+                            }
+                            IconButton(onClick = { onPlayLocalMedia(entry) }) {
+                                Icon(Icons.Default.PlayArrow, contentDescription = "Play", tint = colorScheme.onSurface)
+                            }
+                            IconButton(onClick = { onRemoveLocalMedia(entry.id) }) {
+                                Icon(Icons.Default.DeleteOutline, contentDescription = "Remove", tint = colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+
                 when {
                     activeShowFolder != null && openSeasonNumber != null -> {
                         items(episodesInSeason, key = { it.id }) { ep ->
@@ -425,7 +521,6 @@ fun DownloadsScreen(
                                         selectedIds = if (allSelected) selectedIds - showIds.toSet() else selectedIds + showIds.toSet()
                                     } else {
                                         openShowKey = show.key
-                                        // Only create intermediate season folders when >= 2 seasons are downloaded
                                         openSeasonNumber = if (seasonCount <= 1) distinctSeasons.firstOrNull() ?: 1 else null
                                     }
                                 },

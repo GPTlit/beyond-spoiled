@@ -198,7 +198,7 @@ fun CompetitionOverviewSheet(
                         item {
                             EmptySectionNote(
                                 bundle.availabilityNote
-                                    ?: "League-wide top scorers are not exposed by livescoreFootball."
+                                    ?: "Top scorers are not available for this competition."
                             )
                         }
                     } else {
@@ -218,7 +218,7 @@ fun CompetitionOverviewSheet(
                         item {
                             EmptySectionNote(
                                 bundle.availabilityNote
-                                    ?: "League-wide assist leaderboards are not exposed by livescoreFootball."
+                                    ?: "Assist leaderboards are not available for this competition."
                             )
                         }
                     } else {
@@ -486,7 +486,7 @@ fun ClubOverviewSheet(
 
                     if (groupedSquad.isEmpty()) {
                         item {
-                            EmptySectionNote("Official club squad roster will load once available from livescoreFootball club data.")
+                            EmptySectionNote("Official club squad roster will load once available.")
                         }
                     } else {
                         groupedSquad.forEach { (posGroup, players) ->

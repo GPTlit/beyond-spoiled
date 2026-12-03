@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -43,10 +44,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.ui.theme.DarkCharcoalNav
-import com.example.ui.theme.DarkDivider
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
+import com.example.prefs.LocalAppStrings
 import kotlin.math.roundToInt
 
 @Composable
@@ -56,6 +54,8 @@ fun BeyondBottomNavigation(
     modifier: Modifier = Modifier,
     pagerPosition: Float? = null
 ) {
+    val strings = LocalAppStrings.current
+    val colorScheme = MaterialTheme.colorScheme
     val activeIndex = when (currentRoute) {
         Screen.Home.route -> 0
         Screen.Movies.route -> 1
@@ -77,12 +77,12 @@ fun BeyondBottomNavigation(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(DarkCharcoalNav)
+            .background(colorScheme.surface)
             .navigationBarsPadding()
     ) {
         HorizontalDivider(
             thickness = 0.8.dp,
-            color = DarkDivider
+            color = colorScheme.outline
         )
 
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
@@ -90,7 +90,7 @@ fun BeyondBottomNavigation(
             val pillWidth = 28.dp
             val pillCenterOffset = (slotWidth - pillWidth) / 2f
 
-            // Sliding white top pill indicator synced with swipe / selection
+            // Sliding top pill indicator synced with swipe / selection
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -106,7 +106,7 @@ fun BeyondBottomNavigation(
                         .width(pillWidth)
                         .height(2.5.dp)
                         .clip(RoundedCornerShape(bottomStart = 3.dp, bottomEnd = 3.dp))
-                        .background(TextPrimary)
+                        .background(colorScheme.primary)
                 )
             }
 
@@ -120,7 +120,7 @@ fun BeyondBottomNavigation(
                 // 1. Home
                 NavItem(
                     iconRes = R.drawable.ic_nav_home,
-                    label = "Home",
+                    label = strings.navHome,
                     isSelected = currentRoute == Screen.Home.route,
                     onClick = { onNavigate(Screen.Home) },
                     testTag = "nav_home",
@@ -130,17 +130,17 @@ fun BeyondBottomNavigation(
                 // 2. Movies
                 NavItem(
                     iconRes = R.drawable.ic_nav_movies,
-                    label = "Movies",
+                    label = strings.navMovies,
                     isSelected = currentRoute == Screen.Movies.route,
                     onClick = { onNavigate(Screen.Movies) },
                     testTag = "nav_movies",
                     modifier = Modifier.weight(1f)
                 )
 
-                // 3. LIVE (Dead-center equal slot, identical white/gray selection styling)
+                // 3. LIVE
                 VectorNavItem(
                     icon = Icons.Rounded.LiveTv,
-                    label = "LIVE",
+                    label = strings.navLive,
                     isSelected = currentRoute == Screen.Live.route,
                     onClick = { onNavigate(Screen.Live) },
                     testTag = "nav_live",
@@ -150,17 +150,17 @@ fun BeyondBottomNavigation(
                 // 4. Anime
                 NavItem(
                     iconRes = R.drawable.ic_nav_anime,
-                    label = "Anime",
+                    label = strings.navAnime,
                     isSelected = currentRoute == Screen.Anime.route,
                     onClick = { onNavigate(Screen.Anime) },
                     testTag = "nav_anime",
                     modifier = Modifier.weight(1f)
                 )
 
-                // 5. Downloads (right corner)
+                // 5. Downloads
                 NavItem(
                     iconRes = R.drawable.ic_nav_downloads,
-                    label = "Downloads",
+                    label = strings.navDownloads,
                     isSelected = currentRoute == Screen.Downloads.route,
                     onClick = { onNavigate(Screen.Downloads) },
                     testTag = "nav_downloads",
@@ -180,8 +180,9 @@ private fun NavItem(
     testTag: String,
     modifier: Modifier = Modifier
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     val contentColor by animateColorAsState(
-        targetValue = if (isSelected) TextPrimary else TextSecondary,
+        targetValue = if (isSelected) colorScheme.onSurface else colorScheme.onSurfaceVariant,
         animationSpec = tween(durationMillis = 180),
         label = "nav_color_$testTag"
     )
@@ -244,8 +245,9 @@ private fun VectorNavItem(
     testTag: String,
     modifier: Modifier = Modifier
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     val contentColor by animateColorAsState(
-        targetValue = if (isSelected) TextPrimary else TextSecondary,
+        targetValue = if (isSelected) colorScheme.onSurface else colorScheme.onSurfaceVariant,
         animationSpec = tween(durationMillis = 180),
         label = "nav_color_$testTag"
     )

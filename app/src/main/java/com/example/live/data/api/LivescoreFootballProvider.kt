@@ -819,10 +819,15 @@ class LivescoreFootballProvider(
 
         val metaObj = root.optJSONObject("meta")
         val lastSyncedAt = metaObj?.optString("lastSyncedAt")?.takeIf { it.isNotBlank() }
-        val topScorersNote = metaObj?.optJSONObject("dataAvailability")
+        val topScorersObj = metaObj?.optJSONObject("dataAvailability")
             ?.optJSONObject("leagueTopScorers")
-            ?.optString("reason")
+        val topScorersNote = topScorersObj?.optString("reason")
             ?.takeIf { it.isNotBlank() }
+            ?: if (topScorersObj != null && topScorersObj.has("available") && !topScorersObj.optBoolean("available", true)) {
+                "League-wide top scorers are not exposed by livescoreFootball."
+            } else {
+                null
+            }
 
         // Team stats
         val boxscore = root.optJSONObject("boxscore")
@@ -928,11 +933,44 @@ class LivescoreFootballProvider(
             }
         }
 
+        val rosterPlayers = buildList {
+            homeLineup?.let {
+                addAll(it.starters)
+                addAll(it.subbedInPlayers)
+                addAll(it.benchPlayers)
+            }
+            awayLineup?.let {
+                addAll(it.starters)
+                addAll(it.subbedInPlayers)
+                addAll(it.benchPlayers)
+            }
+        }
+        val playerPhotoById = HashMap<String, String>()
+        val playerPhotoByName = HashMap<String, String>()
+        val playerNatById = HashMap<String, String>()
+        val playerNatByName = HashMap<String, String>()
+        rosterPlayers.forEach { p ->
+            p.photoUrl?.takeIf { it.startsWith("http") }?.let { url ->
+                if (p.id.isNotBlank()) playerPhotoById[p.id] = url
+                val norm = normalizeSimpleName(p.name)
+                if (norm.isNotBlank()) playerPhotoByName[norm] = url
+            }
+            p.nationality?.takeIf { it.isNotBlank() }?.let { nat ->
+                if (p.id.isNotBlank()) playerNatById[p.id] = nat
+                val norm = normalizeSimpleName(p.name)
+                if (norm.isNotBlank()) playerNatByName[norm] = nat
+            }
+        }
+
         // Key Events + Plays Timeline (Goals + Cards + Substitutions)
         val events = mergeTimelineEvents(
             keyEventsArr = root.optJSONArray("keyEvents"),
             plays = plays,
-            match = match
+            match = match,
+            playerPhotoById = playerPhotoById,
+            playerPhotoByName = playerPhotoByName,
+            playerNatById = playerNatById,
+            playerNatByName = playerNatByName
         )
 
         // Live Commentary
@@ -1256,7 +1294,11 @@ class LivescoreFootballProvider(
     private fun mergeTimelineEvents(
         keyEventsArr: JSONArray?,
         plays: List<LivescorePlaySignal>,
-        match: FootballMatch
+        match: FootballMatch,
+        playerPhotoById: Map<String, String> = emptyMap(),
+        playerPhotoByName: Map<String, String> = emptyMap(),
+        playerNatById: Map<String, String> = emptyMap(),
+        playerNatByName: Map<String, String> = emptyMap()
     ): List<MatchTimelineEvent> {
         val merged = mutableListOf<MatchTimelineEvent>()
         val seenKeys = HashSet<String>()
@@ -1294,8 +1336,16 @@ class LivescoreFootballProvider(
                 val pId = primaryAthlete?.optString("id")?.takeIf { it.isNotBlank() }
                 val pName = primaryAthlete?.optString("displayName")?.ifBlank { primaryAthlete.optString("shortName") }
                 val pPhoto = primaryAthlete?.optJSONObject("headshot")?.optString("href")?.takeIf { it.startsWith("http") }
+                    ?: pId?.let { playerPhotoById[it] }
+                    ?: pName?.let { playerPhotoByName[normalizeSimpleName(it)] }
+                val pNat = primaryAthlete?.optString("citizenship")?.takeIf { it.isNotBlank() }
+                    ?: pId?.let { playerNatById[it] }
+                    ?: pName?.let { playerNatByName[normalizeSimpleName(it)] }
                 val aId = secondaryAthlete?.optString("id")?.takeIf { it.isNotBlank() }
                 val aName = secondaryAthlete?.optString("displayName")?.ifBlank { secondaryAthlete.optString("shortName") }
+                val aPhoto = secondaryAthlete?.optJSONObject("headshot")?.optString("href")?.takeIf { it.startsWith("http") }
+                    ?: aId?.let { playerPhotoById[it] }
+                    ?: aName?.let { playerPhotoByName[normalizeSimpleName(it)] }
 
                 val title = when (eventType) {
                     MatchEventType.GOAL -> buildString {
@@ -1324,8 +1374,10 @@ class LivescoreFootballProvider(
                             playerId = pId,
                             playerName = pName,
                             playerPhotoUrl = pPhoto,
+                            playerNationality = pNat,
                             assistPlayerId = aId,
-                            assistPlayerName = aName
+                            assistPlayerName = aName,
+                            assistPlayerPhotoUrl = aPhoto
                         )
                     )
                 }
@@ -1373,6 +1425,9 @@ class LivescoreFootballProvider(
                 MatchEventType.SUBSTITUTION -> play.playerOutName?.let { "Out: $it" }
                 else -> null
             }
+            val pPhoto = playerName?.let { playerPhotoByName[normalizeSimpleName(it)] }
+            val pNat = playerName?.let { playerNatByName[normalizeSimpleName(it)] }
+            val aPhoto = play.assistPlayerName?.let { playerPhotoByName[normalizeSimpleName(it)] }
 
             merged.add(
                 MatchTimelineEvent(
@@ -1382,7 +1437,10 @@ class LivescoreFootballProvider(
                     title = title,
                     subtitle = subtitle,
                     playerName = playerName,
-                    assistPlayerName = play.assistPlayerName
+                    playerPhotoUrl = pPhoto,
+                    playerNationality = pNat,
+                    assistPlayerName = play.assistPlayerName,
+                    assistPlayerPhotoUrl = aPhoto
                 )
             )
         }
@@ -1616,8 +1674,9 @@ class LivescoreFootballProvider(
                     cacheControlMaxAgeSeconds = maxAge
                 )
                 if (resp.code == 429) {
+                    val limitLabel = rateLimit.limit?.let { "$it req limit" } ?: "rate limit"
                     return FootballApiResult.Error(
-                        message = "Football API rate limit reached (120 req/min). Retrying shortly.",
+                        message = "livescoreFootball API $limitLabel reached. Retrying shortly.",
                         isRateLimited = true,
                         retryAfterSeconds = retryAfter ?: 15L
                     )

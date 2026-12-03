@@ -80,11 +80,16 @@ import androidx.compose.ui.unit.sp
 import androidx.media3.common.C
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.compose.ui.text.style.TextAlign
 import com.example.data.stremio.model.StremioStream
 import com.example.data.stremio.model.StremioSubtitle
 import com.example.data.torrent.CachedSegment
+import com.example.prefs.LocalAppStrings
 import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 private const val SUBTITLE_PREFS_NAME = "beyond_subtitle_prefs"
 private const val KEY_STROKE = "stroke_enabled"
@@ -847,19 +852,44 @@ fun BeyondCircularLoader(
     diameter: Dp = 104.dp,
     fontSizeSp: Float = 16f
 ) {
-    val transition = androidx.compose.animation.core.rememberInfiniteTransition(
+    val strings = LocalAppStrings.current
+    val transition = rememberInfiniteTransition(
         label = "beyond_circular_ring"
     )
     val rotation by transition.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
-        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
-            animation = androidx.compose.animation.core.tween(
+        animationSpec = infiniteRepeatable(
+            animation = tween(
                 durationMillis = 1050,
-                easing = androidx.compose.animation.core.LinearEasing
+                easing = LinearEasing
             )
         ),
         label = "circular_rotation"
+    )
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(
+                durationMillis = 1800,
+                easing = LinearEasing
+            ),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "beyond_text_orbit_phase"
+    )
+    val glowAlpha by transition.animateFloat(
+        initialValue = 0.70f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(
+                durationMillis = 900,
+                easing = LinearEasing
+            ),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "beyond_text_glow_alpha"
     )
 
     Box(
@@ -868,10 +898,10 @@ fun BeyondCircularLoader(
             .testTag("beyond_circular_loader"),
         contentAlignment = Alignment.Center
     ) {
-        androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
             val strokePx = (size.minDimension * 0.055f).coerceIn(2.5.dp.toPx(), 4.5.dp.toPx())
             val inset = strokePx / 2f
-            val arcSize = androidx.compose.ui.geometry.Size(
+            val arcSize = Size(
                 size.width - strokePx,
                 size.height - strokePx
             )
@@ -880,11 +910,11 @@ fun BeyondCircularLoader(
                 startAngle = 0f,
                 sweepAngle = 360f,
                 useCenter = false,
-                topLeft = androidx.compose.ui.geometry.Offset(inset, inset),
+                topLeft = Offset(inset, inset),
                 size = arcSize,
-                style = androidx.compose.ui.graphics.drawscope.Stroke(
+                style = Stroke(
                     width = strokePx,
-                    cap = androidx.compose.ui.graphics.StrokeCap.Round
+                    cap = StrokeCap.Round
                 )
             )
             drawArc(
@@ -892,21 +922,44 @@ fun BeyondCircularLoader(
                 startAngle = rotation,
                 sweepAngle = 105f,
                 useCenter = false,
-                topLeft = androidx.compose.ui.geometry.Offset(inset, inset),
+                topLeft = Offset(inset, inset),
                 size = arcSize,
-                style = androidx.compose.ui.graphics.drawscope.Stroke(
+                style = Stroke(
                     width = strokePx,
-                    cap = androidx.compose.ui.graphics.StrokeCap.Round
+                    cap = StrokeCap.Round
                 )
             )
         }
-        Text(
-            text = "Beyond",
-            color = Color.White.copy(alpha = 0.90f),
-            fontSize = fontSizeSp.sp,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = 0.6.sp
-        )
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text(
+                text = "beyond",
+                color = Color.White.copy(alpha = glowAlpha),
+                fontSize = fontSizeSp.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.7.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .graphicsLayer {
+                        translationX = sin(phase) * (diameter.toPx() * 0.045f)
+                        translationY = cos(phase * 2f) * (diameter.toPx() * 0.025f)
+                    }
+                    .testTag("player_loader_beyond_text")
+            )
+            Spacer(modifier = Modifier.height(if (diameter >= 80.dp) 3.dp else 1.dp))
+            Text(
+                text = strings.playerLowCapacity,
+                color = Color.White.copy(alpha = 0.72f),
+                fontSize = (fontSizeSp * 0.56f).coerceAtLeast(6.5f).sp,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = 0.4.sp,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                modifier = Modifier.testTag("player_loader_low_capacity_text")
+            )
+        }
     }
 }
 

@@ -1,7 +1,16 @@
 package com.example.ui.profile
 
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
+import android.net.Uri
+import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,37 +21,51 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import android.appwidget.AppWidgetManager
-import android.content.ComponentName
-import android.os.Build
-import android.widget.Toast
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
-import androidx.compose.material.icons.filled.AutoStories
+import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Extension
-import androidx.compose.material.icons.filled.FolderSpecial
-import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.TravelExplore
+import androidx.compose.material.icons.filled.Gavel
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.PersonSearch
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PrivacyTip
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material.icons.filled.Widgets
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -50,6 +73,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,19 +84,37 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import com.example.widget.BeyondAppWidgetProvider
 import com.example.data.model.MediaItem
-import com.example.ui.theme.AvatarMediumGray
-import com.example.ui.theme.BlackBackground
-import com.example.ui.theme.SurfaceCard
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
+import com.example.data.model.MediaType
+import com.example.live.data.models.CompetitionCategory
+import com.example.media.LocalMediaEntry
+import com.example.prefs.AppLanguage
+import com.example.prefs.LocalAppStrings
+import com.example.prefs.ThemeMode
+import com.example.social.PublicLibraryItemDoc
+import com.example.social.PublicProfileDoc
+import com.example.social.SocialUiState
+import com.example.social.UserPublicBundle
+import com.example.widget.BeyondAppWidgetProvider
 import com.google.firebase.auth.FirebaseUser
+import java.util.Locale
 
+private enum class ProfileLibraryTab {
+    FAVORITES,
+    MOVIES,
+    SHOWS,
+    ANIME,
+    ANTICIPATION,
+    RATINGS,
+    TOURNAMENTS
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProfileScreen(
     currentUser: FirebaseUser? = null,
@@ -81,26 +123,72 @@ fun ProfileScreen(
     onSignInClick: () -> Unit = {},
     onSignOutClick: () -> Unit = {},
     onBookmarkClick: (MediaItem) -> Unit = {},
-    onOpenFmhy: () -> Unit,
-    onOpenAddons: () -> Unit = {}
+    @Suppress("UNUSED_PARAMETER") onOpenFmhy: () -> Unit = {},
+    onOpenAddons: () -> Unit = {},
+    ownProfileState: SocialUiState<PublicProfileDoc?> = SocialUiState.Idle,
+    ownLibraryState: SocialUiState<List<PublicLibraryItemDoc>> = SocialUiState.Idle,
+    userSearchResults: SocialUiState<List<PublicProfileDoc>> = SocialUiState.Idle,
+    selectedPublicUser: SocialUiState<UserPublicBundle>? = null,
+    themeMode: ThemeMode = ThemeMode.DARK,
+    appLanguage: AppLanguage = AppLanguage.EN,
+    localMediaQueue: List<LocalMediaEntry> = emptyList(),
+    favoriteCompetitions: Set<CompetitionCategory> = emptySet(),
+    onSaveCustomProfile: (
+        displayName: String,
+        handle: String,
+        bio: String,
+        avatarUri: String?,
+        discoverable: Boolean,
+        favoriteCompetitions: List<String>
+    ) -> Unit = { _, _, _, _, _, _ -> },
+    onSearchUsers: (String) -> Unit = {},
+    onOpenPublicUser: (String) -> Unit = {},
+    onDismissPublicUser: () -> Unit = {},
+    onThemeModeChange: (ThemeMode) -> Unit = {},
+    onLanguageChange: (AppLanguage) -> Unit = {},
+    onImportLocalMedia: (List<Uri>) -> Unit = {},
+    onPlayLocalMedia: (LocalMediaEntry) -> Unit = {},
+    onRemoveLocalMedia: (String) -> Unit = {},
+    onToggleFavoriteCompetition: (CompetitionCategory) -> Unit = {}
 ) {
-    var newPipeEnabled by remember { mutableStateOf(true) }
-    var mangaYomiEnabled by remember { mutableStateOf(true) }
     val context = LocalContext.current
+    val strings = LocalAppStrings.current
+    val colorScheme = MaterialTheme.colorScheme
+
+    var selectedLibraryTab by rememberSaveable { mutableStateOf(ProfileLibraryTab.FAVORITES) }
+    var userSearchQuery by rememberSaveable { mutableStateOf("") }
+    var showEditProfileDialog by remember { mutableStateOf(false) }
+    var showPrivacyDialog by remember { mutableStateOf(false) }
+    var showCopyrightDialog by remember { mutableStateOf(false) }
+
+    val ownProfile = (ownProfileState as? SocialUiState.Success)?.data
+    val ownLibrary = (ownLibraryState as? SocialUiState.Success)?.data.orEmpty()
+
+    val mediaPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            onImportLocalMedia(uris)
+        }
+    }
 
     BackHandler {
-        onBack()
+        if (selectedPublicUser != null) {
+            onDismissPublicUser()
+        } else {
+            onBack()
+        }
     }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(BlackBackground)
+            .background(colorScheme.background)
             .statusBarsPadding()
             .navigationBarsPadding()
             .testTag("profile_screen")
     ) {
-        // Full-page Header with top Back Arrow
+        // Header
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -115,356 +203,1175 @@ fun ProfileScreen(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Back to main page",
-                    tint = Color.White,
+                    contentDescription = strings.backLabel,
+                    tint = colorScheme.onBackground,
                     modifier = Modifier.size(24.dp)
                 )
             }
-
             Spacer(modifier = Modifier.width(4.dp))
-
             Text(
-                text = "Profile",
-                color = TextPrimary,
+                text = strings.profileTitle,
+                color = colorScheme.onBackground,
                 fontSize = 22.sp,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f)
             )
-        }
-
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 8.dp)
-        ) {
             if (currentUser != null) {
-                Row(
+                IconButton(
+                    onClick = { showEditProfileDialog = true },
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(SurfaceCard)
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .minimumInteractiveComponentSize()
+                        .testTag("profile_edit_button")
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(56.dp)
-                            .clip(CircleShape)
-                            .background(AvatarMediumGray),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (currentUser.photoUrl != null) {
-                            AsyncImage(
-                                model = currentUser.photoUrl,
-                                contentDescription = "Profile Photo",
-                                modifier = Modifier
-                                    .size(56.dp)
-                                    .clip(CircleShape),
-                                contentScale = ContentScale.Crop
-                            )
-                        } else {
-                            val initials = currentUser.displayName
-                                ?.split(" ")
-                                ?.mapNotNull { it.firstOrNull()?.toString() }
-                                ?.take(2)
-                                ?.joinToString("")
-                                ?.ifBlank { "U" } ?: "U"
-                            Text(
-                                text = initials,
-                                color = Color.White,
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.width(14.dp))
-
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = currentUser.displayName ?: "Google User",
-                            color = TextPrimary,
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = currentUser.email ?: "Signed in with Google",
-                            color = TextSecondary,
-                            fontSize = 13.sp
-                        )
-                    }
-
-                    TextButton(
-                        onClick = onSignOutClick,
-                        modifier = Modifier.testTag("sign_out_button")
-                    ) {
-                        Text("Sign Out", color = Color(0xFFFF453A), fontSize = 13.sp)
-                    }
-                }
-            } else {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(SurfaceCard)
-                        .padding(16.dp)
-                ) {
-                    Text(
-                        text = "Sign in with your account",
-                        color = Color.White,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold
+                    Icon(
+                        imageVector = Icons.Default.Edit,
+                        contentDescription = strings.editProfile,
+                        tint = colorScheme.tertiary
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "Connect your Google account to sync add-ons, saved titles, and watch progress.",
-                        color = TextSecondary,
-                        fontSize = 13.sp,
-                        lineHeight = 18.sp
-                    )
-                    Spacer(modifier = Modifier.height(14.dp))
-                    Button(
-                        onClick = onSignInClick,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color.White,
-                            contentColor = Color.Black
-                        ),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("sign_in_with_google_button")
-                    ) {
-                        Text(
-                            text = "Continue with Google",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp
-                        )
-                    }
                 }
             }
+        }
 
-            if (bookmarks.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(22.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Default.Bookmark,
-                        contentDescription = null,
-                        tint = Color(0xFF38BDF8),
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "SAVED TO PROFILE (${bookmarks.size})",
-                        color = TextSecondary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.sp
-                    )
-                }
-                Spacer(modifier = Modifier.height(10.dp))
-                LazyRow(
-                    contentPadding = PaddingValues(end = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    items(bookmarks, key = { it.id }) { item ->
-                        Column(
-                            modifier = Modifier
-                                .width(96.dp)
-                                .clickable { onBookmarkClick(item) }
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(96.dp)
-                                    .height(140.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(SurfaceCard)
-                            ) {
-                                if (!item.posterUrl.isNullOrBlank()) {
-                                    AsyncImage(
-                                        model = item.posterUrl,
-                                        contentDescription = item.title,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
+        ) {
+            // 1. Account / Custom Social Profile Card
+            item(key = "profile_account_card") {
+                if (currentUser != null) {
+                    val displayName = ownProfile?.displayName?.takeIf { it.isNotBlank() }
+                        ?: currentUser.displayName
+                        ?: "Beyond Member"
+                    val handleLabel = ownProfile?.handle?.takeIf { it.isNotBlank() }?.let { "@$it" }
+                        ?: currentUser.email
+                        ?: "Signed in with Google"
+                    val avatarModel = ownProfile?.avatarUri?.takeIf { it.isNotBlank() }
+                        ?: currentUser.photoUrl?.toString()
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(colorScheme.surfaceVariant)
+                            .padding(16.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            ProfileAvatarCircle(
+                                name = displayName,
+                                imageModel = avatarModel,
+                                sizeDp = 60
+                            )
+                            Spacer(modifier = Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = displayName,
+                                    color = colorScheme.onSurface,
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = handleLabel,
+                                    color = colorScheme.tertiary,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val bio = ownProfile?.bio?.takeIf { it.isNotBlank() }
+                                if (bio != null) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = bio,
+                                        color = colorScheme.onSurfaceVariant,
+                                        fontSize = 12.5.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
-                            Spacer(modifier = Modifier.height(4.dp))
+                            TextButton(
+                                onClick = onSignOutClick,
+                                modifier = Modifier.testTag("sign_out_button")
+                            ) {
+                                Text(strings.signOut, color = Color(0xFFFF453A), fontSize = 13.sp)
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedButton(
+                                onClick = { showEditProfileDialog = true },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(42.dp)
+                                    .testTag("edit_profile_cta"),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(strings.editProfile, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(colorScheme.surfaceVariant)
+                            .padding(16.dp)
+                    ) {
+                        Text(
+                            text = strings.signInWithGoogle,
+                            color = colorScheme.onSurface,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = strings.signInSubtitle,
+                            color = colorScheme.onSurfaceVariant,
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp
+                        )
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Button(
+                            onClick = onSignInClick,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = colorScheme.primary,
+                                contentColor = colorScheme.onPrimary
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("sign_in_with_google_button")
+                        ) {
                             Text(
-                                text = item.title,
-                                color = Color.White,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                text = strings.signInWithGoogle,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp
                             )
                         }
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(22.dp))
+            // 2. Community Profile Search
+            item(key = "profile_community_search") {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    SectionLabel(text = strings.searchUsersHint.uppercase())
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = userSearchQuery,
+                        onValueChange = { next ->
+                            userSearchQuery = next
+                            if (next.trim().length >= 2) {
+                                onSearchUsers(next.trim())
+                            }
+                        },
+                        placeholder = { Text(strings.searchUsersHint, fontSize = 13.5.sp) },
+                        leadingIcon = {
+                            Icon(Icons.Default.PersonSearch, contentDescription = null)
+                        },
+                        trailingIcon = {
+                            if (userSearchQuery.isNotBlank()) {
+                                IconButton(onClick = { userSearchQuery = "" }) {
+                                    Icon(Icons.Default.Close, contentDescription = "Clear")
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("profile_user_search_field")
+                    )
 
-            Text(
-                text = "SUPER-APP PROVIDERS",
-                color = TextSecondary,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 1.sp
-            )
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            ProfileActionRow(
-                icon = Icons.Default.Extension,
-                title = "Beyond Add-ons Manager",
-                subtitle = "Manage Cinemeta, WebStreamr, Torrentio, Cyberflix, TMDB & more",
-                onClick = onOpenAddons,
-                modifier = Modifier.testTag("profile_addons_button")
-            )
-
-            ProfileActionRow(
-                icon = Icons.Default.Widgets,
-                title = "Add Beyond Home Widget",
-                subtitle = "Pin live matches, continue watching & downloads to Home screen",
-                onClick = {
-                    val manager = AppWidgetManager.getInstance(context)
-                    val provider = ComponentName(context, BeyondAppWidgetProvider::class.java)
-                    val pinned = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && manager.isRequestPinAppWidgetSupported) {
-                        manager.requestPinAppWidget(provider, null, null)
-                    } else {
-                        false
-                    }
-                    if (!pinned) {
-                        Toast.makeText(
-                            context,
-                            "Long-press your Home screen and choose Widgets -> Beyond",
-                            Toast.LENGTH_LONG
-                        ).show()
+                    if (userSearchQuery.trim().length >= 2) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        when (userSearchResults) {
+                            is SocialUiState.Loading -> {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(vertical = 8.dp)
+                                ) {
+                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text("Searching profiles…", color = colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                                }
+                            }
+                            is SocialUiState.Error -> {
+                                Text(
+                                    text = userSearchResults.message,
+                                    color = colorScheme.onSurfaceVariant,
+                                    fontSize = 12.5.sp,
+                                    modifier = Modifier.padding(vertical = 4.dp)
+                                )
+                            }
+                            is SocialUiState.Success -> {
+                                val results = userSearchResults.data
+                                if (results.isEmpty()) {
+                                    Text(
+                                        text = "No discoverable profiles matched \"${userSearchQuery.trim()}\".",
+                                        color = colorScheme.onSurfaceVariant,
+                                        fontSize = 12.5.sp,
+                                        modifier = Modifier.padding(vertical = 4.dp)
+                                    )
+                                } else {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        results.take(8).forEach { person ->
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(colorScheme.surfaceVariant)
+                                                    .clickable { onOpenPublicUser(person.userId) }
+                                                    .padding(12.dp)
+                                                    .testTag("public_user_result_${person.userId}"),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                ProfileAvatarCircle(
+                                                    name = person.displayName,
+                                                    imageModel = person.avatarUri,
+                                                    sizeDp = 40
+                                                )
+                                                Spacer(modifier = Modifier.width(12.dp))
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = person.displayName,
+                                                        color = colorScheme.onSurface,
+                                                        fontSize = 14.5.sp,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                    Text(
+                                                        text = "@${person.handle}",
+                                                        color = colorScheme.tertiary,
+                                                        fontSize = 12.sp
+                                                    )
+                                                }
+                                                Icon(
+                                                    imageVector = Icons.AutoMirrored.Filled.ArrowForwardIos,
+                                                    contentDescription = "Open profile",
+                                                    tint = colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            SocialUiState.Idle -> Unit
+                        }
                     }
                 }
-            )
+            }
 
-            ProfileActionRow(
-                icon = Icons.Default.Widgets,
-                title = "Add Featured Movie Widget",
-                subtitle = "Rotating movie banner & Watch Now launcher on Home screen",
-                onClick = {
-                    val manager = AppWidgetManager.getInstance(context)
-                    val provider = ComponentName(context, com.example.widget.BeyondMovieWidgetProvider::class.java)
-                    val pinned = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && manager.isRequestPinAppWidgetSupported) {
-                        manager.requestPinAppWidget(provider, null, null)
-                    } else {
-                        false
+            // 3. Personal Profile Library (Favorites, Movies, Shows, Anime, Anticipation, Ratings, Tournaments)
+            item(key = "profile_library_tabs") {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    SectionLabel(text = "PROFILE COLLECTIONS")
+                    Spacer(modifier = Modifier.height(8.dp))
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.testTag("profile_library_tab_row")
+                    ) {
+                        val tabs = listOf(
+                            ProfileLibraryTab.FAVORITES to strings.tabFavorites,
+                            ProfileLibraryTab.MOVIES to strings.tabMovies,
+                            ProfileLibraryTab.SHOWS to strings.tabShows,
+                            ProfileLibraryTab.ANIME to strings.tabAnime,
+                            ProfileLibraryTab.ANTICIPATION to strings.tabAnticipation,
+                            ProfileLibraryTab.RATINGS to strings.tabRatings,
+                            ProfileLibraryTab.TOURNAMENTS to strings.tabTournaments
+                        )
+                        items(tabs, key = { it.first.name }) { (tab, label) ->
+                            val selected = selectedLibraryTab == tab
+                            Box(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(if (selected) colorScheme.primary else colorScheme.surfaceVariant)
+                                    .clickable { selectedLibraryTab = tab }
+                                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                                    .testTag("profile_lib_tab_${tab.name.lowercase()}"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (selected) colorScheme.onPrimary else colorScheme.onSurface,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
+                        }
                     }
-                    if (!pinned) {
-                        Toast.makeText(
-                            context,
-                            "Long-press your Home screen and choose Widgets -> Beyond Featured Movie",
-                            Toast.LENGTH_LONG
-                        ).show()
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    if (selectedLibraryTab == ProfileLibraryTab.TOURNAMENTS) {
+                        val tournamentOptions = CompetitionCategory.entries.filter {
+                            it != CompetitionCategory.ALL && it != CompetitionCategory.OTHER
+                        }
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(tournamentOptions, key = { it.name }) { comp ->
+                                val starred = favoriteCompetitions.contains(comp)
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (starred) colorScheme.primary else colorScheme.surfaceVariant)
+                                        .clickable { onToggleFavoriteCompetition(comp) }
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Star,
+                                        contentDescription = null,
+                                        tint = if (starred) Color(0xFFFFD60A) else colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = comp.shortName,
+                                        color = if (starred) colorScheme.onPrimary else colorScheme.onSurface,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        val filteredItems = remember(ownLibrary, bookmarks, selectedLibraryTab) {
+                            when (selectedLibraryTab) {
+                                ProfileLibraryTab.FAVORITES -> {
+                                    val cloudFavs = ownLibrary.filter { it.favorite }.map { it.toMediaItem() }
+                                    (cloudFavs + bookmarks).distinctBy { it.id }
+                                }
+                                ProfileLibraryTab.MOVIES -> {
+                                    val cloudMovies = ownLibrary.filter { it.resolvedMediaType() == MediaType.MOVIE && (it.favorite || it.watchlist || it.rating != null) }.map { it.toMediaItem() }
+                                    val localMovies = bookmarks.filter { it.type == MediaType.MOVIE }
+                                    (cloudMovies + localMovies).distinctBy { it.id }
+                                }
+                                ProfileLibraryTab.SHOWS -> {
+                                    val cloudShows = ownLibrary.filter { it.resolvedMediaType() == MediaType.TV_SHOW && (it.favorite || it.watchlist || it.rating != null) }.map { it.toMediaItem() }
+                                    val localShows = bookmarks.filter { it.type == MediaType.TV_SHOW }
+                                    (cloudShows + localShows).distinctBy { it.id }
+                                }
+                                ProfileLibraryTab.ANIME -> {
+                                    val cloudAnime = ownLibrary.filter { it.resolvedMediaType() == MediaType.ANIME }.map { it.toMediaItem() }
+                                    val localAnime = bookmarks.filter { it.type == MediaType.ANIME }
+                                    (cloudAnime + localAnime).distinctBy { it.id }
+                                }
+                                ProfileLibraryTab.ANTICIPATION -> {
+                                    ownLibrary.filter { it.anticipated }.map { it.toMediaItem() }
+                                }
+                                ProfileLibraryTab.RATINGS -> emptyList()
+                                ProfileLibraryTab.TOURNAMENTS -> emptyList()
+                            }
+                        }
+
+                        if (selectedLibraryTab == ProfileLibraryTab.RATINGS) {
+                            val reviewedDocs = ownLibrary.filter { it.rating != null || !it.comment.isNullOrBlank() }
+                            if (reviewedDocs.isEmpty()) {
+                                Text(
+                                    text = "Rate and comment on any movie, series, or anime to showcase it here.",
+                                    color = colorScheme.onSurfaceVariant,
+                                    fontSize = 13.sp
+                                )
+                            } else {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    reviewedDocs.forEach { doc ->
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(colorScheme.surfaceVariant)
+                                                .clickable { onBookmarkClick(doc.toMediaItem()) }
+                                                .padding(12.dp)
+                                        ) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(
+                                                    text = doc.title,
+                                                    color = colorScheme.onSurface,
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                if (doc.rating != null) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Star,
+                                                        contentDescription = null,
+                                                        tint = Color(0xFFFFD60A),
+                                                        modifier = Modifier.size(15.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Text(
+                                                        text = String.format(Locale.US, "%.1f/10", doc.rating),
+                                                        color = colorScheme.onSurface,
+                                                        fontSize = 13.sp,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+                                            }
+                                            doc.comment?.takeIf { it.isNotBlank() }?.let { comment ->
+                                                Spacer(modifier = Modifier.height(4.dp))
+                                                Text(
+                                                    text = comment,
+                                                    color = colorScheme.onSurfaceVariant,
+                                                    fontSize = 12.5.sp
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else if (filteredItems.isEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(colorScheme.surfaceVariant)
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Bookmark,
+                                    contentDescription = null,
+                                    tint = colorScheme.tertiary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = "Nothing added in this list yet.",
+                                    color = colorScheme.onSurfaceVariant,
+                                    fontSize = 13.sp
+                                )
+                            }
+                        } else {
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                items(filteredItems, key = { it.id }) { media ->
+                                    Column(
+                                        modifier = Modifier
+                                            .width(96.dp)
+                                            .clickable { onBookmarkClick(media) }
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .width(96.dp)
+                                                .height(140.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(colorScheme.surfaceVariant)
+                                        ) {
+                                            if (!media.posterUrl.isNullOrBlank()) {
+                                                AsyncImage(
+                                                    model = media.posterUrl,
+                                                    contentDescription = media.title,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = media.title,
+                                            color = colorScheme.onSurface,
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
+            }
+
+            // 4. Appearance & Language (Light / Dark / System + EN / AR RTL / FR)
+            item(key = "profile_appearance_language") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(colorScheme.surfaceVariant)
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.Palette,
+                            contentDescription = null,
+                            tint = colorScheme.tertiary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = strings.appearanceTitle,
+                            color = colorScheme.onSurfaceVariant,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(
+                            ThemeMode.DARK to strings.themeDark,
+                            ThemeMode.LIGHT to strings.themeLight,
+                            ThemeMode.SYSTEM to strings.themeSystem
+                        ).forEach { (mode, label) ->
+                            val selected = themeMode == mode
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(40.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (selected) colorScheme.primary else colorScheme.surface)
+                                    .clickable { onThemeModeChange(mode) }
+                                    .testTag("theme_mode_${mode.name.lowercase()}"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (selected) colorScheme.onPrimary else colorScheme.onSurface,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = colorScheme.outline)
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.Language,
+                            contentDescription = null,
+                            tint = colorScheme.tertiary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = strings.languageTitle,
+                            color = colorScheme.onSurfaceVariant,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AppLanguage.entries.forEach { lang ->
+                            val selected = appLanguage == lang
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(40.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (selected) colorScheme.primary else colorScheme.surface)
+                                    .clickable { onLanguageChange(lang) }
+                                    .testTag("language_option_${lang.code}"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = lang.nativeLabel,
+                                    color = if (selected) colorScheme.onPrimary else colorScheme.onSurface,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 5. Device Media Player (Zero-permission OpenMultipleDocuments)
+            item(key = "profile_device_media") {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    SectionLabel(text = strings.deviceMediaTitle)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Button(
+                        onClick = { mediaPickerLauncher.launch(arrayOf("video/*", "audio/*")) },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colorScheme.surfaceVariant,
+                            contentColor = colorScheme.onSurface
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("profile_import_local_media_button")
+                    ) {
+                        Icon(Icons.Default.VideoFile, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(strings.importDeviceMedia, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
+                    }
+
+                    if (localMediaQueue.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            localMediaQueue.forEach { entry ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(colorScheme.surfaceVariant)
+                                        .clickable { onPlayLocalMedia(entry) }
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = if (entry.isAudio) Icons.Default.AudioFile else Icons.Default.VideoFile,
+                                        contentDescription = null,
+                                        tint = colorScheme.tertiary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text(
+                                        text = entry.title,
+                                        color = colorScheme.onSurface,
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(onClick = { onPlayLocalMedia(entry) }) {
+                                        Icon(Icons.Default.PlayArrow, contentDescription = "Play", tint = colorScheme.onSurface)
+                                    }
+                                    IconButton(onClick = { onRemoveLocalMedia(entry.id) }) {
+                                        Icon(Icons.Default.DeleteOutline, contentDescription = "Remove", tint = colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 6. Add-ons & Home Screen Widgets (No Mangayomi, No NewPipe, No FMHY, No StreamRIP)
+            item(key = "profile_widgets_and_addons") {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    SectionLabel(text = strings.homeWidgetsTitle)
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    ProfileActionRow(
+                        icon = Icons.Default.Extension,
+                        title = "Beyond Add-ons Manager",
+                        subtitle = "Manage Cinemeta, WebStreamr, Torrentio, Cyberflix & TMDB",
+                        onClick = onOpenAddons,
+                        modifier = Modifier.testTag("profile_addons_button")
+                    )
+
+                    ProfileActionRow(
+                        icon = Icons.Default.Widgets,
+                        title = strings.addBeyondHomeWidget,
+                        subtitle = "Pin live matches, continue watching & downloads to Home screen",
+                        onClick = {
+                            val manager = AppWidgetManager.getInstance(context)
+                            val provider = ComponentName(context, BeyondAppWidgetProvider::class.java)
+                            val pinned = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && manager.isRequestPinAppWidgetSupported) {
+                                manager.requestPinAppWidget(provider, null, null)
+                            } else {
+                                false
+                            }
+                            if (!pinned) {
+                                Toast.makeText(
+                                    context,
+                                    "Long-press your Home screen and choose Widgets -> Beyond",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        }
+                    )
+
+                    ProfileActionRow(
+                        icon = Icons.Default.Widgets,
+                        title = strings.addFeaturedMovieWidget,
+                        subtitle = "Rotating movie banner & Watch Now launcher on Home screen",
+                        onClick = {
+                            val manager = AppWidgetManager.getInstance(context)
+                            val provider = ComponentName(context, com.example.widget.BeyondMovieWidgetProvider::class.java)
+                            val pinned = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && manager.isRequestPinAppWidgetSupported) {
+                                manager.requestPinAppWidget(provider, null, null)
+                            } else {
+                                false
+                            }
+                            if (!pinned) {
+                                Toast.makeText(
+                                    context,
+                                    "Long-press your Home screen and choose Widgets -> Beyond Featured Movie",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        }
+                    )
+                }
+            }
+
+            // 7. Legal Policies & Contact Details
+            item(key = "profile_legal_and_contact") {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    SectionLabel(text = strings.contactTitle)
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(colorScheme.surfaceVariant)
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "WhatsApp: +222 26749039",
+                            color = colorScheme.onSurface,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.testTag("contact_whatsapp")
+                        )
+                        Text(
+                            text = "Snapchat: myself15_10",
+                            color = colorScheme.onSurface,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.testTag("contact_snapchat")
+                        )
+                        Text(
+                            text = "Instagram: ahmedsalem_cam10",
+                            color = colorScheme.onSurface,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.testTag("contact_instagram")
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    ProfileActionRow(
+                        icon = Icons.Default.PrivacyTip,
+                        title = strings.privacyPolicy,
+                        subtitle = "How Google Sign-In, profile discovery, and local preferences work",
+                        onClick = { showPrivacyDialog = true },
+                        modifier = Modifier.testTag("profile_privacy_policy_button")
+                    )
+
+                    ProfileActionRow(
+                        icon = Icons.Default.Gavel,
+                        title = strings.copyrightPolicy,
+                        subtitle = "Content sources, add-on neutrality, and DMCA contact notice",
+                        onClick = { showCopyrightDialog = true },
+                        modifier = Modifier.testTag("profile_copyright_policy_button")
+                    )
+                }
+            }
+
+            // 8. Required Footer Credit
+            item(key = "profile_footer_credit") {
+                Text(
+                    text = strings.footerCredit,
+                    color = colorScheme.onSurfaceVariant,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 12.dp)
+                        .testTag("profile_footer_credit")
+                )
+            }
+        }
+    }
+
+    if (showEditProfileDialog && currentUser != null) {
+        EditProfileDialog(
+            initialDisplayName = ownProfile?.displayName ?: currentUser.displayName.orEmpty(),
+            initialHandle = ownProfile?.handle ?: "",
+            initialBio = ownProfile?.bio.orEmpty(),
+            initialAvatarUri = ownProfile?.avatarUri ?: currentUser.photoUrl?.toString(),
+            initialDiscoverable = ownProfile?.discoverable ?: true,
+            favoriteCompetitions = favoriteCompetitions.map { it.name },
+            onDismiss = { showEditProfileDialog = false },
+            onSave = { name, handle, bio, avatar, discoverable, comps ->
+                onSaveCustomProfile(name, handle, bio, avatar, discoverable, comps)
+                showEditProfileDialog = false
+            }
+        )
+    }
+
+    val publicUserState = selectedPublicUser
+    if (publicUserState != null) {
+        ModalBottomSheet(
+            onDismissRequest = onDismissPublicUser,
+            containerColor = colorScheme.surface
+        ) {
+            when (publicUserState) {
+                is SocialUiState.Loading -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(220.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator()
+                    }
+                }
+                is SocialUiState.Error -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(publicUserState.message, color = colorScheme.onSurface)
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Button(onClick = onDismissPublicUser) { Text("Close") }
+                    }
+                }
+                is SocialUiState.Success -> {
+                    PublicUserProfileSheetContent(
+                        bundle = publicUserState.data,
+                        onOpenMedia = { doc ->
+                            onDismissPublicUser()
+                            onBookmarkClick(doc.toMediaItem())
+                        }
+                    )
+                }
+                SocialUiState.Idle -> Unit
+            }
+        }
+    }
+
+    if (showPrivacyDialog) {
+        AlertDialog(
+            onDismissRequest = { showPrivacyDialog = false },
+            title = { Text(strings.privacyPolicy, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Beyond stores your theme and language choices locally on your device. " +
+                        "When you sign in with Google, your display name, @handle, bio, favorite titles, ratings, comments, " +
+                        "and starred tournaments are saved in Cloud Firestore only if you choose to make your profile discoverable. " +
+                        "You can turn off discoverability or sign out at any time.",
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showPrivacyDialog = false }) { Text("Close") }
+            }
+        )
+    }
+
+    if (showCopyrightDialog) {
+        AlertDialog(
+            onDismissRequest = { showCopyrightDialog = false },
+            title = { Text(strings.copyrightPolicy, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Beyond does not host, upload, or distribute copyrighted movies, TV series, anime, or live broadcast streams. " +
+                        "Media metadata, streams, and playlists originate from user-enabled add-ons, public directories, and user-provided sources. " +
+                        "For copyright inquiries or notices, contact Spoiled Team via WhatsApp (+222 26749039), Snapchat (myself15_10), or Instagram (ahmedsalem_cam10).",
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showCopyrightDialog = false }) { Text("Close") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun PublicUserProfileSheetContent(
+    bundle: UserPublicBundle,
+    onOpenMedia: (PublicLibraryItemDoc) -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalAppStrings.current
+    val favs = bundle.library.filter { it.favorite }
+    val movies = bundle.library.filter { it.resolvedMediaType() == MediaType.MOVIE && (it.watchlist || it.favorite) }
+    val shows = bundle.library.filter { it.resolvedMediaType() == MediaType.TV_SHOW && (it.watchlist || it.favorite) }
+    val anime = bundle.library.filter { it.resolvedMediaType() == MediaType.ANIME }
+    val anticipated = bundle.library.filter { it.anticipated }
+    val reviews = bundle.library.filter { it.rating != null || !it.comment.isNullOrBlank() }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = 560.dp)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 12.dp)
+            .testTag("public_user_profile_sheet"),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            ProfileAvatarCircle(
+                name = bundle.profile.displayName,
+                imageModel = bundle.profile.avatarUri,
+                sizeDp = 56
             )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column {
+                Text(bundle.profile.displayName, color = colorScheme.onSurface, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text("@${bundle.profile.handle}", color = colorScheme.tertiary, fontSize = 13.sp)
+                bundle.profile.bio?.takeIf { it.isNotBlank() }?.let { bio ->
+                    Text(bio, color = colorScheme.onSurfaceVariant, fontSize = 12.5.sp)
+                }
+            }
+        }
 
-            ProfileToggleRow(
-                icon = Icons.Default.AutoStories,
-                title = "Mangayomi Core",
-                subtitle = "MangaDex, Webtoons & Manhwa extensions",
-                isChecked = mangaYomiEnabled,
-                onCheckedChange = { mangaYomiEnabled = it }
-            )
+        PublicLibraryHorizontalSection(strings.tabFavorites, favs, onOpenMedia)
+        PublicLibraryHorizontalSection(strings.tabMovies, movies, onOpenMedia)
+        PublicLibraryHorizontalSection(strings.tabShows, shows, onOpenMedia)
+        PublicLibraryHorizontalSection(strings.tabAnime, anime, onOpenMedia)
+        PublicLibraryHorizontalSection(strings.tabAnticipation, anticipated, onOpenMedia)
 
-            ProfileToggleRow(
-                icon = Icons.Default.MusicNote,
-                title = "NewPipe Audio & Video",
-                subtitle = "Background playback & audio-only streams",
-                isChecked = newPipeEnabled,
-                onCheckedChange = { newPipeEnabled = it }
-            )
+        if (reviews.isNotEmpty()) {
+            SectionLabel(text = strings.tabRatings.uppercase())
+            reviews.forEach { doc ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(colorScheme.surfaceVariant)
+                        .clickable { onOpenMedia(doc) }
+                        .padding(10.dp)
+                ) {
+                    Text(
+                        text = "${doc.title} ${doc.rating?.let { "· ★ ${String.format(Locale.US, "%.1f/10", it)}" }.orEmpty()}",
+                        color = colorScheme.onSurface,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
+                    doc.comment?.takeIf { it.isNotBlank() }?.let { comment ->
+                        Text(comment, color = colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
 
-            Spacer(modifier = Modifier.height(18.dp))
+        if (bundle.profile.favoriteCompetitions.isNotEmpty()) {
+            SectionLabel(text = strings.tabTournaments.uppercase())
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(bundle.profile.favoriteCompetitions) { comp ->
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(colorScheme.surfaceVariant)
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text(comp, color = colorScheme.onSurface, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+            }
+        }
 
-            Text(
-                text = "RESOURCE DIRECTORIES",
-                color = TextSecondary,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 1.sp
-            )
+        Spacer(modifier = Modifier.height(20.dp))
+    }
+}
 
-            Spacer(modifier = Modifier.height(10.dp))
-
-            ProfileActionRow(
-                icon = Icons.Default.TravelExplore,
-                title = "Free Media Heck Yeah (FMHY)",
-                subtitle = "Explore curated tools, guides & links",
-                onClick = onOpenFmhy
-            )
-
-            ProfileActionRow(
-                icon = Icons.Default.FolderSpecial,
-                title = "StreamRIP Lossless Connector",
-                subtitle = "External lossless audio tools (Status: Connected)",
-                onClick = {}
-            )
-
-            Spacer(modifier = Modifier.height(28.dp))
-
-            Text(
-                text = "Beyond · Native Android Entertainment Super-App v1.0",
-                color = Color(0xFF636366),
-                fontSize = 12.sp,
-                modifier = Modifier.align(Alignment.CenterHorizontally)
-            )
-
-            Spacer(modifier = Modifier.height(24.dp))
+@Composable
+private fun PublicLibraryHorizontalSection(
+    title: String,
+    items: List<PublicLibraryItemDoc>,
+    onOpenMedia: (PublicLibraryItemDoc) -> Unit
+) {
+    if (items.isEmpty()) return
+    val colorScheme = MaterialTheme.colorScheme
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        SectionLabel(text = "${title.uppercase()} (${items.size})")
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(items, key = { "${title}_${it.docId}" }) { doc ->
+                Column(
+                    modifier = Modifier
+                        .width(88.dp)
+                        .clickable { onOpenMedia(doc) }
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(88.dp)
+                            .height(126.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(colorScheme.surfaceVariant)
+                    ) {
+                        if (!doc.posterUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = doc.posterUrl,
+                                contentDescription = doc.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = doc.title,
+                        color = colorScheme.onSurface,
+                        fontSize = 11.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun ProfileToggleRow(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    isChecked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+private fun EditProfileDialog(
+    initialDisplayName: String,
+    initialHandle: String,
+    initialBio: String,
+    initialAvatarUri: String?,
+    initialDiscoverable: Boolean,
+    favoriteCompetitions: List<String>,
+    onDismiss: () -> Unit,
+    onSave: (String, String, String, String?, Boolean, List<String>) -> Unit
 ) {
-    Row(
+    var displayName by remember { mutableStateOf(initialDisplayName) }
+    var handle by remember { mutableStateOf(initialHandle) }
+    var bio by remember { mutableStateOf(initialBio) }
+    var avatarUri by remember { mutableStateOf(initialAvatarUri) }
+    var discoverable by remember { mutableStateOf(initialDiscoverable) }
+
+    val photoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            avatarUri = uri.toString()
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Customize Profile", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    ProfileAvatarCircle(name = displayName.ifBlank { "B" }, imageModel = avatarUri, sizeDp = 52)
+                    OutlinedButton(
+                        onClick = {
+                            photoPicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        }
+                    ) {
+                        Text("Change Photo")
+                    }
+                }
+                OutlinedTextField(
+                    value = displayName,
+                    onValueChange = { displayName = it },
+                    label = { Text("Display Name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = handle,
+                    onValueChange = { handle = it.replace(" ", "").lowercase(Locale.US) },
+                    label = { Text("@handle") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = bio,
+                    onValueChange = { bio = it.take(180) },
+                    label = { Text("Bio") },
+                    maxLines = 3,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Discoverable in User Search", fontSize = 13.sp, modifier = Modifier.weight(1f))
+                    Switch(checked = discoverable, onCheckedChange = { discoverable = it })
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onSave(
+                        displayName.trim(),
+                        handle.trim(),
+                        bio.trim(),
+                        avatarUri,
+                        discoverable,
+                        favoriteCompetitions
+                    )
+                }
+            ) {
+                Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@Composable
+private fun ProfileAvatarCircle(
+    name: String,
+    imageModel: String?,
+    sizeDp: Int
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Box(
         modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .size(sizeDp.dp)
+            .clip(CircleShape)
+            .background(colorScheme.surface)
+            .border(1.dp, colorScheme.outline, CircleShape),
+        contentAlignment = Alignment.Center
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = Color(0xFF38BDF8),
-            modifier = Modifier.size(22.dp)
-        )
-        Spacer(modifier = Modifier.width(14.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                color = TextPrimary,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium
+        if (!imageModel.isNullOrBlank()) {
+            AsyncImage(
+                model = imageModel,
+                contentDescription = name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
             )
+        } else {
+            val initials = name.split(" ")
+                .mapNotNull { it.firstOrNull()?.toString() }
+                .take(2)
+                .joinToString("")
+                .ifBlank { "B" }
             Text(
-                text = subtitle,
-                color = TextSecondary,
-                fontSize = 12.sp
+                text = initials.uppercase(Locale.US),
+                color = colorScheme.onSurface,
+                fontSize = (sizeDp / 3).sp,
+                fontWeight = FontWeight.Bold
             )
         }
-        Switch(
-            checked = isChecked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
-                checkedTrackColor = Color(0xFF30D158)
-            )
-        )
     }
+}
+
+@Composable
+private fun SectionLabel(text: String) {
+    Text(
+        text = text,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 1.sp
+    )
 }
 
 @Composable
@@ -475,6 +1382,7 @@ private fun ProfileActionRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -486,27 +1394,27 @@ private fun ProfileActionRow(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = Color.White,
+            tint = colorScheme.onBackground,
             modifier = Modifier.size(22.dp)
         )
         Spacer(modifier = Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                color = TextPrimary,
+                color = colorScheme.onBackground,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Medium
             )
             Text(
                 text = subtitle,
-                color = TextSecondary,
+                color = colorScheme.onSurfaceVariant,
                 fontSize = 12.sp
             )
         }
         Icon(
             imageVector = Icons.AutoMirrored.Filled.ArrowForwardIos,
             contentDescription = null,
-            tint = Color(0xFF636366),
+            tint = colorScheme.onSurfaceVariant,
             modifier = Modifier.size(14.dp)
         )
     }

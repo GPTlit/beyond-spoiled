@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -41,6 +42,7 @@ import com.example.live.ui.components.PlayerProfileDialog
 import com.example.live.ui.screens.LiveHubScreen
 import com.example.live.ui.screens.LiveSettingsScreen
 import com.example.live.ui.screens.MatchDetailScreen
+import com.example.social.SocialUiState
 import com.example.ui.addons.AddonsScreen
 import com.example.ui.anime.AnimeMangaScreen
 import com.example.ui.details.MediaDetailScreen
@@ -52,9 +54,7 @@ import com.example.ui.navigation.BeyondBottomNavigation
 import com.example.ui.navigation.Screen
 import com.example.ui.player.VideoPlayerScreen
 import com.example.ui.profile.ProfileScreen
-import com.example.ui.resources.FmhyDirectorySheet
 import com.example.ui.search.UniversalSearchScreen
-import com.example.ui.theme.BlackBackground
 import kotlinx.coroutines.launch
 
 private val PrimaryTabScreens = listOf(
@@ -156,6 +156,10 @@ fun BeyondApp(
     val isAddonsOpen by viewModel.isAddonsOpen.collectAsState()
     val isProfileOpen by viewModel.isProfileOpen.collectAsState()
 
+    val currentUser by viewModel.currentUser.collectAsState()
+    val favoriteCompetitions by liveViewModel.favoriteCompetitions.collectAsState()
+    val socialStatusMessage by viewModel.socialStatusMessage.collectAsState()
+
     val activeLiveChannel by liveViewModel.activeLiveChannel.collectAsState()
     val isLiveSettingsOpen by liveViewModel.isLiveSettingsOpen.collectAsState()
     val selectedMatchDetail by liveViewModel.selectedMatchDetail.collectAsState()
@@ -164,11 +168,25 @@ fun BeyondApp(
     val activePlayerProfile by liveViewModel.activePlayerProfile.collectAsState()
     val liveStatusMessage by liveViewModel.statusMessage.collectAsState()
 
+    LaunchedEffect(favoriteCompetitions, currentUser?.uid) {
+        if (currentUser != null) {
+            viewModel.syncFavoriteCompetitionsToCloud(favoriteCompetitions.map { it.name }.toSet())
+        }
+    }
+
     LaunchedEffect(liveStatusMessage) {
         val msg = liveStatusMessage
         if (!msg.isNullOrBlank()) {
             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
             liveViewModel.clearStatusMessage()
+        }
+    }
+
+    LaunchedEffect(socialStatusMessage) {
+        val msg = socialStatusMessage
+        if (!msg.isNullOrBlank()) {
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            viewModel.clearSocialStatusMessage()
         }
     }
 
@@ -388,49 +406,76 @@ fun BeyondApp(
     }
 
     if (isProfileOpen) {
-        val currentUser by viewModel.currentUser.collectAsState()
         val bookmarks by viewModel.bookmarks.collectAsState()
-        val isFmhyOpen by viewModel.isFmhyOpen.collectAsState()
-        Box(modifier = Modifier.fillMaxSize()) {
-            ProfileScreen(
-                currentUser = currentUser,
-                bookmarks = bookmarks,
-                onBack = { viewModel.dismissProfile() },
-                onSignInClick = {
-                    viewModel.signInWithGoogle(context) { result ->
-                        if (result.isSuccess) {
-                            Toast.makeText(
-                                context,
-                                "Signed in as ${result.getOrNull()?.displayName ?: "Google User"}",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        } else {
-                            Toast.makeText(
-                                context,
-                                "Sign-in error: ${result.exceptionOrNull()?.message ?: "Check connection"}",
-                                Toast.LENGTH_LONG
-                            ).show()
-                        }
-                    }
-                },
-                onSignOutClick = {
-                    viewModel.signOut()
-                    Toast.makeText(context, "Signed out", Toast.LENGTH_SHORT).show()
-                },
-                onBookmarkClick = { item ->
-                    viewModel.dismissProfile()
-                    viewModel.onMediaClicked(item)
-                },
-                onOpenFmhy = { viewModel.openFmhy() },
-                onOpenAddons = { viewModel.openAddons() }
-            )
+        val ownProfileState by viewModel.ownProfileState.collectAsState()
+        val ownLibraryState by viewModel.ownLibraryState.collectAsState()
+        val userSearchResults by viewModel.userSearchResults.collectAsState()
+        val selectedPublicUser by viewModel.selectedPublicUser.collectAsState()
+        val themeMode by viewModel.themeMode.collectAsState()
+        val appLanguage by viewModel.appLanguage.collectAsState()
+        val localMediaQueue by viewModel.localMediaQueue.collectAsState()
 
-            FmhyDirectorySheet(
-                isOpen = isFmhyOpen,
-                onDismiss = { viewModel.dismissFmhy() },
-                resources = viewModel.repository.fmhyResources
-            )
-        }
+        ProfileScreen(
+            currentUser = currentUser,
+            bookmarks = bookmarks,
+            onBack = { viewModel.dismissProfile() },
+            onSignInClick = {
+                viewModel.signInWithGoogle(context) { result ->
+                    if (result.isSuccess) {
+                        Toast.makeText(
+                            context,
+                            "Signed in as ${result.getOrNull()?.displayName ?: "Google User"}",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    } else {
+                        Toast.makeText(
+                            context,
+                            "Sign-in error: ${result.exceptionOrNull()?.message ?: "Check connection"}",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            },
+            onSignOutClick = {
+                viewModel.signOut()
+                Toast.makeText(context, "Signed out", Toast.LENGTH_SHORT).show()
+            },
+            onBookmarkClick = { item ->
+                viewModel.dismissProfile()
+                viewModel.onMediaClicked(item)
+            },
+            onOpenAddons = { viewModel.openAddons() },
+            ownProfileState = ownProfileState,
+            ownLibraryState = ownLibraryState,
+            userSearchResults = userSearchResults,
+            selectedPublicUser = selectedPublicUser,
+            themeMode = themeMode,
+            appLanguage = appLanguage,
+            localMediaQueue = localMediaQueue,
+            favoriteCompetitions = favoriteCompetitions,
+            onSaveCustomProfile = { displayName, handle, bio, avatarUri, discoverable, comps ->
+                viewModel.updateProfileCustomization(
+                    displayName = displayName,
+                    handle = handle,
+                    bio = bio,
+                    avatarUri = avatarUri,
+                    discoverable = discoverable,
+                    favoriteCompetitions = comps
+                )
+            },
+            onSearchUsers = { q -> viewModel.searchPublicUsers(q) },
+            onOpenPublicUser = { uid -> viewModel.openPublicUserProfile(uid) },
+            onDismissPublicUser = { viewModel.dismissPublicUserProfile() },
+            onThemeModeChange = { mode -> viewModel.setThemeMode(mode) },
+            onLanguageChange = { lang -> viewModel.setAppLanguage(lang) },
+            onImportLocalMedia = { uris -> viewModel.importLocalMediaUris(uris) },
+            onPlayLocalMedia = { entry ->
+                viewModel.dismissProfile()
+                viewModel.playLocalMediaEntry(entry)
+            },
+            onRemoveLocalMedia = { id -> viewModel.removeLocalMediaEntry(id) },
+            onToggleFavoriteCompetition = { comp -> liveViewModel.toggleFavoriteCompetition(comp) }
+        )
         return
     }
 
@@ -438,6 +483,13 @@ fun BeyondApp(
     if (detailMedia != null) {
         val recommendedMedia by viewModel.recommendedMedia.collectAsState()
         val bookmarkedIds by viewModel.bookmarkedIds.collectAsState()
+        val ownLibraryState by viewModel.ownLibraryState.collectAsState()
+        val reminders by viewModel.reminders.collectAsState()
+        val ownLibrary = (ownLibraryState as? SocialUiState.Success)?.data.orEmpty()
+        val cloudDoc = ownLibrary.firstOrNull {
+            it.mediaId == detailMedia.id || it.title.equals(detailMedia.title, ignoreCase = true)
+        }
+        val isReminderArmed = reminders.any { it.mediaId == detailMedia.id }
         MediaDetailScreen(
             item = detailMedia,
             recommendedItems = recommendedMedia,
@@ -460,7 +512,19 @@ fun BeyondApp(
             },
             onFetchStreams = { media, episodeId -> viewModel.fetchStreams(media, episodeId) },
             onFetchDetails = { media -> viewModel.fetchMediaDetails(media) },
-            onFetchSubtitles = { media, episodeId -> viewModel.fetchSubtitles(media, episodeId) }
+            onFetchSubtitles = { media, episodeId -> viewModel.fetchSubtitles(media, episodeId) },
+            isAnticipated = cloudDoc?.anticipated == true,
+            isReminderArmed = isReminderArmed,
+            initialUserRating = cloudDoc?.rating,
+            initialUserComment = cloudDoc?.comment,
+            onToggleAnticipate = { media -> viewModel.toggleAnticipated(media) },
+            onToggleRemindMe = { media ->
+                ensureNotificationPermissionIfNeeded()
+                viewModel.toggleReleaseReminder(media)
+            },
+            onSaveReview = { media, rating, comment ->
+                viewModel.saveRatingAndComment(media, rating, comment)
+            }
         )
         return
     }
@@ -468,7 +532,7 @@ fun BeyondApp(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(BlackBackground)
+            .background(MaterialTheme.colorScheme.background)
     ) {
         Box(
             modifier = Modifier
@@ -512,9 +576,14 @@ fun BeyondApp(
                     Screen.Downloads -> {
                         val downloadedMedia by viewModel.downloadedMedia.collectAsState(initial = emptyList())
                         val storageSummary by viewModel.storageSummary.collectAsState()
+                        val localMediaQueue by viewModel.localMediaQueue.collectAsState()
                         DownloadsScreen(
                             downloadItems = downloadedMedia,
                             storageSummary = storageSummary,
+                            localMediaQueue = localMediaQueue,
+                            onImportLocalMedia = { uris -> viewModel.importLocalMediaUris(uris) },
+                            onPlayLocalMedia = { entry -> viewModel.playLocalMediaEntry(entry) },
+                            onRemoveLocalMedia = { id -> viewModel.removeLocalMediaEntry(id) },
                             onPauseDownload = { id -> viewModel.pauseDownload(id) },
                             onResumeDownload = { entity ->
                                 ensureNotificationPermissionIfNeeded()

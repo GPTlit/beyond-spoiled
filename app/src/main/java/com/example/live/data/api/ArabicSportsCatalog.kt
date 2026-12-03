@@ -170,6 +170,14 @@ object ArabicSportsCatalog {
             )
         }
         val freeArabicSports = listOf(
+            Triple("thmanyah_1", "Thmanyah 1", "ثمانية 1") to "SA",
+            Triple("thmanyah_2", "Thmanyah 2", "ثمانية 2") to "SA",
+            Triple("ssc_1", "SSC 1", "SSC الرياضية 1") to "SA",
+            Triple("ssc_2", "SSC 2", "SSC الرياضية 2") to "SA",
+            Triple("supersport_premier_league", "SuperSport Premier League", "SuperSport Premier League") to "ZA",
+            Triple("supersport_football", "SuperSport Football", "SuperSport Football") to "ZA",
+            Triple("supersport_laliga", "SuperSport LaLiga", "SuperSport LaLiga") to "ZA",
+            Triple("espn_africa", "ESPN Africa", "ESPN Africa") to "ZA",
             Triple("alkass_1", "Al Kass 1", "الكأس 1") to "QA",
             Triple("alkass_2", "Al Kass 2", "الكأس 2") to "QA",
             Triple("alkass_3", "Al Kass 3", "الكأس 3") to "QA",
@@ -188,7 +196,8 @@ object ArabicSportsCatalog {
             Triple("on_time_sports_2", "ON Time Sports 2", "أون تايم سبورتس 2") to "EG",
             Triple("kuwait_sport", "Kuwait Sport", "الكويت الرياضية") to "KW",
             Triple("sharjah_sports", "Sharjah Sports", "الشارقة الرياضية") to "AE",
-            Triple("al_iraqiya_sports", "Al Iraqiya Sports", "العراقية الرياضية") to "IQ"
+            Triple("al_iraqiya_sports", "Al Iraqiya Sports", "العراقية الرياضية") to "IQ",
+            Triple("alwan_al_arabiya", "Alwan Al Arabiya", "ألوان العربية") to "AE"
         )
         freeArabicSports.forEachIndexed { idx, (triple, cc) ->
             add(
@@ -198,24 +207,28 @@ object ArabicSportsCatalog {
                     arabicName = triple.third,
                     category = "Football",
                     countryCode = cc,
-                    languageCode = "ara",
-                    isArabicSports = true,
+                    languageCode = if (cc in setOf("ZA")) "eng" else "ara",
+                    isArabicSports = cc !in setOf("ZA"),
                     isBeinNetwork = false,
                     isOfficialFreeToAir = true,
                     isSubscriptionGated = false,
-                    priorityRank = 20 + idx
+                    priorityRank = 15 + idx
                 )
             )
         }
     }
 
     private val sportsHintTokens = listOf(
-        "bein", "بي ان", "بي إن", "alkass", "al kass", "الكاس", "الكأس",
+        "bein", "بي ان", "بي إن",
+        "thmanyah", "ثمانية", "ثمانيه",
+        "supersport", "super sport",
+        "espn africa",
+        "alkass", "al kass", "الكاس", "الكأس",
         "abu dhabi sport", "ad sport", "ابوظبي الرياض", "أبوظبي الرياض",
         "dubai sport", "دبي الرياض", "ksa sport", "ssc", "السعودية الرياض",
         "arryadia", "الرياضية", "on time sport", "ontime sport", "اون تايم",
         "kuwait sport", "sharjah sport", "bahrain sport", "oman sport", "jordan sport",
-        "iraqiya sport", "alwan sport", "ألوان"
+        "iraqiya sport", "alwan", "ألوان", "الوان"
     )
 
     fun containsArabicScript(text: String?): Boolean {
@@ -429,7 +442,28 @@ object ArabicSportsCatalog {
 
         if (combined.contains("alwan") || combined.contains("الوان")) {
             val num = extractChannelNumber(combined, 1..9)
-            return if (num != null) "alwan_sport_$num" else "alwan_sport"
+            return if (num != null) "alwan_al_arabiya_$num" else "alwan_al_arabiya"
+        }
+
+        if (combined.contains("thmanyah") || combined.contains("ثمانية") || combined.contains("ثمانيه")) {
+            val num = extractChannelNumber(combined, 1..4)
+            return if (num != null) "thmanyah_$num" else "thmanyah_1"
+        }
+
+        if (combined.contains("supersport") || combined.contains("super sport")) {
+            return when {
+                combined.contains("premier") -> "supersport_premier_league"
+                combined.contains("laliga") || combined.contains("la liga") -> "supersport_laliga"
+                combined.contains("football") -> "supersport_football"
+                combined.contains("psl") -> "supersport_psl"
+                combined.contains("variety") -> "supersport_variety"
+                else -> "supersport_1"
+            }
+        }
+
+        if (combined.contains("espn") && combined.contains("africa")) {
+            val num = extractChannelNumber(combined, 1..4)
+            return if (num != null) "espn_africa_$num" else "espn_africa"
         }
 
         if (combined.contains("bein") || combined.contains("بي ان")) {
@@ -471,6 +505,11 @@ object ArabicSportsCatalog {
             return if (num != null) "ksa_sports_$num" else "ksa_sports_1"
         }
 
+        if (combined.contains("ssc")) {
+            val num = extractChannelNumber(combined, 1..5)
+            return if (num != null) "ssc_$num" else "ssc_1"
+        }
+
         if (combined.contains("arryadia") || combined.contains("الرياضية المغربية")) return "arryadia"
 
         if (combined.contains("on time sport") || combined.contains("ontime sport") || combined.contains("اون تايم")) {
@@ -499,13 +538,17 @@ object ArabicSportsCatalog {
     }
 
     private val famousNonSportsTokens = listOf(
-        "mbc", "إم بي سي", "ام بي سي", "spacetoon", "سبيستون", "cartoon network",
-        "nickelodeon", "disney", "rotana", "روتانا", "al jazeera", "aljazeera", "الجزيرة",
-        "al arabiya", "alarabiya", "العربية", "asharq", "الشرق", "sky news", "سكاي نيوز",
-        "nbc", "abc news", "cbs news", "bbc", "cnn", "france 24", "france24", "فرانس 24",
-        "euronews", "national geographic", "nat geo", "ناشيونال جيوغرافيك", "discovery",
-        "osn", "dmc", "cbc", "on e", "on drama", "nile cinema", "zee alwan", "zee aflam",
-        "fox movies", "bloomberg", "dw ", "dw arabic"
+        "mbc1", "mbc 1", "mbc2", "mbc 2", "mbc3", "mbc 3", "mbc action", "mbc max", "mbc drama",
+        "mbc", "إم بي سي", "ام بي سي",
+        "nbc", "al jazeera", "aljazeera", "الجزيرة",
+        "bbc", "cnn", "cnbc", "cbc",
+        "national geographic", "nat geo", "ناشيونال جيوغرافيك",
+        "alwan al arabiya", "alwan", "ألوان العربية", "ألوان",
+        "spacetoon", "سبيستون", "cartoon network", "nickelodeon", "disney",
+        "rotana", "روتانا", "al arabiya", "alarabiya", "العربية", "asharq", "الشرق",
+        "sky news", "سكاي نيوز", "abc news", "cbs news", "france 24", "france24", "فرانس 24",
+        "euronews", "discovery", "osn", "dmc", "on e", "on drama", "nile cinema",
+        "zee alwan", "zee aflam", "fox movies", "bloomberg", "dw ", "dw arabic"
     )
 
     private val kidsCategoryTokens = listOf(
@@ -520,11 +563,11 @@ object ArabicSportsCatalog {
 
     private val entertainmentCategoryTokens = listOf(
         "mbc 1", "mbc1", "mbc 4", "mbc4", "mbc masr", "mbc iraq", "mbc", "nbc",
-        "entertainment", "general", "osn", "dmc", "cbc", "on e", "lbc", "mtv", "zee alwan"
+        "entertainment", "general", "osn", "dmc", "cbc", "on e", "lbc", "mtv", "zee alwan", "alwan"
     )
 
     private val newsCategoryTokens = listOf(
-        "jazeera", "الجزيرة", "arabiya", "العربية", "bbc", "cnn", "nbc news", "abc news",
+        "jazeera", "الجزيرة", "arabiya", "العربية", "bbc", "cnn", "cnbc", "nbc news", "abc news",
         "cbs news", "france 24", "france24", "euronews", "sky news", "asharq", "bloomberg",
         "news", "اخبار", "الإخبارية", "dw "
     )
@@ -545,6 +588,64 @@ object ArabicSportsCatalog {
             ((channel.isSports || channel.isFootball) && channel.isArabic) ||
             channel.providerId.startsWith("prov_arabic_") ||
             channel.providerId == "prov_official_bein_guide"
+    }
+
+    fun isPriorityBroadcaster(channel: LiveChannel): Boolean {
+        return priorityBroadcasterRank(channel) < 100
+    }
+
+    fun priorityBroadcasterRank(channel: LiveChannel): Int {
+        val text = "${channel.name} ${channel.originalName.orEmpty()} ${channel.tvgId.orEmpty()} ${channel.category}".lowercase(Locale.US)
+        return when {
+            text.contains("bein") || text.contains("بي ان") || text.contains("بي إن") ->
+                if (text.contains("news") || text.contains("اخبار")) 4 else 8
+            text.contains("thmanyah") || text.contains("ثمانية") || text.contains("ثمانيه") -> 12
+            text.contains("ssc") || text.contains("ksa sport") || text.contains("riyadiya") || text.contains("السعودية الرياض") -> 16
+            text.contains("supersport") || text.contains("super sport") -> 20
+            text.contains("espn") && text.contains("africa") -> 22
+            text.contains("alkass") || text.contains("al kass") || text.contains("الكاس") || text.contains("الكأس") -> 25
+            text.contains("abu dhabi sport") || text.contains("ad sport") || text.contains("ابوظبي") -> 27
+            text.contains("dubai sport") || text.contains("دبي الرياض") -> 29
+            text.contains("alwan") || text.contains("ألوان") || text.contains("الوان") -> 32
+            text.contains("on time sport") || text.contains("ontime sport") || text.contains("arryadia") ||
+                text.contains("kuwait sport") || text.contains("sharjah sport") || text.contains("iraqiya sport") -> 35
+            Regex("\\bmbc\\s*1\\b|\\bmbc1\\b").containsMatchIn(text) -> 38
+            Regex("\\bmbc\\s*2\\b|\\bmbc2\\b").containsMatchIn(text) -> 39
+            Regex("\\bmbc\\s*3\\b|\\bmbc3\\b").containsMatchIn(text) -> 40
+            text.contains("mbc action") -> 41
+            text.contains("mbc max") -> 42
+            text.contains("mbc drama") -> 43
+            Regex("\\bmbc\\b").containsMatchIn(text) || text.contains("إم بي سي") || text.contains("ام بي سي") -> 46
+            Regex("\\bnbc\\b").containsMatchIn(text) -> 50
+            text.contains("al jazeera") || text.contains("aljazeera") || text.contains("الجزيرة") -> 52
+            Regex("\\bbbc\\b").containsMatchIn(text) -> 54
+            Regex("\\bcnn\\b").containsMatchIn(text) -> 56
+            Regex("\\bcnbc\\b").containsMatchIn(text) -> 58
+            Regex("\\bcbc\\b").containsMatchIn(text) -> 60
+            text.contains("national geographic") || text.contains("nat geo") || text.contains("ناشيونال جيوغرافيك") -> 62
+            isHighlightedArabicSports(channel) -> 68
+            else -> 200
+        }
+    }
+
+    fun filterForLocalPriorityCatalog(
+        channels: List<LiveChannel>,
+        maxLocalChannels: Int = 350
+    ): List<LiveChannel> {
+        if (channels.isEmpty()) return emptyList()
+        val sorted = sortHighlightedChannels(channels)
+        val priorityOnly = sorted.filter { isPriorityBroadcaster(it) || it.isFavorite || it.lastWatchedAtMs > 0L }
+        return if (priorityOnly.size >= 40) {
+            priorityOnly.take(maxLocalChannels)
+        } else {
+            val remainingSlots = (maxLocalChannels - priorityOnly.size).coerceAtLeast(0)
+            val seenIds = priorityOnly.mapTo(HashSet(priorityOnly.size)) { it.id }
+            val extra = sorted.asSequence()
+                .filter { seenIds.add(it.id) && (it.isFootball || it.isSports || it.isArabic) }
+                .take(remainingSlots)
+                .toList()
+            (priorityOnly + extra).take(maxLocalChannels)
+        }
     }
 
     fun isFamousNonSportsChannel(name: String, tvgId: String? = null, category: String = ""): Boolean {
@@ -580,16 +681,19 @@ object ArabicSportsCatalog {
         val specRank = curatedArabicSportsSpecs.associate { it.canonicalId to it.priorityRank }
         return channels.sortedWith(
             compareBy<LiveChannel> { ch ->
+                val pRank = priorityBroadcasterRank(ch)
                 val baseRank = specRank[normalizeChannelKey(ch.name, ch.tvgId)] ?: when {
-                    ch.playbackStatus == STATUS_WORKING && isHighlightedArabicSports(ch) -> 12
+                    pRank < 100 && ch.playbackStatus == STATUS_WORKING -> pRank
+                    pRank < 100 -> pRank + 10
+                    ch.playbackStatus == STATUS_WORKING && isHighlightedArabicSports(ch) -> 72
                     isArabicBeinChannel(ch) -> 15
-                    isHighlightedArabicSports(ch) -> 30
-                    isFamousNonSportsChannel(ch.name, ch.tvgId, ch.category) -> 40
-                    ch.isArabic && (ch.isFootball || ch.isSports) -> 45
-                    ch.isFootball -> 50
-                    ch.isSports -> 60
-                    ch.isArabic -> 70
-                    else -> 90
+                    isHighlightedArabicSports(ch) -> 75
+                    isFamousNonSportsChannel(ch.name, ch.tvgId, ch.category) -> 80
+                    ch.isArabic && (ch.isFootball || ch.isSports) -> 85
+                    ch.isFootball -> 95
+                    ch.isSports -> 110
+                    ch.isArabic -> 120
+                    else -> 150
                 }
                 when (ch.playbackStatus) {
                     STATUS_UNAVAILABLE -> baseRank + 500

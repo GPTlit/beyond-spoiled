@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextFieldDefaults
@@ -47,10 +48,6 @@ import com.example.data.model.MediaItem
 import com.example.live.portraits.PlayerSearchResult
 import com.example.live.ui.components.PlayerAvatarPortrait
 import com.example.live.ui.components.ScoreCenterColors
-import com.example.ui.theme.BlackBackground
-import com.example.ui.theme.SurfaceCard
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -194,14 +191,14 @@ fun UniversalSearchScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(BlackBackground)
+            .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
             .padding(16.dp)
             .testTag("search_screen")
     ) {
         Text(
             text = "Search",
-            color = TextPrimary,
+            color = MaterialTheme.colorScheme.onBackground,
             fontSize = 28.sp,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(bottom = 12.dp)
@@ -211,23 +208,36 @@ fun UniversalSearchScreen(
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
-            placeholder = { Text("Movies, anime, live TV, footballers...", color = Color(0xFF636366)) },
+            placeholder = {
+                Text(
+                    "Movies, anime, live TV, footballers...",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
             leadingIcon = {
-                Icon(imageVector = Icons.Default.Search, contentDescription = null, tint = Color.Gray)
+                Icon(
+                    imageVector = Icons.Default.Search,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             },
             trailingIcon = {
                 if (query.isNotEmpty()) {
                     IconButton(onClick = { query = "" }) {
-                        Icon(imageVector = Icons.Default.Close, contentDescription = "Clear", tint = Color.Gray)
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Clear",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             },
             singleLine = true,
             colors = TextFieldDefaults.colors(
-                focusedContainerColor = SurfaceCard,
-                unfocusedContainerColor = SurfaceCard,
-                focusedTextColor = Color.White,
-                unfocusedTextColor = Color.White
+                focusedContainerColor = MaterialTheme.colorScheme.surface,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                unfocusedTextColor = MaterialTheme.colorScheme.onSurface
             ),
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier
@@ -245,7 +255,7 @@ fun UniversalSearchScreen(
         ) {
             Text(
                 text = if (query.isBlank()) "POPULAR & SUGGESTED" else "RESULTS ($totalCount)",
-                color = TextSecondary,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 1.sp
@@ -253,7 +263,7 @@ fun UniversalSearchScreen(
             if (isSearchingOnline) {
                 androidx.compose.material3.CircularProgressIndicator(
                     modifier = Modifier.size(16.dp),
-                    color = Color.White,
+                    color = MaterialTheme.colorScheme.primary,
                     strokeWidth = 2.dp
                 )
             }
@@ -288,7 +298,7 @@ fun UniversalSearchScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .background(SurfaceCard)
+                            .background(MaterialTheme.colorScheme.surface)
                             .clickable(enabled = onPlayerClick != null) {
                                 onPlayerClick?.invoke(player)
                             }
@@ -306,7 +316,7 @@ fun UniversalSearchScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = player.displayName,
-                                color = Color.White,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
@@ -316,7 +326,7 @@ fun UniversalSearchScreen(
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
                                     text = subtitle,
-                                    color = TextSecondary,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     fontSize = 12.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -345,7 +355,7 @@ fun UniversalSearchScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .background(SurfaceCard)
+                            .background(MaterialTheme.colorScheme.surface)
                             .clickable { onLiveChannelClick(ch) }
                             .padding(10.dp)
                             .testTag("search_live_channel_${ch.id}"),
@@ -355,7 +365,7 @@ fun UniversalSearchScreen(
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFF1A1B1E)),
+                                .background(MaterialTheme.colorScheme.surfaceVariant),
                             contentAlignment = Alignment.Center
                         ) {
                             if (!ch.logoUrl.isNullOrBlank()) {
@@ -376,7 +386,7 @@ fun UniversalSearchScreen(
                                     .ifBlank { "TV" }
                                 Text(
                                     text = initials,
-                                    color = Color.White,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -386,7 +396,7 @@ fun UniversalSearchScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = ch.name,
-                                color = Color.White,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
@@ -394,7 +404,7 @@ fun UniversalSearchScreen(
                             )
                             Text(
                                 text = "${ch.category} · LIVE",
-                                color = TextSecondary,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 fontSize = 12.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -408,7 +418,7 @@ fun UniversalSearchScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .background(SurfaceCard)
+                        .background(MaterialTheme.colorScheme.surface)
                         .clickable { onItemClick(item) }
                         .padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -443,14 +453,14 @@ fun UniversalSearchScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = item.title,
-                            color = Color.White,
+                            color = MaterialTheme.colorScheme.onSurface,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Spacer(modifier = Modifier.height(3.dp))
                         Text(
                             text = "${item.year} · ${item.category}",
-                            color = TextSecondary,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 12.sp
                         )
                         Spacer(modifier = Modifier.height(4.dp))
@@ -464,14 +474,14 @@ fun UniversalSearchScreen(
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = item.rating,
-                                color = Color.White,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Spacer(modifier = Modifier.width(10.dp))
                             Text(
                                 text = item.provider,
-                                color = Color(0xFF38BDF8),
+                                color = MaterialTheme.colorScheme.secondary,
                                 fontSize = 11.5.sp
                             )
                         }

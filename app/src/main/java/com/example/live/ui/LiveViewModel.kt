@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.live.data.api.LivescoreFootballProvider
+import com.example.live.data.api.SupabaseRestClient
 import com.example.live.data.database.LiveCredentialVault
 import com.example.live.data.database.LiveDatabase
 import com.example.live.data.models.CalendarDaySlot
@@ -42,11 +43,14 @@ import com.example.live.portraits.PlayerSearchResult
 import com.example.live.portraits.PortraitStatus
 import com.example.live.portraits.ResolvedPortrait
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -76,11 +80,14 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
         httpClient = portraitHttpClient
     )
 
+    private val supabaseClient = SupabaseRestClient(credentialVault)
+
     val footballRepository = FootballRepository(
         fixtureDao = database.fixtureDao(),
         footballCacheDao = database.footballCacheDao(),
         credentialVault = credentialVault,
-        provider = LivescoreFootballProvider()
+        provider = LivescoreFootballProvider(),
+        supabaseClient = supabaseClient
     )
 
     val iptvRepository = IptvRepository(
@@ -88,7 +95,9 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
         providerDao = database.providerDao(),
         channelDao = database.channelDao(),
         mappingDao = database.mappingDao(),
-        credentialVault = credentialVault
+        credentialVault = credentialVault,
+        supabaseClient = supabaseClient,
+        epgDao = database.epgProgrammeDao()
     )
 
     val epgRepository = BeinEpgRepository(
@@ -163,6 +172,17 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
+    private val _remotePagedChannels = MutableStateFlow<List<LiveChannel>>(emptyList())
+    private val _isLoadingMoreChannels = MutableStateFlow(false)
+    val isLoadingMoreChannels: StateFlow<Boolean> = _isLoadingMoreChannels.asStateFlow()
+    private val _hasMoreRemoteChannels = MutableStateFlow(false)
+    val hasMoreRemoteChannels: StateFlow<Boolean> = _hasMoreRemoteChannels.asStateFlow()
+    private val _remoteFilterTotalCount = MutableStateFlow(0)
+    val remoteFilterTotalCount: StateFlow<Int> = _remoteFilterTotalCount.asStateFlow()
+    private var remoteDirectoryOffset: Int = 0
+    private var activeRemoteFilterSignature: String = ""
+    private var remoteQueryJob: Job? = null
+
     private val _matchDetailBundle = MutableStateFlow<MatchDetailBundle?>(null)
     val matchDetailBundle: StateFlow<MatchDetailBundle?> = _matchDetailBundle.asStateFlow()
 
@@ -202,14 +222,16 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
         initialValue = emptyList()
     )
 
-    val channelEpgMap: StateFlow<Map<String, NowNextEpg>> = epgRepository
-        .observeChannelNowNextMap(allChannels)
-        .flowOn(Dispatchers.Default)
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = emptyMap()
-        )
+    val channelEpgMap: StateFlow<Map<String, NowNextEpg>> = combine(
+        epgRepository.observeChannelNowNextMap(allChannels),
+        iptvRepository.serverEpgMap
+    ) { localEpg, serverEpg ->
+        if (serverEpg.isEmpty()) localEpg else serverEpg + localEpg
+    }.flowOn(Dispatchers.Default).stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyMap()
+    )
 
     val repoDiagnostics: StateFlow<List<RepoSyncDiagnostic>> = iptvRepository.repoDiagnostics.stateIn(
         scope = viewModelScope,
@@ -241,27 +263,58 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
     val isLoadingUpcoming: StateFlow<Boolean> = footballRepository.isLoadingUpcoming
     val fixtureError: StateFlow<String?> = footballRepository.errorMessage
 
-    val totalChannelCount: StateFlow<Int> = allChannels.map { it.size }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = 0
-        )
+    val totalChannelCount: StateFlow<Int> = combine(
+        allChannels,
+        iptvRepository.directoryStats
+    ) { local, stats ->
+        if (stats != null && stats.totalActive > 0) {
+            maxOf(local.size + stats.remoteOverflowCount, stats.totalActive)
+        } else {
+            local.size
+        }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = 0
+    )
 
+    @Suppress("UNCHECKED_CAST")
     val displayedLiveChannels: StateFlow<List<LiveChannel>> = combine(
         allChannels,
+        _remotePagedChannels,
         _selectedChannelCategory,
         _selectedCountryRegion,
         _selectedLanguageFilter,
         _searchQuery
-    ) { channels, category, region, lang, query ->
-        LiveChannelDirectoryFilter.selectDisplayedChannels(
+    ) { args ->
+        val channels = args[0] as List<LiveChannel>
+        val remoteChannels = args[1] as List<LiveChannel>
+        val category = args[2] as String
+        val region = args[3] as String
+        val lang = args[4] as String
+        val query = args[5] as String
+
+        val localFiltered = LiveChannelDirectoryFilter.selectDisplayedChannels(
             allChannels = channels,
             selectedCategory = category,
             searchQuery = query,
             selectedRegion = region,
-            selectedLanguage = lang
+            selectedLanguage = lang,
+            featuredLimit = 120
         )
+        if (remoteChannels.isEmpty() ||
+            category.equals("Favorites", ignoreCase = true) ||
+            category.equals("Recent", ignoreCase = true)
+        ) {
+            localFiltered
+        } else {
+            val seenIds = localFiltered.mapTo(HashSet(localFiltered.size)) { it.id }
+            val seenUrls = localFiltered.mapTo(HashSet(localFiltered.size)) { it.streamUrl }
+            val appendedRemote = remoteChannels.filter { ch ->
+                !seenIds.contains(ch.id) && !seenUrls.contains(ch.streamUrl)
+            }
+            localFiltered + appendedRemote
+        }
     }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
@@ -635,6 +688,98 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
             kotlinx.coroutines.delay(900L)
             iptvRepository.ensurePublicIptvSourceIfNeeded(forceRestore = false)
             epgRepository.refreshIfStale()
+            if (iptvRepository.isSupabaseHybridActive()) {
+                refreshRemoteDirectory(reset = true)
+            }
+        }
+        viewModelScope.launch {
+            combine(
+                _selectedTab,
+                _searchQuery,
+                _selectedChannelCategory,
+                _selectedCountryRegion,
+                _selectedLanguageFilter
+            ) { tab, query, category, region, language ->
+                listOf(tab.name, query.trim(), category, region, language)
+            }
+                .distinctUntilChanged()
+                .collect {
+                    if (_selectedTab.value == LiveSectionTab.ALL_CHANNELS && iptvRepository.isSupabaseHybridActive()) {
+                        refreshRemoteDirectory(reset = true, debounceMs = if (_searchQuery.value.isNotBlank()) 220L else 0L)
+                    }
+                }
+        }
+    }
+
+    fun loadMoreRemoteChannels() {
+        if (!iptvRepository.isSupabaseHybridActive()) return
+        if (_isLoadingMoreChannels.value || !_hasMoreRemoteChannels.value) return
+        refreshRemoteDirectory(reset = false)
+    }
+
+    private fun refreshRemoteDirectory(reset: Boolean, debounceMs: Long = 0L) {
+        val category = _selectedChannelCategory.value
+        val region = _selectedCountryRegion.value
+        val language = _selectedLanguageFilter.value
+        val query = _searchQuery.value.trim()
+
+        if (category.equals("Favorites", ignoreCase = true) || category.equals("Recent", ignoreCase = true)) {
+            _remotePagedChannels.value = emptyList()
+            _hasMoreRemoteChannels.value = false
+            _remoteFilterTotalCount.value = 0
+            remoteDirectoryOffset = 0
+            return
+        }
+
+        val signature = "$query|$category|$region|$language"
+        if (reset) {
+            remoteQueryJob?.cancel()
+            val signatureChanged = signature != activeRemoteFilterSignature
+            activeRemoteFilterSignature = signature
+            remoteDirectoryOffset = 0
+            if (signatureChanged || query.isNotBlank()) {
+                _remotePagedChannels.value = emptyList()
+            }
+        }
+
+        val requestOffset = if (reset) 0 else remoteDirectoryOffset
+        val pageSize = 40
+
+        remoteQueryJob = viewModelScope.launch {
+            if (debounceMs > 0L) delay(debounceMs)
+            _isLoadingMoreChannels.value = true
+            try {
+                val res = iptvRepository.fetchRemoteDirectoryPage(
+                    query = query,
+                    category = category,
+                    region = region,
+                    language = language,
+                    excludePriority = query.isBlank(),
+                    limit = pageSize,
+                    offset = requestOffset
+                )
+                if (activeRemoteFilterSignature != signature) return@launch
+                res.onSuccess { page ->
+                    val newItems = page.channels.map { it.channel }
+                    val merged = if (reset) {
+                        newItems
+                    } else {
+                        (_remotePagedChannels.value + newItems).distinctBy { it.id }
+                    }
+                    _remotePagedChannels.value = merged
+                    remoteDirectoryOffset = requestOffset + newItems.size
+                    _remoteFilterTotalCount.value = page.totalCount
+                    _hasMoreRemoteChannels.value = newItems.isNotEmpty() && remoteDirectoryOffset < page.totalCount
+                }.onFailure {
+                    if (reset) {
+                        _hasMoreRemoteChannels.value = false
+                    }
+                }
+            } finally {
+                if (activeRemoteFilterSignature == signature) {
+                    _isLoadingMoreChannels.value = false
+                }
+            }
         }
     }
 
@@ -739,6 +884,18 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectLanguageFilter(language: String) {
         _selectedLanguageFilter.value = if (_selectedLanguageFilter.value == language) "All Languages" else language
+    }
+
+    fun applyChannelFilters(category: String, region: String, language: String) {
+        _selectedChannelCategory.value = category.ifBlank { "All" }
+        _selectedCountryRegion.value = region.ifBlank { "All Regions" }
+        _selectedLanguageFilter.value = language.ifBlank { "All Languages" }
+    }
+
+    fun resetChannelFilters() {
+        _selectedChannelCategory.value = "All"
+        _selectedCountryRegion.value = "All Regions"
+        _selectedLanguageFilter.value = "All Languages"
     }
 
     fun openMatchDetail(matchId: String) {
@@ -1083,13 +1240,29 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     suspend fun searchLiveChannels(query: String, limit: Int = 40): List<LiveChannel> {
-        return withContext(Dispatchers.Default) {
+        val localMatches = withContext(Dispatchers.Default) {
             LiveChannelDirectoryFilter.searchAllChannels(
                 allChannels = allChannels.value,
                 query = query,
                 limit = limit
             )
         }
+        val trimmed = query.trim()
+        if (!iptvRepository.isSupabaseHybridActive() || trimmed.length < 2) {
+            return localMatches
+        }
+        val remoteMatches = iptvRepository.fetchRemoteDirectoryPage(
+            query = trimmed,
+            excludePriority = false,
+            limit = limit,
+            offset = 0
+        ).getOrNull()?.channels?.map { it.channel }.orEmpty()
+
+        if (remoteMatches.isEmpty()) return localMatches
+        val seenIds = localMatches.mapTo(HashSet(localMatches.size)) { it.id }
+        val seenUrls = localMatches.mapTo(HashSet(localMatches.size)) { it.streamUrl }
+        val combined = localMatches + remoteMatches.filter { !seenIds.contains(it.id) && !seenUrls.contains(it.streamUrl) }
+        return combined.take(limit)
     }
 
     suspend fun searchPlayers(query: String): List<PlayerSearchResult> {
@@ -1255,6 +1428,9 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
                 footballRepository.refreshUpcomingTwoMonths(forceRefresh = true)
                 iptvRepository.refreshAllEnabledProviders()
                 epgRepository.refreshIfStale()
+                if (iptvRepository.isSupabaseHybridActive()) {
+                    refreshRemoteDirectory(reset = true)
+                }
                 _statusMessage.value = "Live schedules and multi-repo channels refreshed"
             } finally {
                 _isProviderBusy.value = false
@@ -1285,7 +1461,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
                 footballRepository.refreshFixturesForDate(_dateFilter.value, forceRefresh = true)
                 footballRepository.refreshLiveFixtures(forceRefresh = true)
                 footballRepository.refreshUpcomingTwoMonths(forceRefresh = true)
-                _statusMessage.value = "Synced football fixtures from livescoreFootball"
+                _statusMessage.value = "Synced football fixtures"
             } finally {
                 _isProviderBusy.value = false
             }

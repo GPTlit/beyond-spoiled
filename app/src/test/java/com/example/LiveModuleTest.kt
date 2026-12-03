@@ -222,13 +222,18 @@ class LiveModuleTest {
     }
 
     @Test
-    fun `tapping middle LIVE nav opens Live Hub and navigates to Live Settings with favorite tournaments`() {
+    fun `tapping middle LIVE nav opens Live Hub with researching state, hides settings button, and opens filter sheet`() {
         composeTestRule.onNodeWithTag("nav_live").performClick()
         composeTestRule.onNodeWithTag("live_hub_screen").assertIsDisplayed()
         composeTestRule.onNodeWithTag("live_search_field").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("live_filter_button").assertIsDisplayed()
         composeTestRule.onNodeWithTag("live_two_step_switcher").assertIsDisplayed()
         composeTestRule.onNodeWithTag("live_tab_live_matches").assertIsDisplayed()
         composeTestRule.onNodeWithTag("live_tab_all_channels").assertIsDisplayed()
+
+        // Settings gear removed from Live Hub top bar, and fixtures stay in researching loader rather than showing No Fixtures Available
+        composeTestRule.onNodeWithTag("live_settings_button").assertDoesNotExist()
+        composeTestRule.onNodeWithText("No Fixtures Available", ignoreCase = true).assertDoesNotExist()
 
         // Continuous fixtures section is rendered without old date/toggle clutter
         composeTestRule.onNodeWithTag("football_matches_section").assertIsDisplayed()
@@ -236,25 +241,21 @@ class LiveModuleTest {
         composeTestRule.onNodeWithTag("date_filter_today").assertDoesNotExist()
         composeTestRule.onNodeWithTag("schedule_day_strip").assertDoesNotExist()
 
-        // Step 2 (Live Channels) opens channel directory
-        composeTestRule.onNodeWithTag("live_tab_all_channels").performClick()
-        composeTestRule.onNodeWithTag("live_tab_all_channels").assertIsDisplayed()
-
-        // Open Live Settings -> displays Favorite Tournaments star list, livescoreFootball source card, M3U, Xtream, Manual controls
-        composeTestRule.onNodeWithTag("live_settings_button").performClick()
-        composeTestRule.onNodeWithTag("live_settings_screen").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("settings_favorite_tournaments").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("star_tournament_premier_league").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("live_settings_list").performScrollToNode(hasTestTag("settings_football_source_card"))
-        composeTestRule.onNodeWithTag("settings_football_source_card").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("live_settings_list").performScrollToNode(hasTestTag("settings_add_m3u_url"))
-        composeTestRule.onNodeWithTag("settings_add_m3u_url").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("live_settings_list").performScrollToNode(hasTestTag("settings_import_local_m3u"))
-        composeTestRule.onNodeWithTag("settings_import_local_m3u").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("live_settings_list").performScrollToNode(hasTestTag("settings_add_xtream"))
-        composeTestRule.onNodeWithTag("settings_add_xtream").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("live_settings_list").performScrollToNode(hasTestTag("settings_add_manual_channel"))
-        composeTestRule.onNodeWithTag("settings_add_manual_channel").assertIsDisplayed()
+        // Tap search filter button -> opens Sports, Region, and Languages YouTube-style filter sheet with Reset & Apply
+        composeTestRule.onNodeWithTag("live_filter_button").performClick()
+        composeTestRule.onNodeWithTag("live_filter_sheet").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Arabic Sports").assertIsDisplayed()
+        composeTestRule.onNodeWithText("International Sports").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Tunisia").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Mauritania").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Morocco").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Algeria").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Arabic").assertIsDisplayed()
+        composeTestRule.onNodeWithText("English").assertIsDisplayed()
+        composeTestRule.onNodeWithText("French").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Spanish").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("live_filter_reset").performClick()
+        composeTestRule.onNodeWithTag("live_filter_apply").performClick()
     }
 
     @Test

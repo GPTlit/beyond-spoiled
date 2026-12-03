@@ -678,6 +678,37 @@ fun MatchDetailScreen(
                                 }
                             }
                         }
+                        if (detailBundle != null) {
+                            item {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 4.dp)
+                                        .testTag("match_attribution_footer"),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    val providersLabel = detailBundle.dataProviders
+                                        .ifEmpty { listOf("Beyond Football") }
+                                        .joinToString(" · ")
+                                    val syncSuffix = detailBundle.lastSyncedAt
+                                        ?.takeIf { it.isNotBlank() }
+                                        ?.let { " · Synced $it" }
+                                        .orEmpty()
+                                    Text(
+                                        text = "Source: $providersLabel$syncSuffix",
+                                        color = ScoreCenterColors.TextSubtle,
+                                        fontSize = 11.sp
+                                    )
+                                    detailBundle.availabilityNote?.takeIf { it.isNotBlank() }?.let { note ->
+                                        Text(
+                                            text = note,
+                                            color = ScoreCenterColors.TextSubtle,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     MatchSubPill.LINEUPS -> {
@@ -843,17 +874,44 @@ fun MatchDetailScreen(
                         }
                         item {
                             Box(modifier = Modifier.padding(horizontal = 12.dp)) {
-                                StandingsTableCard(
-                                    title = match.competitionName,
-                                    rows = activeRows,
-                                    homeTeamId = match.homeTeam.id,
-                                    awayTeamId = match.awayTeam.id,
-                                    homeTeamName = match.homeTeam.name,
-                                    awayTeamName = match.awayTeam.name,
-                                    onTeamClick = { row ->
-                                        onClubClick(row.teamId, row.teamName, row.teamLogoUrl, match.competitionCategory)
+                                if (activeRows.isEmpty() &&
+                                    standingsFilter != StandingsFilterTab.OVERALL &&
+                                    detailBundle?.overallStandings?.isNotEmpty() == true
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(ScoreCenterColors.CardBg)
+                                            .padding(16.dp)
+                                            .testTag("standings_split_unsupported_note"),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "${standingsFilter.label} Standings Not Exposed",
+                                            color = ScoreCenterColors.TextWhite,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "Overall competition table only. Tap Standings above to view the full table.",
+                                            color = ScoreCenterColors.TextMuted,
+                                            fontSize = 12.5.sp
+                                        )
                                     }
-                                )
+                                } else {
+                                    StandingsTableCard(
+                                        title = match.competitionName,
+                                        rows = activeRows,
+                                        homeTeamId = match.homeTeam.id,
+                                        awayTeamId = match.awayTeam.id,
+                                        homeTeamName = match.homeTeam.name,
+                                        awayTeamName = match.awayTeam.name,
+                                        onTeamClick = { row ->
+                                            onClubClick(row.teamId, row.teamName, row.teamLogoUrl, match.competitionCategory)
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
@@ -911,17 +969,17 @@ fun MatchDetailScreen(
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
-                                    text = if (allChannels.isEmpty()) "Add an M3U / Xtream source in Live Settings or wait for the public IPTV directory." else "Tap Assign Channel to bind any Live TV stream to this match.",
+                                    text = if (allChannels.isEmpty()) "Public Live TV channels are syncing. Tap Assign Channel once loaded." else "Tap Assign Channel to bind any Live TV stream to this match.",
                                     color = ScoreCenterColors.TextMuted,
                                     fontSize = 12.5.sp,
                                     textAlign = TextAlign.Center
                                 )
                                 Spacer(modifier = Modifier.height(12.dp))
                                 Button(
-                                    onClick = { if (allChannels.isEmpty()) onOpenLiveSettings() else showChannelPicker = true },
+                                    onClick = { showChannelPicker = true },
                                     colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)
                                 ) {
-                                    Text(if (allChannels.isEmpty()) "Open Live Settings" else "Assign Channel", fontWeight = FontWeight.Bold)
+                                    Text("Assign Channel", fontWeight = FontWeight.Bold)
                                 }
                             }
                         }

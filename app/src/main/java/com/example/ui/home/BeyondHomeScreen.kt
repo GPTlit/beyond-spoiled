@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -37,19 +38,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.prefs.LocalAppStrings
 import com.example.ui.cast.CastDialog
 import com.example.ui.components.BeyondInfinityLoader
 import com.example.ui.details.OverflowActionSheet
 import com.example.ui.navigation.Screen
-import com.example.ui.theme.BlackBackground
-import com.example.ui.theme.SurfaceCard
-import com.example.ui.theme.TextSecondary
 import kotlinx.coroutines.delay
 
 @Composable
@@ -79,10 +77,12 @@ fun BeyondHomeScreen(
         }
     }
 
+    val strings = LocalAppStrings.current
+
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(BlackBackground)
+            .background(MaterialTheme.colorScheme.background)
             .testTag("beyond_home_screen")
     ) {
         LazyColumn(
@@ -105,7 +105,7 @@ fun BeyondHomeScreen(
                         .minimumInteractiveComponentSize()
                         .height(48.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(SurfaceCard)
+                        .background(MaterialTheme.colorScheme.surface)
                         .clickable { onNavigate(Screen.Search) }
                         .padding(horizontal = 14.dp)
                         .testTag("home_search_bar"),
@@ -114,13 +114,13 @@ fun BeyondHomeScreen(
                     Icon(
                         imageVector = Icons.Default.Search,
                         contentDescription = "Search",
-                        tint = TextSecondary,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
                         text = "Search movies, shows, anime, live TV...",
-                        color = TextSecondary,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 14.sp
                     )
                 }
@@ -155,7 +155,10 @@ fun BeyondHomeScreen(
                                             .height(5.dp)
                                             .width(if (selected) 18.dp else 6.dp)
                                             .clip(RoundedCornerShape(4.dp))
-                                            .background(if (selected) Color.White else Color(0xFF3A3A44))
+                                            .background(
+                                                if (selected) MaterialTheme.colorScheme.onBackground
+                                                else MaterialTheme.colorScheme.outlineVariant
+                                            )
                                             .clickable { heroIndex = idx }
                                     )
                                 }
@@ -209,7 +212,7 @@ fun BeyondHomeScreen(
                             .fillMaxWidth()
                             .padding(horizontal = 24.dp, vertical = 48.dp)
                             .clip(RoundedCornerShape(16.dp))
-                            .background(SurfaceCard)
+                            .background(MaterialTheme.colorScheme.surface)
                             .padding(24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
@@ -217,20 +220,20 @@ fun BeyondHomeScreen(
                         Icon(
                             imageVector = Icons.Rounded.Extension,
                             contentDescription = null,
-                            tint = Color.White,
+                            tint = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(36.dp)
                         )
                         Spacer(modifier = Modifier.height(12.dp))
                         Text(
                             text = "No Catalog Feeds Loaded",
-                            color = Color.White,
+                            color = MaterialTheme.colorScheme.onSurface,
                             fontSize = 17.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Check your internet connection or manage your installed Beyond add-ons to load real movies and shows.",
-                            color = TextSecondary,
+                            text = strings.connectionBeyondError,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 13.sp,
                             textAlign = TextAlign.Center
                         )
@@ -238,21 +241,21 @@ fun BeyondHomeScreen(
                         Button(
                             onClick = { viewModel.refreshFeeds() },
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = Color.White,
-                                contentColor = Color.Black
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
                             )
                         ) {
-                            Text("Retry", fontWeight = FontWeight.Bold)
+                            Text(strings.retryLabel, fontWeight = FontWeight.Bold)
                         }
                         Spacer(modifier = Modifier.height(8.dp))
                         Button(
                             onClick = { viewModel.openAddons() },
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = Color(0xFF222228),
-                                contentColor = Color.White
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                contentColor = MaterialTheme.colorScheme.onSurface
                             )
                         ) {
-                            Text("Open Add-ons", color = Color.White)
+                            Text("Open Add-ons")
                         }
                     }
                 }

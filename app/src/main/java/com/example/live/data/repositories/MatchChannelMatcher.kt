@@ -16,11 +16,18 @@ data class MatchedChannel(
 object MatchChannelMatcher {
 
     private val broadcasterHintTokens = listOf(
-        "ssc", "saudi sport", "roshn", "spl", "thmanyah", "shahid", "riyadiya",
+        "ssc", "saudi sport", "roshn", "spl", "thmanyah", "ثمانية", "shahid", "riyadiya",
         "premier league", "epl", "sky sport", "tnt sport", "usa network", "peacock",
-        "bein", "la liga", "laliga", "movistar", "espn", "champions league", "ucl",
+        "bein", "بي ان", "la liga", "laliga", "movistar", "espn", "champions league", "ucl",
         "paramount", "cbs sport", "dazn", "bundesliga", "serie a", "abu dhabi",
-        "ad sport", "ligue 1", "canal+", "europa league", "alkass", "sport"
+        "ad sport", "ligue 1", "canal+", "europa league", "alkass", "supersport",
+        "super sport", "espn africa", "arryadia", "on time", "alwan", "sport"
+    )
+
+    private val africanLeagueTokens = listOf(
+        "africa", "caf", "afcon", "cosafa", "psl", "betway premiership", "south africa",
+        "egyptian", "botola", "morocco", "tunisian", "nigeria", "algeria", "senegal",
+        "kenya", "ghana", "cameroon", "ivory coast"
     )
 
     private val tokenSplitRegex = Regex("[^\\p{L}\\p{N}]+")
@@ -151,8 +158,12 @@ object MatchChannelMatcher {
 
         // 3. Automatic metadata matching using team names, competition name, and broadcast aliases
         val teamTokens = extractTeamTokens(match.homeTeam.name) + extractTeamTokens(match.awayTeam.name)
-        val competitionKeywords = competitionBroadcasterKeywords(match.competitionCategory, match.competitionName)
+        val competitionKeywords = competitionBroadcasterKeywords(
+            category = match.competitionCategory,
+            rawName = "${match.competitionName} ${match.competitionCountry}"
+        )
         val cleanComp = match.competitionName.lowercase(Locale.US)
+        val isAfricanComp = isAfricanCompetition(match.competitionCategory, "${match.competitionName} ${match.competitionCountry}")
 
         val candidates: Iterable<PreparedChannel> = if (index.useDirectScan) {
             index.allChannels
@@ -201,6 +212,24 @@ object MatchChannelMatcher {
                 reason = reason ?: "${match.competitionCategory.shortName} broadcaster"
             }
 
+            // Priority regional football broadcaster bonuses:
+            // - beIN SPORTS for MENA Premier League, La Liga & UEFA competitions
+            // - Thmanyah & SSC for Saudi competitions
+            // - SuperSport & ESPN Africa for African football coverage
+            val primaryBonus = primaryCompetitionBroadcasterBonus(
+                category = match.competitionCategory,
+                isAfricanCompetition = isAfricanComp,
+                searchTarget = searchTarget
+            )
+            if (primaryBonus > 0) {
+                autoScore += primaryBonus
+                reason = reason ?: when {
+                    match.competitionCategory == CompetitionCategory.SAUDI_PRO_LEAGUE -> "Saudi football broadcaster"
+                    isAfricanComp -> "African football broadcaster"
+                    else -> "MENA ${match.competitionCategory.shortName} broadcaster"
+                }
+            }
+
             if (autoScore > 0 && (ch.isFootball || ch.isSports)) {
                 autoScore += 25
             }
@@ -243,41 +272,75 @@ object MatchChannelMatcher {
         return (compound + tokens).distinct()
     }
 
+    private fun isAfricanCompetition(category: CompetitionCategory, rawText: String): Boolean {
+        if (category != CompetitionCategory.OTHER && category != CompetitionCategory.ALL) return false
+        val lower = rawText.lowercase(Locale.US)
+        return africanLeagueTokens.any { lower.contains(it) }
+    }
+
+    private fun primaryCompetitionBroadcasterBonus(
+        category: CompetitionCategory,
+        isAfricanCompetition: Boolean,
+        searchTarget: String
+    ): Int {
+        val isBein = searchTarget.contains("bein") || searchTarget.contains("بي ان") || searchTarget.contains("بي إن")
+        val isThmanyah = searchTarget.contains("thmanyah") || searchTarget.contains("ثمانية") || searchTarget.contains("ثمانيه")
+        val isSsc = searchTarget.contains("ssc") || searchTarget.contains("ksa sport") || searchTarget.contains("riyadiya")
+        val isSuperSport = searchTarget.contains("supersport") || searchTarget.contains("super sport")
+        val isEspnAfrica = searchTarget.contains("espn") && searchTarget.contains("africa")
+
+        return when {
+            category == CompetitionCategory.SAUDI_PRO_LEAGUE && isThmanyah -> 85
+            category == CompetitionCategory.SAUDI_PRO_LEAGUE && isSsc -> 75
+            (category == CompetitionCategory.PREMIER_LEAGUE ||
+                category == CompetitionCategory.LA_LIGA ||
+                category == CompetitionCategory.CHAMPIONS_LEAGUE ||
+                category == CompetitionCategory.EUROPA_LEAGUE) && isBein -> 85
+            isAfricanCompetition && isSuperSport -> 95
+            isAfricanCompetition && isEspnAfrica -> 90
+            else -> 0
+        }
+    }
+
     private fun competitionBroadcasterKeywords(
         category: CompetitionCategory,
         rawName: String
     ): List<String> {
         return when (category) {
             CompetitionCategory.SAUDI_PRO_LEAGUE -> listOf(
-                "ssc", "saudi sport", "roshn", "spl", "thmanyah", "shahid", "riyadiya"
+                "thmanyah", "ثمانية", "ssc", "saudi sport", "roshn", "spl", "shahid", "riyadiya"
             )
             CompetitionCategory.PREMIER_LEAGUE -> listOf(
-                "premier league", "epl", "sky sport", "tnt sport", "usa network", "peacock", "bein sport"
+                "bein sport", "bein", "premier league", "epl", "supersport", "sky sport", "tnt sport", "nbc", "usa network", "peacock"
             )
             CompetitionCategory.LA_LIGA -> listOf(
-                "la liga", "laliga", "bein sport", "movistar", "espn+", "espn deportes"
+                "bein sport", "bein", "la liga", "laliga", "supersport", "movistar", "espn+", "espn deportes"
             )
             CompetitionCategory.CHAMPIONS_LEAGUE -> listOf(
-                "champions league", "ucl", "bein sport", "tnt sport", "paramount", "cbs sport", "dazn"
+                "bein sport", "bein", "champions league", "ucl", "supersport", "tnt sport", "paramount", "cbs sport", "dazn"
             )
             CompetitionCategory.BUNDESLIGA -> listOf(
-                "bundesliga", "sky sport", "dazn", "espn"
+                "bundesliga", "bein sport", "sky sport", "dazn", "espn"
             )
             CompetitionCategory.SERIE_A -> listOf(
                 "serie a", "abu dhabi", "ad sport", "tnt sport", "paramount", "dazn"
             )
             CompetitionCategory.LIGUE_1 -> listOf(
-                "ligue 1", "bein sport", "dazn", "canal+"
+                "ligue 1", "bein sport", "bein", "dazn", "canal+"
             )
             CompetitionCategory.EUROPA_LEAGUE -> listOf(
-                "europa league", "bein sport", "tnt sport", "paramount", "cbs sport"
+                "bein sport", "bein", "europa league", "supersport", "tnt sport", "paramount", "cbs sport"
             )
             CompetitionCategory.ALL, CompetitionCategory.OTHER -> {
                 val lower = rawName.lowercase(Locale.US)
-                if (lower.contains("arab") || lower.contains("gulf") || lower.contains("asia")) {
-                    listOf("alkass", "ssc", "bein", "ad sport", "abu dhabi")
-                } else {
-                    emptyList()
+                when {
+                    africanLeagueTokens.any { lower.contains(it) } -> listOf(
+                        "supersport", "super sport", "espn africa", "bein", "on time", "ontime", "arryadia"
+                    )
+                    lower.contains("arab") || lower.contains("gulf") || lower.contains("asia") || lower.contains("saudi") -> listOf(
+                        "thmanyah", "ssc", "alkass", "bein", "ad sport", "abu dhabi", "dubai sport"
+                    )
+                    else -> emptyList()
                 }
             }
         }

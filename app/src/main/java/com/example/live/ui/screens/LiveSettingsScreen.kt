@@ -273,9 +273,9 @@ fun LiveSettingsScreen(
                 }
             }
 
-            // Section 1: Football Data Source (livescoreFootball)
+            // Section 1: Football Data Source
             item {
-                SettingsSectionHeader("FOOTBALL DATA SOURCE (LIVESCOREFOOTBALL)")
+                SettingsSectionHeader("FOOTBALL DATA SOURCE")
                 Spacer(modifier = Modifier.height(6.dp))
                 val syncLabel = footballFreshnessInfo.lastSuccessfulSyncAt?.takeIf { it.isNotBlank() }
                     ?: "Not synced yet"
@@ -302,7 +302,7 @@ fun LiveSettingsScreen(
                 }
                 SettingsActionCard(
                     icon = Icons.Rounded.SportsSoccer,
-                    title = "livescoreFootball Snapshot API (worldcup26.ir)",
+                    title = "Football Fixtures Snapshot Sync",
                     subtitle = subtitleText,
                     accentTint = Color.White,
                     onClick = onSyncFootballDataNow,

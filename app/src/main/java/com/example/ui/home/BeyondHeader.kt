@@ -18,22 +18,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import com.example.ui.theme.AvatarMediumGray
-import com.example.ui.theme.ButtonDarkGray
-import com.example.ui.theme.TextPrimary
 import com.google.firebase.auth.FirebaseUser
 
 @Composable
@@ -45,7 +42,7 @@ fun BeyondHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .background(Color.Black)
+            .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
             .padding(horizontal = 16.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -54,7 +51,7 @@ fun BeyondHeader(
         // Left: Clean "Beyond" branding
         Text(
             text = "Beyond",
-            color = TextPrimary,
+            color = MaterialTheme.colorScheme.onBackground,
             fontSize = 24.sp,
             fontWeight = FontWeight.Bold,
             letterSpacing = (-0.5).sp,
@@ -65,13 +62,12 @@ fun BeyondHeader(
         Row(
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Circular Profile / Sign-In Avatar
             Box(
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
                     .size(40.dp)
                     .clip(CircleShape)
-                    .background(if (currentUser != null) AvatarMediumGray else ButtonDarkGray)
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
                     .clickable { onProfileClick() }
                     .testTag(if (currentUser != null) "profile_avatar_button" else "header_sign_in_button"),
                 contentAlignment = Alignment.Center
@@ -92,7 +88,7 @@ fun BeyondHeader(
                         ?.ifBlank { "U" } ?: "U"
                     Text(
                         text = initials,
-                        color = Color.White,
+                        color = MaterialTheme.colorScheme.onSurface,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -100,7 +96,7 @@ fun BeyondHeader(
                     Icon(
                         imageVector = Icons.Default.Person,
                         contentDescription = "Profile",
-                        tint = Color.White,
+                        tint = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(21.dp)
                     )
                 }

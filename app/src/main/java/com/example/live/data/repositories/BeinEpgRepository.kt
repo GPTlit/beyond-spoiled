@@ -44,7 +44,8 @@ class BeinEpgRepository(
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .followRedirects(true)
-        .build()
+        .build(),
+    private val isHybridActive: () -> Boolean = { credentialVault.isSupabaseConfigured() }
 ) {
     companion object {
         val EPG_SOURCES = listOf(
@@ -71,6 +72,13 @@ class BeinEpgRepository(
     }
 
     suspend fun refreshIfStale(): EpgSyncReport = withContext(Dispatchers.IO) {
+        if (isHybridActive()) {
+            val count = epgDao.getCount()
+            return@withContext EpgSyncReport(
+                programmeCount = count,
+                sourceUsed = "Supabase server-processed EPG"
+            )
+        }
         val lastSync = credentialVault.getLastEpgSyncMs()
         val count = epgDao.getCount()
         if (count > 0 && System.currentTimeMillis() - lastSync < EPG_STALE_MS) {

@@ -34,6 +34,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -244,7 +245,10 @@ fun LiveChannelGridButton(
             .fillMaxWidth()
             .height(if (subtitleText.isNotBlank()) 136.dp else 126.dp)
             .clip(RoundedCornerShape(14.dp))
-            .background(if (channel.isFavorite) Color(0xFF232329) else SurfaceCard)
+            .background(
+                if (channel.isFavorite) MaterialTheme.colorScheme.surfaceVariant
+                else MaterialTheme.colorScheme.surface
+            )
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick
@@ -259,7 +263,7 @@ fun LiveChannelGridButton(
                 .fillMaxWidth()
                 .weight(1f)
                 .clip(RoundedCornerShape(10.dp))
-                .background(Color(0xFF1A1A20)),
+                .background(MaterialTheme.colorScheme.surfaceVariant),
             contentAlignment = Alignment.Center
         ) {
             if (logoRequest != null) {
@@ -275,7 +279,7 @@ fun LiveChannelGridButton(
             } else {
                 Text(
                     text = monogram,
-                    color = Color(0xFFE4E4E7),
+                    color = MaterialTheme.colorScheme.onSurface,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1
@@ -333,7 +337,7 @@ fun LiveChannelGridButton(
 
         Text(
             text = channel.name,
-            color = if (isUnavailable) Color(0xFFA1A1AA) else TextPrimary,
+            color = if (isUnavailable) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
             textAlign = TextAlign.Center,
@@ -345,7 +349,7 @@ fun LiveChannelGridButton(
         if (subtitleText.isNotBlank()) {
             Text(
                 text = subtitleText,
-                color = TextSecondary,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 10.sp,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
@@ -936,20 +940,20 @@ fun LiveEmptySetupCard(
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 8.dp)
             .clip(RoundedCornerShape(16.dp))
-            .background(SurfaceCard)
+            .background(MaterialTheme.colorScheme.surface)
             .padding(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Icon(
-            imageVector = Icons.Rounded.Settings,
+            imageVector = Icons.Rounded.LiveTv,
             contentDescription = null,
-            tint = Color.White,
+            tint = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.size(34.dp)
         )
         Spacer(modifier = Modifier.height(10.dp))
         Text(
             text = title,
-            color = TextPrimary,
+            color = MaterialTheme.colorScheme.onSurface,
             fontSize = 16.sp,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center
@@ -957,7 +961,7 @@ fun LiveEmptySetupCard(
         Spacer(modifier = Modifier.height(6.dp))
         Text(
             text = message,
-            color = TextSecondary,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             fontSize = 13.sp,
             textAlign = TextAlign.Center
         )
@@ -965,8 +969,8 @@ fun LiveEmptySetupCard(
         Button(
             onClick = onActionClick,
             colors = ButtonDefaults.buttonColors(
-                containerColor = Color.White,
-                contentColor = Color.Black
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary
             )
         ) {
             Text(actionLabel, fontWeight = FontWeight.Bold)

@@ -402,7 +402,54 @@ class LivescoreFootballIntegrationTest {
             val leaguesResult = liveProvider.fetchLeagues(kind = "club", availableOnly = true)
             assertTrue(leaguesResult is FootballApiResult.Success)
             val leagues = (leaguesResult as FootballApiResult.Success).data.data
-            assertTrue(leagues.any { it.slug == "eng.1" || it.slug == "esp.1" })
+            assertTrue(leagues.isNotEmpty())
+            val slug = leagues.firstOrNull { it.slug == "eng.1" }?.slug
+                ?: leagues.firstOrNull { it.slug == "esp.1" }?.slug
+                ?: leagues.first().slug
+
+            // Verify fixtures endpoint & pagination
+            val fixturesRes = liveProvider.fetchFixturesPage(leagueSlug = slug, status = "all", page = 1, limit = 20)
+            assertTrue("Expected fixtures success for $slug", fixturesRes is FootballApiResult.Success)
+            val fixturesPage = (fixturesRes as FootballApiResult.Success).data.data
+            assertTrue("Expected at least 1 fixture in $slug", fixturesPage.matches.isNotEmpty())
+
+            // Verify live status query succeeds cleanly (may be empty if no live game at this minute)
+            val liveRes = liveProvider.fetchFixturesPage(leagueSlug = slug, status = "live", page = 1, limit = 20)
+            assertTrue("Expected live fixtures query success for $slug", liveRes is FootballApiResult.Success)
+
+            // Verify standings endpoint
+            val standingsRes = liveProvider.fetchStandings(leagueSlug = slug)
+            assertTrue("Expected standings success for $slug", standingsRes is FootballApiResult.Success)
+            val standings = (standingsRes as FootballApiResult.Success).data.data.rows
+            assertTrue("Expected non-empty standings rows for $slug", standings.isNotEmpty())
+
+            // Verify clubs endpoint
+            val clubsRes = liveProvider.fetchClubs(leagueSlug = slug)
+            assertTrue("Expected clubs success for $slug", clubsRes is FootballApiResult.Success)
+            assertTrue("Expected clubs list for $slug", (clubsRes as FootballApiResult.Success).data.data.isNotEmpty())
+
+            // Verify match summary + plays using a real finished or live event from fixtures
+            val finishedOrLive = liveProvider.fetchFixturesPage(leagueSlug = slug, status = "finished", page = 1, limit = 5)
+            val targetMatch = (finishedOrLive as? FootballApiResult.Success)?.data?.data?.matches?.firstOrNull()
+                ?: fixturesPage.matches.first()
+            val rawEventId = LivescoreFootballProvider.extractRawEventId(targetMatch.id)
+
+            val summaryRes = liveProvider.fetchMatchSummary(slug, rawEventId)
+            assertTrue("Expected summary success for $slug/$rawEventId", summaryRes is FootballApiResult.Success)
+            val summaryJson = (summaryRes as FootballApiResult.Success).data.rawJson
+
+            val playsRes = liveProvider.fetchMatchPlays(slug, rawEventId, page = 1, limit = 200, importantOnly = true)
+            assertTrue("Expected plays success for $slug/$rawEventId", playsRes is FootballApiResult.Success)
+            val plays = (playsRes as FootballApiResult.Success).data.data
+
+            val bundle = liveProvider.parseMatchDetailJson(
+                summaryJson = summaryJson,
+                match = targetMatch,
+                plays = plays,
+                standingsRows = standings
+            )
+            assertEquals(targetMatch.id, bundle.matchId)
+            assertTrue(bundle.dataProviders.isNotEmpty())
         } else {
             assertTrue(metaResult is FootballApiResult.Error)
         }

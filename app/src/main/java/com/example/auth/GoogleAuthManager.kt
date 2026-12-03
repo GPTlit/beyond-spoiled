@@ -65,12 +65,20 @@ class GoogleAuthManager(
         return { firebaseAuth.removeAuthStateListener(listener) }
     }
 
+    private fun resolveWebClientId(): String? {
+        return try {
+            context.getString(R.string.default_web_client_id).takeIf { it.isNotBlank() }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     suspend fun attemptAutoSignIn(): FirebaseUser? {
         val firebaseAuth = auth ?: return null
         if (firebaseAuth.currentUser != null) return firebaseAuth.currentUser
         val activityContext = context.findActivity() ?: context
         return try {
-            val clientId = context.getString(R.string.default_web_client_id)
+            val clientId = resolveWebClientId() ?: return null
             val googleIdOption = GetGoogleIdOption.Builder()
                 .setFilterByAuthorizedAccounts(true)
                 .setServerClientId(clientId)
@@ -106,7 +114,10 @@ class GoogleAuthManager(
         val activityContext = context.findActivity() ?: context
 
         return try {
-            val serverClientId = context.getString(R.string.default_web_client_id)
+            val serverClientId = resolveWebClientId()
+                ?: return Result.failure(
+                    IllegalStateException("Firebase is not initialized. Please rebuild the app with google-services.json.")
+                )
             val googleIdOption = GetSignInWithGoogleOption.Builder(serverClientId)
                 .build()
 

@@ -1,0 +1,201 @@
+{
+  "entities": {
+    "UserPrivateAccount": {
+      "title": "UserPrivateAccount",
+      "description": "Owner-only private user account settings and email isolation.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the account owner."
+        },
+        "email": {
+          "type": "string",
+          "description": "Optional verified Google email isolated from public profiles."
+        },
+        "themeMode": {
+          "type": "string",
+          "enum": ["DARK", "LIGHT", "SYSTEM"],
+          "description": "Preferred UI theme mode."
+        },
+        "appLanguage": {
+          "type": "string",
+          "enum": ["EN", "AR", "FR"],
+          "description": "Preferred UI language."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp written with FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update timestamp written with FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "themeMode", "appLanguage", "createdAt", "updatedAt"]
+    },
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Searchable customizable user social profile without PII.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the profile owner."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Customizable public display name."
+        },
+        "displayNameLower": {
+          "type": "string",
+          "description": "Lowercase display name for prefix search."
+        },
+        "handle": {
+          "type": "string",
+          "description": "Customizable @handle without spaces."
+        },
+        "handleLower": {
+          "type": "string",
+          "description": "Lowercase handle for Firestore prefix queries."
+        },
+        "bio": {
+          "type": "string",
+          "description": "Optional public bio."
+        },
+        "avatarUri": {
+          "type": "string",
+          "description": "Optional public avatar URL or photo reference."
+        },
+        "discoverable": {
+          "type": "boolean",
+          "description": "Whether other signed-in users can discover this profile."
+        },
+        "favoriteCompetitions": {
+          "type": "array",
+          "description": "Bounded list of starred football competition category names."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp written with FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update timestamp written with FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "displayNameLower",
+        "handle",
+        "handleLower",
+        "discoverable",
+        "favoriteCompetitions",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PublicLibraryEntry": {
+      "title": "PublicLibraryEntry",
+      "description": "User favorite movie/show/anime, watchlist, anticipation list, rating, and comment entry.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "mediaId": {
+          "type": "string",
+          "description": "Canonical Stremio/catalog media identifier."
+        },
+        "title": {
+          "type": "string",
+          "description": "Media title."
+        },
+        "posterUrl": {
+          "type": "string",
+          "description": "Optional artwork URL."
+        },
+        "mediaType": {
+          "type": "string",
+          "enum": ["MOVIE", "TV_SHOW", "ANIME"],
+          "description": "Media type category."
+        },
+        "favorite": {
+          "type": "boolean",
+          "description": "Whether the title is in Favorite list."
+        },
+        "watchlist": {
+          "type": "boolean",
+          "description": "Whether the title is in Watchlist."
+        },
+        "anticipated": {
+          "type": "boolean",
+          "description": "Whether the title is in Anticipation list."
+        },
+        "remindRelease": {
+          "type": "boolean",
+          "description": "Whether user enabled a release/episode reminder."
+        },
+        "discoverable": {
+          "type": "boolean",
+          "description": "Mirrors profile visibility so list queries remain secure without parent get()."
+        },
+        "rating": {
+          "type": "number",
+          "description": "Optional user rating from 0 to 10."
+        },
+        "comment": {
+          "type": "string",
+          "description": "Optional user review or comment."
+        },
+        "year": {
+          "type": "string",
+          "description": "Optional release year label."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp written with FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update timestamp written with FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "ownerId",
+        "mediaId",
+        "title",
+        "mediaType",
+        "favorite",
+        "watchlist",
+        "anticipated",
+        "remindRelease",
+        "discoverable",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPrivateAccount" },
+      "description": "Private owner-only account settings and email isolation."
+    },
+    "/public_profiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Searchable public profiles with favorites, bio, and starred competitions."
+    },
+    "/public_profiles/{userId}/library/{itemKey}": {
+      "schema": { "$ref": "#/entities/PublicLibraryEntry" },
+      "description": "Per-user movies, shows, anime, anticipation list, ratings, and comments."
+    }
+  }
+}

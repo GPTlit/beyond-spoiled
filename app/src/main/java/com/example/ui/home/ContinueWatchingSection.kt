@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -41,7 +42,6 @@ import coil.request.ImageRequest
 import com.example.data.model.MediaItem
 import com.example.ui.theme.ProgressPlayed
 import com.example.ui.theme.ProgressRemaining
-import com.example.ui.theme.TextPrimary
 
 @Composable
 fun ContinueWatchingSection(
@@ -55,7 +55,7 @@ fun ContinueWatchingSection(
     Column(modifier = modifier.fillMaxWidth()) {
         Text(
             text = "Continue Watching",
-            color = TextPrimary,
+            color = MaterialTheme.colorScheme.onBackground,
             fontSize = 20.sp,
             fontWeight = FontWeight.Bold,
             letterSpacing = (-0.3).sp,

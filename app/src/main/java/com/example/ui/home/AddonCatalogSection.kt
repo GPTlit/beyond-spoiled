@@ -23,7 +23,7 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -43,9 +43,6 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.data.model.MediaItem
 import com.example.data.stremio.model.AddonCatalogFeed
-import com.example.ui.theme.SurfaceCard
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
 
 @Composable
 fun HeroSpotlightBanner(
@@ -225,7 +222,7 @@ fun AddonCatalogSection(
         ) {
             Text(
                 text = feed.catalogName,
-                color = TextPrimary,
+                color = MaterialTheme.colorScheme.onBackground,
                 fontSize = 19.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = (-0.3).sp
@@ -234,12 +231,12 @@ fun AddonCatalogSection(
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(6.dp))
-                    .background(Color(0xFF222228))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
                     .padding(horizontal = 8.dp, vertical = 3.dp)
             ) {
                 Text(
                     text = "${feed.items.size} titles",
-                    color = Color(0xFF9CA3AF),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium
                 )
@@ -283,7 +280,7 @@ fun RealMoviePosterCard(
                 .fillMaxWidth()
                 .height(172.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(SurfaceCard)
+                .background(MaterialTheme.colorScheme.surface)
         ) {
             // Real Poster Image (downsampled to exact card dimensions)
             if (item.posterUrl != null) {
@@ -364,7 +361,7 @@ fun RealMoviePosterCard(
         // Title below poster for readability
         Text(
             text = item.title,
-            color = Color.White,
+            color = MaterialTheme.colorScheme.onBackground,
             fontSize = 12.5.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
@@ -373,7 +370,7 @@ fun RealMoviePosterCard(
 
         Text(
             text = item.category.ifEmpty { item.provider },
-            color = TextSecondary,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             fontSize = 11.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
