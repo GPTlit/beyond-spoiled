@@ -1183,7 +1183,10 @@ private fun PublicUserProfileSheetContent(
         if (bundle.profile.favoriteCompetitions.isNotEmpty()) {
             SectionLabel(text = strings.tabTournaments.uppercase())
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(bundle.profile.favoriteCompetitions) { comp ->
+                items(
+                    items = bundle.profile.favoriteCompetitions.distinct(),
+                    key = { comp -> "fav_comp_$comp" }
+                ) { comp ->
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))

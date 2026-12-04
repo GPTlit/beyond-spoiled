@@ -15,8 +15,10 @@ import com.example.data.stremio.model.StremioCatalogDefinition
 import com.example.data.stremio.model.StremioMetaDetail
 import com.example.data.stremio.model.StremioStream
 import com.example.data.stremio.model.StremioSubtitle
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -24,6 +26,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -36,7 +39,9 @@ class MediaRepository(
     val context: Context? = null,
     val addonManager: AddonManager = AddonManager(database.addonDao()),
     val apiClient: StremioApiClient = StremioApiClient(),
-    private val scope: CoroutineScope = CoroutineScope(Dispatchers.IO)
+    private val scope: CoroutineScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> }
+    )
 ) {
     val downloadManager: RealDownloadManager? = context?.let {
         RealDownloadManager.getInstance(it, database.downloadDao())
@@ -126,12 +131,14 @@ class MediaRepository(
 
     init {
         scope.launch {
-            addonManager.installedAddons.collect { addons ->
-                val key = addons.filter { it.isEnabled }.joinToString(",") { it.id }
-                val force = key != lastAddonKey
-                lastAddonKey = key
-                refreshAddonFeeds(force = force)
-            }
+            addonManager.installedAddons
+                .catch { _isLoadingFeeds.value = false }
+                .collect { addons ->
+                    val key = addons.filter { it.isEnabled }.joinToString(",") { it.id }
+                    val force = key != lastAddonKey
+                    lastAddonKey = key
+                    runCatching { refreshAddonFeeds(force = force) }
+                }
         }
     }
 
@@ -325,7 +332,7 @@ class MediaRepository(
                 if (allFeeds.isNotEmpty()) {
                     lastFeedRefreshAtMs = System.currentTimeMillis()
                     val primaryMovies = allFeeds.filter { it.type == "movie" }.flatMap { it.items }.distinctBy { it.id }
-                    _greatMovies.value = primaryMovies.ifEmpty { allFeeds.first().items }
+                    _greatMovies.value = primaryMovies.ifEmpty { allFeeds.firstOrNull()?.items.orEmpty() }
 
                     val animeItems = allFeeds.filter { it.type.equals("anime", ignoreCase = true) }
                         .flatMap { it.items }

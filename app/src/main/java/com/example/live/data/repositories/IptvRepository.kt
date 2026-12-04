@@ -76,7 +76,7 @@ class IptvRepository(
 ) {
     companion object {
         private const val DEPRECATED_GIST_PROVIDER_ID = "prov_featured_bein_gist"
-        private const val MAX_LOCAL_PRIORITY_CHANNELS = 350
+        private const val MAX_LOCAL_PRIORITY_CHANNELS = 450
     }
 
     private val _directoryStats = MutableStateFlow<SupabaseDirectoryStats?>(null)
@@ -713,12 +713,32 @@ class IptvRepository(
                 .thenBy { it.lastValidatedMs }
         ).take(maxToProbe)
         if (candidates.isEmpty()) return@withContext emptyMap()
-        streamValidationService.validateSources(
-            dao = channelSourceDao,
-            sources = candidates,
-            force = force,
-            channelDao = channelDao
-        )
+        val priorityCandidates = candidates.filter { it.sourceRepo in priorityRepos }
+        val otherCandidates = candidates.filter { it.sourceRepo !in priorityRepos }
+        val combinedResults = linkedMapOf<String, StreamValidationResult>()
+        if (priorityCandidates.isNotEmpty()) {
+            combinedResults.putAll(
+                streamValidationService.validateSources(
+                    dao = channelSourceDao,
+                    sources = priorityCandidates,
+                    force = force,
+                    channelDao = channelDao,
+                    preserveUnverifiedOnFailure = true
+                )
+            )
+        }
+        if (otherCandidates.isNotEmpty()) {
+            combinedResults.putAll(
+                streamValidationService.validateSources(
+                    dao = channelSourceDao,
+                    sources = otherCandidates,
+                    force = force,
+                    channelDao = channelDao,
+                    preserveUnverifiedOnFailure = false
+                )
+            )
+        }
+        combinedResults
     }
 
     suspend fun getAlternateSourcesForChannel(channel: LiveChannel): List<ChannelSourceEntity> =

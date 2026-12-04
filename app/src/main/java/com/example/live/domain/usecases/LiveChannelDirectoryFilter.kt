@@ -110,7 +110,7 @@ object LiveChannelDirectoryFilter {
             scored.sortWith(
                 compareBy<Pair<Int, LiveChannel>> { it.first }
                     .thenBy { ArabicSportsCatalog.importedPriorityOrderRank(it.second) }
-                    .thenBy { ArabicSportsCatalog.extendedLiveSportsOrderRank(it.second) }
+                    .thenBy { ArabicSportsCatalog.extendedPriorityOrderRank(it.second) }
                     .thenBy { !it.second.isPlayableInApp }
                     .thenByDescending { it.second.playbackStatus == ArabicSportsCatalog.STATUS_WORKING }
                     .thenBy { it.second.logoUrl.isNullOrBlank() }
@@ -195,7 +195,7 @@ object LiveChannelDirectoryFilter {
         if (importedRank != Int.MAX_VALUE) {
             return -200 + importedRank
         }
-        val extendedRank = ArabicSportsCatalog.extendedLiveSportsOrderRank(ch)
+        val extendedRank = ArabicSportsCatalog.extendedPriorityOrderRank(ch)
         if (extendedRank != Int.MAX_VALUE) {
             return -200 + extendedRank
         }

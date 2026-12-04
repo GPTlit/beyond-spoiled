@@ -2,6 +2,8 @@ package com.example.data.torrent
 
 import android.content.Context
 import android.util.Log
+import com.example.BeyondApplication
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -100,7 +102,7 @@ class LocalTorrentStreamEngine {
             "udp://explodie.org:6969/announce"
         )
 
-        private val metadataHttpClient = OkHttpClient.Builder()
+        private val metadataHttpClient = BeyondApplication.sharedHttpClient.newBuilder()
             .connectTimeout(1600, TimeUnit.MILLISECONDS)
             .readTimeout(2000, TimeUnit.MILLISECONDS)
             .followRedirects(true)
@@ -184,12 +186,21 @@ class LocalTorrentStreamEngine {
                         response.use { resp ->
                             val info = try {
                                 if (resp.isSuccessful) {
-                                    val bytes = resp.body?.bytes()
-                                    if (bytes != null && bytes.isNotEmpty() && bytes[0] == 'd'.code.toByte()) {
-                                        TorrentInfo.bdecode(bytes)
-                                    } else null
+                                    val contentLen = resp.body?.contentLength() ?: -1L
+                                    if (contentLen > 4L * 1024L * 1024L) {
+                                        null
+                                    } else {
+                                        val bytes = resp.body?.source()?.let { src ->
+                                            src.request(4L * 1024L * 1024L)
+                                            val len = minOf(src.buffer.size, 4L * 1024L * 1024L).toInt()
+                                            src.buffer.snapshot(len).toByteArray()
+                                        }
+                                        if (bytes != null && bytes.isNotEmpty() && bytes[0] == 'd'.code.toByte()) {
+                                            TorrentInfo.bdecode(bytes)
+                                        } else null
+                                    }
                                 } else null
-                            } catch (_: Exception) {
+                            } catch (_: Throwable) {
                                 null
                             }
                             if (cont.isActive) cont.resume(info)
@@ -229,7 +240,9 @@ class LocalTorrentStreamEngine {
         }
     }
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> }
+    )
     private val _status = MutableStateFlow<TorrentStreamStatus>(TorrentStreamStatus.Idle)
     val status: StateFlow<TorrentStreamStatus> = _status.asStateFlow()
 
@@ -239,6 +252,7 @@ class LocalTorrentStreamEngine {
     private val _cachedSegments = MutableStateFlow<List<CachedSegment>>(emptyList())
     val cachedSegments: StateFlow<List<CachedSegment>> = _cachedSegments.asStateFlow()
 
+    private val handleLock = Any()
     @Volatile private var activeHandle: TorrentHandle? = null
     @Volatile private var activeInfoHash: String? = null
     @Volatile private var activeFileName: String = ""
@@ -252,6 +266,16 @@ class LocalTorrentStreamEngine {
     private var prefetchJob: Job? = null
     private var serverThread: Thread? = null
     private val clientExecutor = Executors.newFixedThreadPool(8)
+
+    private inline fun <T> withValidHandle(handle: TorrentHandle, block: (TorrentHandle) -> T): T? {
+        if (isStopped) return null
+        return synchronized(handleLock) {
+            if (isStopped || activeHandle !== handle) return null
+            runCatching {
+                if (handle.isValid) block(handle) else null
+            }.getOrNull()
+        }
+    }
 
     fun startStream(
         context: Context,
@@ -271,25 +295,26 @@ class LocalTorrentStreamEngine {
             cleanHash.isNotEmpty() &&
             cleanHash == activeInfoHash &&
             existingHandle != null &&
-            existingHandle.isValid &&
             existingServer != null &&
             !existingServer.isClosed &&
             existingUrl != null &&
             _status.value !is TorrentStreamStatus.Error
         ) {
-            try {
-                existingHandle.resume()
-            } catch (_: Exception) {
+            val statusSnapshot = withValidHandle(existingHandle) { h ->
+                runCatching { h.resume() }
+                val st = h.status()
+                st.numPeers() to (st.downloadPayloadRate() / 1024)
             }
-            val st = existingHandle.status()
-            _status.value = TorrentStreamStatus.Ready(
-                localHttpUrl = existingUrl,
-                fileName = activeFileName,
-                fileSizeBytes = activeFileSizeBytes,
-                peers = st.numPeers(),
-                downloadRateKBps = st.downloadPayloadRate() / 1024
-            )
-            return
+            if (statusSnapshot != null) {
+                _status.value = TorrentStreamStatus.Ready(
+                    localHttpUrl = existingUrl,
+                    fileName = activeFileName,
+                    fileSizeBytes = activeFileSizeBytes,
+                    peers = statusSnapshot.first,
+                    downloadRateKBps = statusSnapshot.second
+                )
+                return
+            }
         }
 
         stop()
@@ -432,9 +457,9 @@ class LocalTorrentStreamEngine {
                     var lastBridgeTick = 0
                     val totalTargetPieces = (lastPiece - firstPiece + 1).coerceAtLeast(1)
 
-                    while (isActive && !isStopped && handle.isValid) {
-                        try {
-                            val st = handle.status()
+                    while (isActive && !isStopped) {
+                        val validSnapshot = withValidHandle(handle) { h ->
+                            val st = h.status()
                             _liveStats.value = TorrentLiveStats(
                                 peers = st.numPeers(),
                                 downloadRateKBps = st.downloadPayloadRate() / 1024,
@@ -445,7 +470,7 @@ class LocalTorrentStreamEngine {
                             val segments = ArrayList<CachedSegment>()
                             var runStart = -1
                             for (p in firstPiece..lastPiece) {
-                                val has = handle.havePiece(p)
+                                val has = h.havePiece(p)
                                 if (has && runStart < 0) {
                                     runStart = p
                                 } else if (!has && runStart >= 0) {
@@ -467,6 +492,10 @@ class LocalTorrentStreamEngine {
                                 )
                             }
                             _cachedSegments.value = segments
+                            true
+                        }
+                        if (validSnapshot != true) break
+                        try {
 
                             val playheadPiece = ((fileOffset + activeBytePosition) / pieceLength)
                                 .toInt()
@@ -475,61 +504,62 @@ class LocalTorrentStreamEngine {
                             lastBridgeTick++
                             if (playheadPiece != lastPrefetchedPlayhead || lastBridgeTick % 3 == 0) {
                                 lastPrefetchedPlayhead = playheadPiece
-
-                                // 1. Immediate forward playback runway
-                                val windowEnd = (playheadPiece + 10).coerceAtMost(lastPiece)
-                                for (p in playheadPiece..windowEnd) {
-                                    if (!handle.havePiece(p)) {
-                                        val offset = p - playheadPiece
-                                        handle.piecePriority(
-                                            p,
-                                            if (offset <= 2) Priority.TOP_PRIORITY else Priority.SIX
-                                        )
-                                        handle.setPieceDeadline(p, offset * 180)
-                                    }
-                                }
-
-                                // 2. Immediate backward cushion from playhead/jump for instant -10s rewind
-                                val backStart = (playheadPiece - 1).coerceAtLeast(firstPiece)
-                                val backFloor = (playheadPiece - 6).coerceAtLeast(firstPiece)
-                                for (p in backStart downTo backFloor) {
-                                    if (!handle.havePiece(p)) {
-                                        val dist = playheadPiece - p
-                                        handle.piecePriority(p, Priority.SIX)
-                                        handle.setPieceDeadline(p, dist * 220)
-                                    }
-                                }
-
-                                // 3. Bidirectional gap-bridging: advance earliest beginning gap forward AND
-                                // pull backward from the jump point until earlier cached data meets up.
-                                if (playheadPiece > firstPiece + 1) {
-                                    var earliestGapFromStart = -1
-                                    for (p in firstPiece until playheadPiece) {
-                                        if (!handle.havePiece(p)) {
-                                            earliestGapFromStart = p
-                                            break
+                                withValidHandle(handle) { h ->
+                                    // 1. Immediate forward playback runway
+                                    val windowEnd = (playheadPiece + 10).coerceAtMost(lastPiece)
+                                    for (p in playheadPiece..windowEnd) {
+                                        if (!h.havePiece(p)) {
+                                            val offset = p - playheadPiece
+                                            h.piecePriority(
+                                                p,
+                                                if (offset <= 2) Priority.TOP_PRIORITY else Priority.SIX
+                                            )
+                                            h.setPieceDeadline(p, offset * 180)
                                         }
                                     }
-                                    var latestGapBeforeJump = -1
-                                    for (p in (playheadPiece - 1) downTo firstPiece) {
-                                        if (!handle.havePiece(p)) {
-                                            latestGapBeforeJump = p
-                                            break
+
+                                    // 2. Immediate backward cushion from playhead/jump for instant -10s rewind
+                                    val backStart = (playheadPiece - 1).coerceAtLeast(firstPiece)
+                                    val backFloor = (playheadPiece - 6).coerceAtLeast(firstPiece)
+                                    for (p in backStart downTo backFloor) {
+                                        if (!h.havePiece(p)) {
+                                            val dist = playheadPiece - p
+                                            h.piecePriority(p, Priority.SIX)
+                                            h.setPieceDeadline(p, dist * 220)
                                         }
                                     }
-                                    if (earliestGapFromStart in firstPiece until playheadPiece) {
-                                        val bridgeForwardEnd = minOf(playheadPiece - 1, earliestGapFromStart + 3)
-                                        for (p in earliestGapFromStart..bridgeForwardEnd) {
-                                            if (!handle.havePiece(p)) {
-                                                handle.piecePriority(p, Priority.FIVE)
+
+                                    // 3. Bidirectional gap-bridging: advance earliest beginning gap forward AND
+                                    // pull backward from the jump point until earlier cached data meets up.
+                                    if (playheadPiece > firstPiece + 1) {
+                                        var earliestGapFromStart = -1
+                                        for (p in firstPiece until playheadPiece) {
+                                            if (!h.havePiece(p)) {
+                                                earliestGapFromStart = p
+                                                break
                                             }
                                         }
-                                    }
-                                    if (latestGapBeforeJump in firstPiece until playheadPiece) {
-                                        val bridgeBackwardFloor = maxOf(firstPiece, latestGapBeforeJump - 3)
-                                        for (p in latestGapBeforeJump downTo bridgeBackwardFloor) {
-                                            if (!handle.havePiece(p)) {
-                                                handle.piecePriority(p, Priority.FIVE)
+                                        var latestGapBeforeJump = -1
+                                        for (p in (playheadPiece - 1) downTo firstPiece) {
+                                            if (!h.havePiece(p)) {
+                                                latestGapBeforeJump = p
+                                                break
+                                            }
+                                        }
+                                        if (earliestGapFromStart in firstPiece until playheadPiece) {
+                                            val bridgeForwardEnd = minOf(playheadPiece - 1, earliestGapFromStart + 3)
+                                            for (p in earliestGapFromStart..bridgeForwardEnd) {
+                                                if (!h.havePiece(p)) {
+                                                    h.piecePriority(p, Priority.FIVE)
+                                                }
+                                            }
+                                        }
+                                        if (latestGapBeforeJump in firstPiece until playheadPiece) {
+                                            val bridgeBackwardFloor = maxOf(firstPiece, latestGapBeforeJump - 3)
+                                            for (p in latestGapBeforeJump downTo bridgeBackwardFloor) {
+                                                if (!h.havePiece(p)) {
+                                                    h.piecePriority(p, Priority.FIVE)
+                                                }
                                             }
                                         }
                                     }
@@ -568,12 +598,16 @@ class LocalTorrentStreamEngine {
                     start()
                 }
 
+                val initialStats = withValidHandle(handle) { h ->
+                    val st = h.status()
+                    st.numPeers() to (st.downloadPayloadRate() / 1024)
+                }
                 _status.value = TorrentStreamStatus.Ready(
                     localHttpUrl = localUrl,
                     fileName = fileName,
                     fileSizeBytes = fileSize,
-                    peers = handle.status().numPeers(),
-                    downloadRateKBps = handle.status().downloadPayloadRate() / 1024
+                    peers = initialStats?.first ?: 0,
+                    downloadRateKBps = initialStats?.second ?: 0
                 )
             } catch (t: Throwable) {
                 Log.e(TAG, "Torrent stream error", t)
@@ -697,21 +731,23 @@ class LocalTorrentStreamEngine {
 
                         if (pieceIdx != lastPrioritizedPiece) {
                             lastPrioritizedPiece = pieceIdx
-                            handle.piecePriority(pieceIdx, Priority.TOP_PRIORITY)
-                            handle.setPieceDeadline(pieceIdx, 0)
-                            val lookaheadEnd = (pieceIdx + 5).coerceAtMost(lastPiece)
-                            for (p in (pieceIdx + 1)..lookaheadEnd) {
-                                if (!handle.havePiece(p)) {
-                                    handle.piecePriority(p, Priority.SIX)
-                                    handle.setPieceDeadline(p, (p - pieceIdx) * 180)
+                            withValidHandle(handle) { h ->
+                                h.piecePriority(pieceIdx, Priority.TOP_PRIORITY)
+                                h.setPieceDeadline(pieceIdx, 0)
+                                val lookaheadEnd = (pieceIdx + 5).coerceAtMost(lastPiece)
+                                for (p in (pieceIdx + 1)..lookaheadEnd) {
+                                    if (!h.havePiece(p)) {
+                                        h.piecePriority(p, Priority.SIX)
+                                        h.setPieceDeadline(p, (p - pieceIdx) * 180)
+                                    }
                                 }
                             }
                         }
 
                         var lastPieceActivity = System.currentTimeMillis()
-                        var prevPayload = handle.status().totalPayloadDownload()
-                        while (!handle.havePiece(pieceIdx) && !isStopped && !sock.isClosed) {
-                            val nowPayload = handle.status().totalPayloadDownload()
+                        var prevPayload = withValidHandle(handle) { it.status().totalPayloadDownload() } ?: 0L
+                        while ((withValidHandle(handle) { it.havePiece(pieceIdx) } == false) && !isStopped && !sock.isClosed) {
+                            val nowPayload = withValidHandle(handle) { it.status().totalPayloadDownload() } ?: break
                             if (nowPayload > prevPayload) {
                                 prevPayload = nowPayload
                                 lastPieceActivity = System.currentTimeMillis()
@@ -719,7 +755,7 @@ class LocalTorrentStreamEngine {
                             if (System.currentTimeMillis() - lastPieceActivity > 14_000L) return
                             Thread.sleep(40)
                         }
-                        if (isStopped || sock.isClosed) return
+                        if (isStopped || sock.isClosed || withValidHandle(handle) { it.isValid } != true) return
 
                         val pieceEndByte = ((pieceIdx + 1).toLong() * pieceLength) - fileOffset - 1L
                         val maxReadableEnd = minOf(end, pieceEndByte)
@@ -744,7 +780,7 @@ class LocalTorrentStreamEngine {
                         }
                     }
                 }
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
             }
         }
     }
@@ -761,18 +797,22 @@ class LocalTorrentStreamEngine {
         streamJob = null
         try {
             serverSocket?.close()
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
         serverSocket = null
         serverThread = null
-        val handle = activeHandle
-        activeHandle = null
-        if (handle != null) {
-            try {
-                if (handle.isValid) {
-                    sharedSession?.remove(handle)
+        synchronized(handleLock) {
+            val handle = activeHandle
+            activeHandle = null
+            if (handle != null) {
+                try {
+                    if (handle.isValid) {
+                        synchronized(sessionLock) {
+                            sharedSession?.remove(handle)
+                        }
+                    }
+                } catch (_: Throwable) {
                 }
-            } catch (_: Exception) {
             }
         }
         _liveStats.value = TorrentLiveStats()

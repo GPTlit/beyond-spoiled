@@ -11,6 +11,8 @@ import com.example.data.manga.MangaMetaData
 import com.example.data.manga.MangaReadingMode
 import com.example.data.manga.MangaRepository
 import com.example.data.manga.MangaSummary
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -86,6 +88,8 @@ class MangaViewModel @JvmOverloads constructor(
     private val _lastReadChapterId = MutableStateFlow<String?>(null)
     val lastReadChapterId: StateFlow<String?> = _lastReadChapterId.asStateFlow()
 
+    private val safeCoroutineHandler = CoroutineExceptionHandler { _, _ -> }
+
     private var listJob: Job? = null
     private var detailJob: Job? = null
     private var readerJob: Job? = null
@@ -150,7 +154,7 @@ class MangaViewModel @JvmOverloads constructor(
 
     private fun loadCatalogPage(page: Int, append: Boolean) {
         listJob?.cancel()
-        listJob = viewModelScope.launch {
+        listJob = viewModelScope.launch(safeCoroutineHandler) {
             if (append) {
                 _isLoadingMore.value = true
             } else {
@@ -158,42 +162,51 @@ class MangaViewModel @JvmOverloads constructor(
                 _listError.value = null
             }
 
-            val query = _searchQuery.value.trim()
-            val result = if (query.isNotBlank()) {
-                repository.searchManga(query = query, page = page)
-            } else {
-                repository.fetchMangaList(
-                    type = _selectedType.value,
-                    state = _selectedState.value,
-                    category = _selectedCategory.value,
-                    page = page
-                )
-            }
-
-            result.fold(
-                onSuccess = { payload ->
-                    val merged = if (append) {
-                        (_mangaList.value + payload.items).distinctBy { it.id }
-                    } else {
-                        payload.items
-                    }
-                    _mangaList.value = merged
-                    if (payload.metaData.categories.isNotEmpty() || payload.metaData.types.isNotEmpty()) {
-                        _metaData.value = payload.metaData
-                    }
-                    _currentPage.value = payload.page
-                    _totalPages.value = payload.metaData.totalPages.coerceAtLeast(1)
-                    _sourceLabel.value = payload.sourceLabel
-                    _listError.value = null
-                },
-                onFailure = { error ->
-                    if (!append) {
-                        _listError.value = error.message ?: "Unable to reach mangahook-api."
-                    }
+            try {
+                val query = _searchQuery.value.trim()
+                val result = if (query.isNotBlank()) {
+                    repository.searchManga(query = query, page = page)
+                } else {
+                    repository.fetchMangaList(
+                        type = _selectedType.value,
+                        state = _selectedState.value,
+                        category = _selectedCategory.value,
+                        page = page
+                    )
                 }
-            )
-            _isLoadingList.value = false
-            _isLoadingMore.value = false
+
+                result.fold(
+                    onSuccess = { payload ->
+                        val merged = if (append) {
+                            (_mangaList.value + payload.items).distinctBy { it.id }
+                        } else {
+                            payload.items
+                        }
+                        _mangaList.value = merged
+                        if (payload.metaData.categories.isNotEmpty() || payload.metaData.types.isNotEmpty()) {
+                            _metaData.value = payload.metaData
+                        }
+                        _currentPage.value = payload.page
+                        _totalPages.value = payload.metaData.totalPages.coerceAtLeast(1)
+                        _sourceLabel.value = payload.sourceLabel
+                        _listError.value = null
+                    },
+                    onFailure = { error ->
+                        if (!append) {
+                            _listError.value = error.message ?: "Unable to load catalog."
+                        }
+                    }
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                if (!append) {
+                    _listError.value = t.message ?: "Unable to load catalog."
+                }
+            } finally {
+                _isLoadingList.value = false
+                _isLoadingMore.value = false
+            }
         }
     }
 
@@ -202,15 +215,21 @@ class MangaViewModel @JvmOverloads constructor(
         _lastReadChapterId.value = repository.getLastReadChapter(summary.id)?.first
         _detailState.value = MangaUiState.Loading
         detailJob?.cancel()
-        detailJob = viewModelScope.launch {
-            repository.fetchMangaDetail(summary.id).fold(
-                onSuccess = { detail ->
-                    _detailState.value = MangaUiState.Success(detail)
-                },
-                onFailure = { err ->
-                    _detailState.value = MangaUiState.Error(err.message ?: "Failed to load chapters.")
-                }
-            )
+        detailJob = viewModelScope.launch(safeCoroutineHandler) {
+            try {
+                repository.fetchMangaDetail(summary.id).fold(
+                    onSuccess = { detail ->
+                        _detailState.value = MangaUiState.Success(detail)
+                    },
+                    onFailure = { err ->
+                        _detailState.value = MangaUiState.Error(err.message ?: "Failed to load chapters.")
+                    }
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                _detailState.value = MangaUiState.Error(t.message ?: "Failed to load chapters.")
+            }
         }
     }
 
@@ -235,20 +254,26 @@ class MangaViewModel @JvmOverloads constructor(
         _readerState.value = MangaUiState.Loading
 
         readerJob?.cancel()
-        readerJob = viewModelScope.launch {
-            repository.fetchChapterPages(summary.id, chapter.id).fold(
-                onSuccess = { pages ->
-                    val hydrated = pages.copy(
-                        title = pages.title.ifBlank { mangaTitle },
-                        chapterTitle = pages.chapterTitle.ifBlank { chapter.name },
-                        chapterListIds = pages.chapterListIds.ifEmpty { detail?.chapters.orEmpty() }
-                    )
-                    _readerState.value = MangaUiState.Success(hydrated)
-                },
-                onFailure = { err ->
-                    _readerState.value = MangaUiState.Error(err.message ?: "Failed to load chapter pages.")
-                }
-            )
+        readerJob = viewModelScope.launch(safeCoroutineHandler) {
+            try {
+                repository.fetchChapterPages(summary.id, chapter.id).fold(
+                    onSuccess = { pages ->
+                        val hydrated = pages.copy(
+                            title = pages.title.ifBlank { mangaTitle },
+                            chapterTitle = pages.chapterTitle.ifBlank { chapter.name },
+                            chapterListIds = pages.chapterListIds.ifEmpty { detail?.chapters.orEmpty() }
+                        )
+                        _readerState.value = MangaUiState.Success(hydrated)
+                    },
+                    onFailure = { err ->
+                        _readerState.value = MangaUiState.Error(err.message ?: "Failed to load chapter pages.")
+                    }
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                _readerState.value = MangaUiState.Error(t.message ?: "Failed to load chapter pages.")
+            }
         }
     }
 

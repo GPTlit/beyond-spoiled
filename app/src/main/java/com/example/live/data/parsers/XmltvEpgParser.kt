@@ -25,7 +25,11 @@ object XmltvEpgParser {
 
     private val isoOffsetRegex = Regex("([+-]\\d{2}):(\\d{2})$")
 
-    fun parse(inputStream: InputStream): XmltvParseResult {
+    fun parse(
+        inputStream: InputStream,
+        minEndEpochMs: Long = 0L,
+        maxProgrammes: Int = 25_000
+    ): XmltvParseResult {
         val channels = LinkedHashMap<String, XmltvChannelInfo>()
         val programmes = ArrayList<EpgProgrammeEntity>()
 
@@ -49,7 +53,7 @@ object XmltvEpgParser {
         var inChannel = false
 
         var eventType = parser.eventType
-        while (eventType != XmlPullParser.END_DOCUMENT) {
+        while (eventType != XmlPullParser.END_DOCUMENT && programmes.size < maxProgrammes) {
             when (eventType) {
                 XmlPullParser.START_TAG -> {
                     when (parser.name.lowercase(Locale.US)) {
@@ -117,7 +121,12 @@ object XmltvEpgParser {
                         }
                         "programme" -> {
                             val chId = progChannelId
-                            if (!chId.isNullOrBlank() && progTitle.isNotBlank() && progStartMs > 0L && progEndMs > progStartMs) {
+                            if (!chId.isNullOrBlank() &&
+                                progTitle.isNotBlank() &&
+                                progStartMs > 0L &&
+                                progEndMs > progStartMs &&
+                                progEndMs >= minEndEpochMs
+                            ) {
                                 val info = channels[chId]
                                 val displayName = info?.displayName ?: chId
                                 val combinedDesc = listOfNotNull(

@@ -289,7 +289,7 @@ fun LiveSettingsScreen(
                     " · Rate limit $rem/$max"
                 } ?: ""
                 val subtitleText = buildString {
-                    append("No API key required. Direct MongoDB snapshots served by background listener")
+                    append("Fixtures, scores, lineups, and standings synced in background")
                     if (footballFreshnessInfo.activeClubCompetitions > 0 || footballFreshnessInfo.matchesCount > 0) {
                         append(" (${footballFreshnessInfo.activeClubCompetitions} club leagues · ${footballFreshnessInfo.matchesCount} matches$intlNote).")
                     } else {
@@ -372,8 +372,8 @@ fun LiveSettingsScreen(
                     if (providers.none { it.type == ProviderType.PUBLIC_API }) {
                         SettingsActionCard(
                             icon = Icons.Rounded.Refresh,
-                            title = "Enable Public Live TV Directory (iptv-org)",
-                            subtitle = "Restore free-to-air live sports & TV channels from the public GitHub API",
+                            title = "Enable Public Live TV Directory",
+                            subtitle = "Restore free-to-air live sports & TV channels",
                             accentTint = Color.White,
                             onClick = onRestorePublicIptv,
                             testTag = "settings_restore_public_iptv"
@@ -384,10 +384,11 @@ fun LiveSettingsScreen(
 
             if (repoDiagnostics.isNotEmpty()) {
                 item {
-                    SettingsSectionHeader("IPTV REPOSITORY SYNC STATUS (${repoDiagnostics.size})")
+                    SettingsSectionHeader("CHANNEL DIRECTORY SYNC STATUS (${repoDiagnostics.size})")
                     Spacer(modifier = Modifier.height(6.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        repoDiagnostics.forEach { diag ->
+                        repoDiagnostics.forEachIndexed { idx, diag ->
+                            val cleanLabel = sanitizeDirectoryLabel(diag.repoLabel, idx)
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -401,7 +402,7 @@ fun LiveSettingsScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = diag.repoLabel,
+                                        text = cleanLabel,
                                         color = TextPrimary,
                                         fontSize = 14.sp,
                                         fontWeight = FontWeight.Bold
@@ -422,7 +423,7 @@ fun LiveSettingsScreen(
                                 if (!diag.errorMessage.isNullOrBlank()) {
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(
-                                        text = diag.errorMessage,
+                                        text = sanitizeDiagnosticError(diag.errorMessage),
                                         color = Color(0xFFB4B4BC),
                                         fontSize = 11.sp,
                                         maxLines = 2,
@@ -883,3 +884,20 @@ private fun SettingsActionCard(
         }
     }
 }
+
+private fun sanitizeDirectoryLabel(raw: String, index: Int): String {
+    val lower = raw.lowercase()
+    return when {
+        lower.contains("sport") || lower.contains("bein") -> "Sports Directory"
+        lower.contains("ara") || lower.contains("arab") -> "Arabic TV Directory"
+        lower.contains("iptv-org") || lower.contains("github") || lower.contains("/") -> "Channel Feed ${index + 1}"
+        else -> raw
+    }
+}
+
+private fun sanitizeDiagnosticError(raw: String): String {
+    return raw
+        .replace(Regex("https?://\\S+", RegexOption.IGNORE_CASE), "remote host")
+        .replace(Regex("(github|iptv-org|free-tv|worldcup26|livescorefootball)", RegexOption.IGNORE_CASE), "feed")
+}
+

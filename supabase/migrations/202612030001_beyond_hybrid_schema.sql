@@ -322,7 +322,7 @@ AS $$
             TRIM(COALESCE(p_category, 'All')) AS cat,
             TRIM(COALESCE(p_region, 'All Regions')) AS reg,
             TRIM(COALESCE(p_language, 'All Languages')) AS lang,
-            LEAST(GREATEST(COALESCE(p_limit, 40), 1), 250) AS safe_limit,
+            LEAST(GREATEST(COALESCE(p_limit, 40), 1), 500) AS safe_limit,
             GREATEST(COALESCE(p_offset, 0), 0) AS safe_offset
     ),
     filtered AS (

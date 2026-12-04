@@ -1,5 +1,6 @@
 package com.example.live.data.api
 
+import com.example.BeyondApplication
 import com.example.live.data.database.ChannelSourceEntity
 import com.example.live.data.database.RepoSyncDiagnosticEntity
 import com.example.live.data.database.UnifiedChannelEntity
@@ -9,11 +10,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.security.MessageDigest
-import java.util.concurrent.TimeUnit
 
 data class RepoPlaylistSpec(
     val id: String,
@@ -35,11 +37,10 @@ class GitHubIptvDiscoveryService(
     private val nexusProvider: IptvNexusProvider = IptvNexusProvider(),
     private val extraPlaylistSpecs: List<RepoPlaylistSpec> = DEFAULT_PLAYLIST_SPECS,
     private val disableNetworkDefaults: Boolean = false,
-    private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .build()
+    private val client: OkHttpClient = BeyondApplication.httpClient(
+        connectTimeoutSec = 12L,
+        readTimeoutSec = 25L
+    )
 ) {
     companion object {
         const val ARABIC_SPORTS_PROVIDER_ID = "prov_arabic_sports_curated"
@@ -107,12 +108,13 @@ class GitHubIptvDiscoveryService(
         }
 
         val (nexusResult, playlistResults) = coroutineScope {
+            val semaphore = Semaphore(2)
             val nexusDeferred = async(Dispatchers.IO) {
-                fetchNexusRepo()
+                semaphore.withPermit { fetchNexusRepo() }
             }
             val playlistDeferreds = specs.map { spec ->
                 async(Dispatchers.IO) {
-                    fetchPlaylistSpec(spec)
+                    semaphore.withPermit { fetchPlaylistSpec(spec) }
                 }
             }
             nexusDeferred.await() to playlistDeferreds.awaitAll()
@@ -240,8 +242,8 @@ class GitHubIptvDiscoveryService(
                         )
                     )
                 }
-                val text = resp.body?.string().orEmpty()
-                if (text.isBlank()) {
+                val bodyStream = resp.body?.byteStream()
+                if (bodyStream == null) {
                     return RepoFetchResult(
                         channels = emptyList(),
                         diagnostic = RepoSyncDiagnosticEntity(
@@ -254,13 +256,15 @@ class GitHubIptvDiscoveryService(
                         )
                     )
                 }
-                val parsed = M3uParser.parseText(
-                    content = text,
-                    providerId = ARABIC_SPORTS_PROVIDER_ID,
-                    sourceRepo = spec.repoLabel,
-                    defaultCountryCode = spec.defaultCountryCode,
-                    defaultLanguageCode = spec.defaultLanguageCode
-                )
+                val parsed = bodyStream.use { stream ->
+                    M3uParser.parse(
+                        inputStream = stream,
+                        providerId = ARABIC_SPORTS_PROVIDER_ID,
+                        sourceRepo = spec.repoLabel,
+                        defaultCountryCode = spec.defaultCountryCode,
+                        defaultLanguageCode = spec.defaultLanguageCode
+                    )
+                }
                 RepoFetchResult(
                     channels = parsed,
                     diagnostic = buildDiagnostic(

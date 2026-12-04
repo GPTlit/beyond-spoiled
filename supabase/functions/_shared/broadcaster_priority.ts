@@ -134,9 +134,16 @@ export function normalizeCanonicalKey(rawName: string, tvgId?: string | null): s
     .replace(/\s+/g, " ")
     .trim();
 
-  if (combined.includes("thmanyah") || combined.includes("ثمانية") || combined.includes("ثمانيه")) {
+  if (combined.includes("thmanyah") || combined.includes("thamanya") || combined.includes("ثمانية") || combined.includes("ثمانيه")) {
     const numMatch = combined.match(/\b([1-9])\b/);
     return numMatch ? `thmanyah_${numMatch[1]}` : "thmanyah_1";
+  }
+  if (combined.includes("aso sport") || combined.includes("asosport")) {
+    return "aso_sport";
+  }
+  if (combined.includes("falcone")) {
+    const numMatch = combined.match(/\b([1-4])\b/);
+    return numMatch ? `falcone_${numMatch[1]}` : "falcone_1";
   }
   if (combined.includes("supersport") || combined.includes("super sport")) {
     if (combined.includes("premier")) return "supersport_premier_league";
@@ -156,10 +163,14 @@ export function normalizeCanonicalKey(rawName: string, tvgId?: string | null): s
   }
   if (combined.includes("bein") || combined.includes("بي ان") || combined.includes("بي إن")) {
     if (combined.includes("news") || combined.includes("اخبار")) return "bein_sports_news";
+    const extraMatch = combined.match(/(?:extra|xtra|اكسترا|إكسترا)\s*([1-9])/);
+    if (extraMatch) return `bein_sports_extra_${extraMatch[1]}`;
+    const maxMatch = combined.match(/(?:max|ماكس)\s*([1-9])/);
+    if (maxMatch) return `bein_max_${maxMatch[1]}`;
     const numMatch = combined.match(/\b([1-9])\b/);
     if (numMatch) return `bein_sports_${numMatch[1]}`;
-    if (combined.includes("xtra 1") || combined.includes("extra 1")) return "bein_sports_xtra_1";
-    if (combined.includes("xtra 2") || combined.includes("extra 2")) return "bein_sports_xtra_2";
+    if (combined.includes("xtra") || combined.includes("extra") || combined.includes("اكسترا")) return "bein_sports_extra_1";
+    if (combined.includes("max") || combined.includes("ماكس")) return "bein_max_1";
     return "bein_sports_general";
   }
   if (combined.includes("ssc") || combined.includes("ksa sport") || combined.includes("riyadiya")) {
@@ -251,7 +262,8 @@ export function classifyChannel(input: {
 
   const isSports = isFootball || text.includes("sport") || text.includes("الرياضية");
 
-  // Tier & Priority ranking aligned with Beyond requirements
+  // Tier & Priority ranking: keep strictly Beyond priority channels (all beIN, Thamanya, ASO Sport, Falcone, MBC 3)
+  // in is_priority = true so all other ~31k public channels reside cleanly in Supabase remote search/directory.
   let priorityTier: string | null = null;
   let priorityRank = 1000;
   let verifiedCompetitions: string | null = null;
@@ -260,21 +272,24 @@ export function classifyChannel(input: {
     priorityTier = "FOOTBALL_BEIN";
     priorityRank = text.includes("news") ? 5 : 10;
     verifiedCompetitions = "Premier League · La Liga · UEFA Champions League";
-  } else if (text.includes("thmanyah") || text.includes("ثمانية") || text.includes("ثمانيه")) {
+  } else if (text.includes("thmanyah") || text.includes("thamanya") || text.includes("ثمانية") || text.includes("ثمانيه")) {
     priorityTier = "FOOTBALL_THMANYAH";
     priorityRank = 15;
     verifiedCompetitions = "Saudi Pro League · Saudi Competitions";
+  } else if (text.includes("aso sport") || text.includes("asosport") || text.includes("falcone")) {
+    priorityTier = "FOOTBALL_PRIORITY";
+    priorityRank = 18;
+  } else if (/\bmbc\s*3\b|\bmbc3\b|إم بي سي 3|ام بي سي 3/.test(text)) {
+    priorityTier = "MBC_3_KIDS";
+    priorityRank = 25;
   } else if (text.includes("ssc") || text.includes("ksa sport") || text.includes("السعودية الرياض")) {
-    priorityTier = "FOOTBALL_SAUDI";
-    priorityRank = 20;
+    priorityRank = 110;
     verifiedCompetitions = "Saudi Pro League · Saudi Competitions";
   } else if (text.includes("supersport") || text.includes("super sport")) {
-    priorityTier = "FOOTBALL_AFRICA";
-    priorityRank = 24;
+    priorityRank = 115;
     verifiedCompetitions = "CAF Champions League · AFCON · African Football";
   } else if (text.includes("espn") && (text.includes("africa") || cc === "ZA" || cc === "NG" || cc === "KE")) {
-    priorityTier = "FOOTBALL_AFRICA";
-    priorityRank = 26;
+    priorityRank = 120;
     verifiedCompetitions = "African Football · CAF · ESPN Africa";
   } else if (
     text.includes("alkass") ||
@@ -288,44 +303,15 @@ export function classifyChannel(input: {
     text.includes("sharjah sport") ||
     text.includes("iraqiya sport")
   ) {
-    priorityTier = "FOOTBALL_ARABIC";
-    priorityRank = 30;
+    priorityRank = 130;
   } else if (text.includes("alwan") || text.includes("ألوان") || text.includes("الوان")) {
-    priorityTier = "ALWAN_AL_ARABIYA";
-    priorityRank = 35;
+    priorityRank = 135;
   } else if (/\bmbc\b|mbc\s*[1-4]|mbc\s*(action|max|drama|masr|iraq|bollywood)|إم بي سي|ام بي سي/.test(text)) {
-    priorityTier = "MBC_GROUP";
-    if (/mbc\s*1\b/.test(text)) priorityRank = 40;
-    else if (/mbc\s*2\b/.test(text)) priorityRank = 41;
-    else if (/mbc\s*3\b/.test(text)) priorityRank = 42;
-    else if (/mbc\s*action/.test(text)) priorityRank = 43;
-    else if (/mbc\s*max/.test(text)) priorityRank = 44;
-    else if (/mbc\s*drama/.test(text)) priorityRank = 45;
-    else priorityRank = 48;
-  } else if (/\bnbc\b|nbc\s*(news|sports)/.test(text)) {
-    priorityTier = "NBC_NETWORK";
-    priorityRank = 52;
-  } else if (text.includes("al jazeera") || text.includes("aljazeera") || text.includes("الجزيرة")) {
-    priorityTier = "NEWS_INTL";
-    priorityRank = 54;
-  } else if (/\bbbc\b/.test(text)) {
-    priorityTier = "NEWS_INTL";
-    priorityRank = 56;
-  } else if (/\bcnn\b/.test(text)) {
-    priorityTier = "NEWS_INTL";
-    priorityRank = 58;
-  } else if (/\bcnbc\b/.test(text)) {
-    priorityTier = "NEWS_INTL";
-    priorityRank = 60;
-  } else if (/\bcbc\b/.test(text)) {
-    priorityTier = "MBC_CBC_ARABIC";
-    priorityRank = 62;
-  } else if (text.includes("national geographic") || text.includes("nat geo") || text.includes("ناشيونال جيوغرافيك")) {
-    priorityTier = "DOCUMENTARY_PRIORITY";
-    priorityRank = 64;
+    priorityRank = 140;
+  } else if (/\bnbc\b|nbc\s*(news|sports)|al jazeera|aljazeera|الجزيرة|\bbbc\b|\bcnn\b|\bcnbc\b|\bcbc\b|national geographic|nat geo|ناشيونال جيوغرافيك/.test(text)) {
+    priorityRank = 150;
   } else if (isFootball && isArabic) {
-    priorityTier = "FOOTBALL_ARABIC";
-    priorityRank = 70;
+    priorityRank = 160;
   } else if (isFootball) {
     priorityRank = 180;
   } else if (isSports) {

@@ -307,9 +307,9 @@ class LiveStreamResolver(
                     latencyMs = latency
                 )
             }
-        } catch (e: Exception) {
+        } catch (t: Throwable) {
             val latency = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
-            LiveStreamResolveResult.Unavailable(e.message ?: "Connection failed", latency)
+            LiveStreamResolveResult.Unavailable(t.message ?: "Connection failed", latency)
         }
     }
 

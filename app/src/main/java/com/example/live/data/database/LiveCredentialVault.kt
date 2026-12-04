@@ -146,6 +146,8 @@ class LiveCredentialVault(private val context: Context) {
 
     fun isSupabaseConfigured(): Boolean = getSupabaseConfig().isConfigured
 
+    fun getFootballApiBaseUrl(): String = readBuildConfigField("FOOTBALL_API_BASE_URL")
+
     val hasTheSportsDbKeyFlow: Flow<Boolean> = context.liveVaultDataStore.data.map { prefs ->
         !prefs[KEY_THESPORTSDB_KEY].isNullOrBlank() || readBuildConfigField("THESPORTSDB_API_KEY").isNotBlank()
     }

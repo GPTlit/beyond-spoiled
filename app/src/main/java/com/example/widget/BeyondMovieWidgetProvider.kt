@@ -10,13 +10,15 @@ import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
 import android.os.Build
 import android.widget.RemoteViews
-import coil.ImageLoader
+import coil.Coil
 import coil.request.ImageRequest
 import coil.request.SuccessResult
 import com.example.MainActivity
 import com.example.R
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
@@ -38,7 +40,7 @@ class BeyondMovieWidgetProvider : AppWidgetProvider() {
         appWidgetIds: IntArray
     ) {
         val pendingResult = goAsync()
-        CoroutineScope(Dispatchers.IO).launch {
+        widgetScope.launch {
             try {
                 advanceMovieIndex(context)
                 val views = buildRemoteViews(context)
@@ -46,7 +48,7 @@ class BeyondMovieWidgetProvider : AppWidgetProvider() {
                     appWidgetManager.updateAppWidget(widgetId, views)
                 }
             } finally {
-                pendingResult.finish()
+                runCatching { pendingResult.finish() }
             }
         }
     }
@@ -55,7 +57,7 @@ class BeyondMovieWidgetProvider : AppWidgetProvider() {
         super.onReceive(context, intent)
         if (intent.action == ACTION_NEXT_MOVIE || intent.action == ACTION_REFRESH_MOVIE) {
             val pendingResult = goAsync()
-            CoroutineScope(Dispatchers.IO).launch {
+            widgetScope.launch {
                 try {
                     if (intent.action == ACTION_NEXT_MOVIE) {
                         advanceMovieIndex(context)
@@ -69,7 +71,7 @@ class BeyondMovieWidgetProvider : AppWidgetProvider() {
                         ids.forEach { manager.updateAppWidget(it, views) }
                     }
                 } finally {
-                    pendingResult.finish()
+                    runCatching { pendingResult.finish() }
                 }
             }
         }
@@ -78,6 +80,9 @@ class BeyondMovieWidgetProvider : AppWidgetProvider() {
     companion object {
         const val ACTION_NEXT_MOVIE = "com.example.widget.ACTION_NEXT_MOVIE"
         const val ACTION_REFRESH_MOVIE = "com.example.widget.ACTION_REFRESH_MOVIE"
+        private val widgetScope = CoroutineScope(
+            SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> }
+        )
 
         const val EXTRA_WATCH_MOVIE_ID = "extra_watch_movie_id"
         const val EXTRA_WATCH_MOVIE_TITLE = "extra_watch_movie_title"
@@ -136,7 +141,7 @@ class BeyondMovieWidgetProvider : AppWidgetProvider() {
                     ComponentName(appCtx, BeyondMovieWidgetProvider::class.java)
                 )
                 if (ids.isEmpty()) return
-                CoroutineScope(Dispatchers.IO).launch {
+                widgetScope.launch {
                     runCatching {
                         val views = buildRemoteViews(appCtx)
                         ids.forEach { manager.updateAppWidget(it, views) }
@@ -240,7 +245,7 @@ class BeyondMovieWidgetProvider : AppWidgetProvider() {
             if (Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) return null
             return withTimeoutOrNull(4500L) {
                 runCatching {
-                    val loader = ImageLoader(context)
+                    val loader = Coil.imageLoader(context.applicationContext)
                     val req = ImageRequest.Builder(context)
                         .data(url)
                         .size(720, 400)

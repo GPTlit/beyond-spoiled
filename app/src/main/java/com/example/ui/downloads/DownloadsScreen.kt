@@ -790,7 +790,7 @@ private fun SlimDownloadBannerCard(
     val localFile = remember(item.filePath) { File(item.filePath) }
     val localBytesOnDisk = if (localFile.exists()) localFile.length() else 0L
     val progressPct = (item.downloadProgress * 100f).toInt()
-    val canPlayPartially = !isCompleted && (localBytesOnDisk > 64 * 1024L && progressPct >= 12)
+    val canPlayPartially = !isCompleted && (localBytesOnDisk > 64 * 1024L && progressPct >= 5)
     val canPlayNow = isCompleted || canPlayPartially
     val popScale by animateFloatAsState(if (isSelected) 1.025f else 1f, label = "dl_card_pop")
     val bannerUrl = item.backdropUrl ?: item.posterUrl
@@ -1009,94 +1009,127 @@ private fun SlimDownloadBannerCard(
                 Box(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .size(36.dp)
                         .clip(CircleShape)
-                        .background(Color.White)
-                        .clickable { onPlayDownload(item) },
+                        .clickable { onPlayDownload(item) }
+                        .padding(6.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.PlayArrow,
-                        contentDescription = "Play Offline",
-                        tint = Color.Black,
-                        modifier = Modifier.size(20.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(Color.White),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = "Play Offline",
+                            tint = Color.Black,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             } else if (isDownloading) {
                 if (canPlayPartially) {
                     Box(
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .size(36.dp)
                             .clip(CircleShape)
-                            .background(Color.White)
                             .clickable { onPlayDownload(item) }
+                            .padding(6.dp)
                             .testTag("play_partial_download_${item.id}"),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.PlayArrow,
-                            contentDescription = "Play Downloaded Part",
-                            tint = Color.Black,
-                            modifier = Modifier.size(20.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(Color.White),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PlayArrow,
+                                contentDescription = "Play Downloaded Part",
+                                tint = Color.Black,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
-                    Spacer(modifier = Modifier.width(6.dp))
                 }
                 Box(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .size(36.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFF26262E))
                         .clickable { onPauseDownload(item.id) }
+                        .padding(6.dp)
                         .testTag("pause_download_${item.id}"),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Pause,
-                        contentDescription = "Pause Download",
-                        tint = Color.White,
-                        modifier = Modifier.size(19.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF26262E)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Pause,
+                            contentDescription = "Pause Download",
+                            tint = Color.White,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
                 }
             } else if (isPaused || isFailed) {
                 if (canPlayPartially) {
                     Box(
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .size(36.dp)
                             .clip(CircleShape)
-                            .background(Color.White)
                             .clickable { onPlayDownload(item) }
+                            .padding(6.dp)
                             .testTag("play_partial_download_${item.id}"),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.PlayArrow,
-                            contentDescription = "Play Downloaded Part",
-                            tint = Color.Black,
-                            modifier = Modifier.size(20.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(Color.White),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PlayArrow,
+                                contentDescription = "Play Downloaded Part",
+                                tint = Color.Black,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
-                    Spacer(modifier = Modifier.width(6.dp))
                 }
                 Box(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .size(36.dp)
                         .clip(CircleShape)
-                        .background(Color.White)
                         .clickable { onResumeDownload(item) }
+                        .padding(6.dp)
                         .testTag("resume_download_${item.id}"),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Refresh,
-                        contentDescription = "Resume Download",
-                        tint = Color.Black,
-                        modifier = Modifier.size(19.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(Color.White),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Resume Download",
+                            tint = Color.Black,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
                 }
             }
         }

@@ -206,7 +206,7 @@ object ExtendedLiveSportsProvider {
             streamUrl = "https://max11.maxpcioscontent.shop/pages/tozqlxmphvos/index.html"
         ),
         ExtendedLiveChannelSpec(
-            rank = Int.MAX_VALUE,
+            rank = 25,
             id = "ch_live_mbc_3_usa",
             canonicalId = "mbc_3",
             displayName = "MBC 3 USA",
@@ -228,6 +228,9 @@ object ExtendedLiveSportsProvider {
 
     private val sportsCanonicalRank: Map<String, Int> =
         channelSpecs.filter { it.isSports && it.rank != Int.MAX_VALUE }.associate { it.canonicalId to it.rank }
+
+    private val priorityCanonicalRank: Map<String, Int> =
+        channelSpecs.associate { it.canonicalId to it.rank }
 
     fun loadChannels(): List<LiveChannel> {
         return channelSpecs.map { spec ->
@@ -263,11 +266,25 @@ object ExtendedLiveSportsProvider {
         return spec != null && spec.isSports
     }
 
+    fun isExtendedPriorityChannel(channel: LiveChannel): Boolean {
+        if (channel.providerId == PROVIDER_ID) return true
+        return specByStreamUrl.containsKey(channel.streamUrl)
+    }
+
     fun sportsRankFor(channel: LiveChannel): Int {
         specByStreamUrl[channel.streamUrl]?.let { if (it.isSports) return it.rank }
         if (channel.providerId == PROVIDER_ID && (channel.isSports || channel.isFootball)) {
             val key = ArabicSportsCatalog.normalizeChannelKey(channel.name, channel.tvgId)
             sportsCanonicalRank[key]?.let { return it }
+        }
+        return Int.MAX_VALUE
+    }
+
+    fun priorityRankFor(channel: LiveChannel): Int {
+        specByStreamUrl[channel.streamUrl]?.let { return it.rank }
+        if (channel.providerId == PROVIDER_ID) {
+            val key = ArabicSportsCatalog.normalizeChannelKey(channel.name, channel.tvgId)
+            priorityCanonicalRank[key]?.let { return it }
         }
         return Int.MAX_VALUE
     }

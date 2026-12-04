@@ -364,7 +364,7 @@ fun UpcomingMatchesSection(
                             }
                         }
 
-                        items(dayMatches, key = { "up_${it.match.id}" }) { item ->
+                        items(dayMatches.distinctBy { it.match.id }, key = { "up_${it.match.id}" }) { item ->
                             FootballMatchCard(
                                 item = item,
                                 showDateBadge = true,

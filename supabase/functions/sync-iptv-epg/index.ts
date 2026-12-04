@@ -199,7 +199,7 @@ Deno.serve(async (req) => {
 
     const seenUrls = new Set<string>();
     const channelRecords: Record<string, unknown>[] = [];
-    const MAX_CHANNELS = 26_000;
+    const MAX_CHANNELS = 35_000;
 
     async function addCandidate(params: {
       name: string;

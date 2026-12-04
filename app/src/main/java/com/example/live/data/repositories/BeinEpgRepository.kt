@@ -6,12 +6,14 @@ import com.example.live.data.database.EpgProgrammeEntity
 import com.example.live.data.database.LiveCredentialVault
 import com.example.live.data.models.LiveChannel
 import com.example.live.data.parsers.XmltvEpgParser
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import java.io.ByteArrayInputStream
+import java.io.BufferedInputStream
+import java.io.FilterInputStream
 import java.io.InputStream
 import java.util.Locale
 import java.util.concurrent.TimeUnit
@@ -57,6 +59,32 @@ class BeinEpgRepository(
             "dearbulut/iptv EPG (gzip)" to "https://dearbulut.github.io/iptv/epg/guide.xml.gz"
         )
         private const val EPG_STALE_MS = 3 * 60 * 60_000L
+        private const val MAX_RAW_EPG_BYTES = 16L * 1024L * 1024L
+        private const val MAX_DECOMPRESSED_EPG_BYTES = 48L * 1024L * 1024L
+        private const val MAX_PROGRAMMES_PER_FEED = 12_000
+    }
+
+    private class BoundedInputStream(
+        input: InputStream,
+        private val maxBytes: Long
+    ) : FilterInputStream(input) {
+        private var bytesRead = 0L
+
+        override fun read(): Int {
+            if (bytesRead >= maxBytes) return -1
+            val b = super.read()
+            if (b >= 0) bytesRead++
+            return b
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (bytesRead >= maxBytes) return -1
+            val remaining = (maxBytes - bytesRead).coerceAtMost(len.toLong()).toInt()
+            if (remaining <= 0) return -1
+            val count = super.read(b, off, remaining)
+            if (count > 0) bytesRead += count
+            return count
+        }
     }
 
     fun observeUpcomingProgrammes(): Flow<List<EpgProgrammeEntity>> {
@@ -110,6 +138,7 @@ class BeinEpgRepository(
         val collectedProgrammes = ArrayList<EpgProgrammeEntity>()
         val succeededLabels = ArrayList<String>()
 
+        val minEndMs = System.currentTimeMillis() - 12 * 60 * 60_000L
         for ((label, url) in epgSources) {
             try {
                 val req = Request.Builder()
@@ -122,19 +151,34 @@ class BeinEpgRepository(
                         lastError = "$label returned HTTP ${resp.code}"
                         return@use
                     }
-                    val bytes = resp.body?.bytes() ?: ByteArray(0)
-                    if (bytes.isEmpty()) {
+                    val rawStream = resp.body?.byteStream()
+                    if (rawStream == null) {
+                        lastError = "$label returned empty XMLTV feed"
+                        return@use
+                    }
+                    val buffered = BufferedInputStream(BoundedInputStream(rawStream, MAX_RAW_EPG_BYTES), 8192)
+                    buffered.mark(4)
+                    val magic0 = buffered.read()
+                    val magic1 = buffered.read()
+                    buffered.reset()
+                    if (magic0 == -1) {
                         lastError = "$label returned empty XMLTV feed"
                         return@use
                     }
                     val isGzip = url.endsWith(".gz", ignoreCase = true) ||
-                        (bytes.size >= 2 && bytes[0] == 0x1f.toByte() && bytes[1] == 0x8b.toByte())
+                        (magic0 == 0x1f && magic1 == 0x8b)
                     val xmlStream: InputStream = if (isGzip) {
-                        GZIPInputStream(ByteArrayInputStream(bytes))
+                        BoundedInputStream(GZIPInputStream(buffered), MAX_DECOMPRESSED_EPG_BYTES)
                     } else {
-                        ByteArrayInputStream(bytes)
+                        buffered
                     }
-                    val parsed = xmlStream.use { XmltvEpgParser.parse(it) }
+                    val parsed = xmlStream.use {
+                        XmltvEpgParser.parse(
+                            inputStream = it,
+                            minEndEpochMs = minEndMs,
+                            maxProgrammes = MAX_PROGRAMMES_PER_FEED
+                        )
+                    }
                     if (parsed.programmes.isNotEmpty()) {
                         collectedProgrammes.addAll(parsed.programmes)
                         succeededLabels.add(label)
@@ -142,8 +186,10 @@ class BeinEpgRepository(
                         lastError = "$label returned 0 programmes"
                     }
                 }
-            } catch (e: Exception) {
-                lastError = "$label: ${e.message ?: "network error"}"
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                lastError = "$label: ${t.message ?: "network error"}"
             }
         }
 

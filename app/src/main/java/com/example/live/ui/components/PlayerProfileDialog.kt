@@ -49,9 +49,6 @@ fun PlayerProfileDialog(
         ?.let { r -> r.localFullPath ?: r.localThumbPath ?: r.remoteUrl }
         ?: player.photoUrl
 
-    val attribution = resolvedPortrait?.attribution ?: player.portraitAttribution
-    val licenseName = resolvedPortrait?.licenseName
-
     Dialog(onDismissRequest = onDismiss) {
         val cardShape = RoundedCornerShape(24.dp)
         Column(
@@ -202,26 +199,6 @@ fun PlayerProfileDialog(
                         )
                     }
                 }
-            }
-
-            if (!attribution.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(12.dp))
-                Text(
-                    text = buildString {
-                        append("Photo: ")
-                        append(attribution)
-                        if (!licenseName.isNullOrBlank()) {
-                            append(" (")
-                            append(licenseName)
-                            append(")")
-                        }
-                    },
-                    color = ScoreCenterColors.TextSubtle,
-                    fontSize = 10.sp,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
             }
         }
     }

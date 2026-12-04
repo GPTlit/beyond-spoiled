@@ -42,6 +42,9 @@ import com.example.live.portraits.PlayerPortraitRepository
 import com.example.live.portraits.PlayerSearchResult
 import com.example.live.portraits.PortraitStatus
 import com.example.live.portraits.ResolvedPortrait
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -63,13 +66,28 @@ import java.util.concurrent.TimeUnit
 
 class LiveViewModel(application: Application) : AndroidViewModel(application) {
 
+    private val safeCoroutineHandler = CoroutineExceptionHandler { _, _ -> }
+    private var matchDetailJob: Job? = null
+
+    private fun launchSafely(block: suspend CoroutineScope.() -> Unit): Job {
+        return viewModelScope.launch(safeCoroutineHandler) {
+            try {
+                block()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Prevent background network/database failures from crashing the app process
+            }
+        }
+    }
+
     private val database = LiveDatabase.getInstance(application)
     val credentialVault = LiveCredentialVault(application)
 
-    private val portraitHttpClient = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(14, TimeUnit.SECONDS)
-        .build()
+    private val portraitHttpClient = com.example.BeyondApplication.httpClient(
+        connectTimeoutSec = 10L,
+        readTimeoutSec = 14L
+    )
 
     private val portraitCache = PlayerPortraitCache(application.applicationContext, portraitHttpClient)
 
@@ -312,14 +330,14 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
             category.equals("Favorites", ignoreCase = true) ||
             category.equals("Recent", ignoreCase = true)
         ) {
-            localFiltered
+            localFiltered.distinctBy { it.id }
         } else {
             val seenIds = localFiltered.mapTo(HashSet(localFiltered.size)) { it.id }
             val seenUrls = localFiltered.mapTo(HashSet(localFiltered.size)) { it.streamUrl }
             val appendedRemote = remoteChannels.filter { ch ->
                 !seenIds.contains(ch.id) && !seenUrls.contains(ch.streamUrl)
             }
-            localFiltered + appendedRemote
+            (localFiltered + appendedRemote).distinctBy { it.id }
         }
     }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
@@ -686,20 +704,20 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     init {
-        LiveRefreshWorker.schedulePeriodicRefresh(application)
-        viewModelScope.launch {
+        runCatching { LiveRefreshWorker.schedulePeriodicRefresh(application) }
+        launchSafely {
             iptvRepository.syncImportedPriorityChannels(validateStreams = false)
             iptvRepository.syncExtendedLiveChannels(validateStreams = false)
         }
-        viewModelScope.launch {
+        launchSafely {
             footballRepository.refreshFixturesForDate(MatchDateFilter.TODAY, forceRefresh = false)
             footballRepository.refreshLiveFixtures(forceRefresh = false)
-            com.example.widget.BeyondAppWidgetProvider.requestUpdate(getApplication())
-            kotlinx.coroutines.delay(900L)
+            runCatching { com.example.widget.BeyondAppWidgetProvider.requestUpdate(getApplication()) }
+            delay(900L)
             footballRepository.refreshUpcomingTwoMonths(forceRefresh = false)
         }
-        viewModelScope.launch {
-            kotlinx.coroutines.delay(900L)
+        launchSafely {
+            delay(900L)
             iptvRepository.ensurePublicIptvSourceIfNeeded(forceRestore = false)
             epgRepository.refreshForBackgroundMatching()
             iptvRepository.validateSportsAndHighlightedSources(force = false, maxToProbe = 30)
@@ -707,7 +725,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
                 refreshRemoteDirectory(reset = true)
             }
         }
-        viewModelScope.launch {
+        launchSafely {
             combine(
                 _selectedTab,
                 _searchQuery,
@@ -760,7 +778,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
         val requestOffset = if (reset) 0 else remoteDirectoryOffset
         val pageSize = 40
 
-        remoteQueryJob = viewModelScope.launch {
+        remoteQueryJob = viewModelScope.launch(safeCoroutineHandler) {
             if (debounceMs > 0L) delay(debounceMs)
             _isLoadingMoreChannels.value = true
             try {
@@ -777,7 +795,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
                 res.onSuccess { page ->
                     val newItems = page.channels.map { it.channel }
                     val merged = if (reset) {
-                        newItems
+                        newItems.distinctBy { it.id }
                     } else {
                         (_remotePagedChannels.value + newItems).distinctBy { it.id }
                     }
@@ -790,6 +808,12 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
                         _hasMoreRemoteChannels.value = false
                     }
                 }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                if (reset) {
+                    _hasMoreRemoteChannels.value = false
+                }
             } finally {
                 if (activeRemoteFilterSignature == signature) {
                     _isLoadingMoreChannels.value = false
@@ -799,16 +823,16 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun onLiveHubOpened() {
-        viewModelScope.launch {
+        launchSafely {
             footballRepository.refreshFixturesForDate(MatchDateFilter.TODAY, forceRefresh = false)
             footballRepository.refreshLiveFixtures(forceRefresh = false)
             footballRepository.refreshUpcomingTwoMonths(forceRefresh = false)
-            com.example.widget.BeyondAppWidgetProvider.requestUpdate(getApplication())
+            runCatching { com.example.widget.BeyondAppWidgetProvider.requestUpdate(getApplication()) }
         }
     }
 
     fun toggleFavoriteCompetition(category: CompetitionCategory) {
-        viewModelScope.launch {
+        launchSafely {
             credentialVault.toggleFavoriteCompetition(category)
         }
     }
@@ -824,7 +848,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
     fun selectDateFilter(filter: MatchDateFilter) {
         _selectedScheduleDateKey.value = null
         _dateFilter.value = filter
-        viewModelScope.launch {
+        launchSafely {
             footballRepository.refreshFixturesForDate(filter, forceRefresh = false)
         }
     }
@@ -839,7 +863,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
             if (matchingFilter != null) {
                 _dateFilter.value = matchingFilter
             }
-            viewModelScope.launch {
+            launchSafely {
                 footballRepository.refreshUpcomingTwoMonths(forceRefresh = false)
             }
         }
@@ -849,7 +873,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
         _upcomingRangeFilter.value = filter
         _selectedCalendarDateKey.value = null
         _displayedCalendarMonthOffset.value = if (filter == UpcomingRangeFilter.NEXT_MONTH) 1 else 0
-        viewModelScope.launch {
+        launchSafely {
             footballRepository.refreshUpcomingTwoMonths(forceRefresh = false)
         }
     }
@@ -870,7 +894,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshUpcomingFixtures(forceRefresh: Boolean = true) {
-        viewModelScope.launch {
+        launchSafely {
             footballRepository.refreshUpcomingTwoMonths(forceRefresh = forceRefresh)
         }
     }
@@ -883,7 +907,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
         val next = !_liveOnlyFilter.value
         _liveOnlyFilter.value = next
         if (next) {
-            viewModelScope.launch {
+            launchSafely {
                 footballRepository.refreshLiveFixtures(forceRefresh = true)
             }
         }
@@ -913,7 +937,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
         if (liveOnly != null) {
             _liveOnlyFilter.value = liveOnly
             if (liveOnly) {
-                viewModelScope.launch {
+                launchSafely {
                     footballRepository.refreshLiveFixtures(forceRefresh = true)
                 }
             }
@@ -950,24 +974,36 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun loadMatchDetails(match: FootballMatch) {
-        viewModelScope.launch {
+        matchDetailJob?.cancel()
+        matchDetailJob = viewModelScope.launch(safeCoroutineHandler) {
             _isLoadingMatchDetail.value = true
             _matchDetailError.value = null
-            val res = footballRepository.fetchMatchDetails(match)
-            res.fold(
-                onSuccess = { bundle ->
-                    if (_selectedMatchId.value == match.id) {
-                        _matchDetailBundle.value = bundle
-                        launch { enrichMatchBundlePortraits(match, bundle) }
+            try {
+                val res = footballRepository.fetchMatchDetails(match)
+                res.fold(
+                    onSuccess = { bundle ->
+                        if (_selectedMatchId.value == match.id) {
+                            _matchDetailBundle.value = bundle
+                            launchSafely { enrichMatchBundlePortraits(match, bundle) }
+                        }
+                    },
+                    onFailure = { err ->
+                        if (_selectedMatchId.value == match.id) {
+                            _matchDetailError.value = err.message ?: "Unable to load match lineups & stats"
+                        }
                     }
-                },
-                onFailure = { err ->
-                    if (_selectedMatchId.value == match.id) {
-                        _matchDetailError.value = err.message ?: "Unable to load match lineups & stats"
-                    }
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                if (_selectedMatchId.value == match.id) {
+                    _matchDetailError.value = t.message ?: "Unable to load match lineups & stats"
                 }
-            )
-            _isLoadingMatchDetail.value = false
+            } finally {
+                if (_selectedMatchId.value == match.id) {
+                    _isLoadingMatchDetail.value = false
+                }
+            }
         }
     }
 
@@ -1109,7 +1145,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openCompetitionOverview(category: CompetitionCategory) {
         if (category == CompetitionCategory.ALL || category == CompetitionCategory.OTHER) return
-        viewModelScope.launch {
+        viewModelScope.launch(safeCoroutineHandler) {
             _isLoadingCompetition.value = true
             try {
                 val bundle = footballRepository.fetchCompetitionOverview(category)
@@ -1142,6 +1178,9 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                 }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
             } finally {
                 _isLoadingCompetition.value = false
             }
@@ -1159,7 +1198,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
         teamLogoUrl: String?
     ) {
         if (teamId <= 0 && teamName.isBlank()) return
-        viewModelScope.launch {
+        viewModelScope.launch(safeCoroutineHandler) {
             _isLoadingClub.value = true
             try {
                 val bundle = footballRepository.fetchClubOverview(category, teamId, teamName, teamLogoUrl)
@@ -1190,6 +1229,9 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                 }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
             } finally {
                 _isLoadingClub.value = false
             }
@@ -1203,7 +1245,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
     fun openPlayerProfile(player: MatchPlayer) {
         _activePlayerProfile.value = player
         _activePlayerPortrait.value = null
-        viewModelScope.launch {
+        launchSafely {
             val resolved = portraitRepository.resolvePortrait(
                 PlayerLookupQuery(
                     internalPlayerId = stablePortraitKey(player.id, player.name),
@@ -1335,7 +1377,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
         }
         _inspectedChannel.value = null
         _activeLiveChannel.value = channel
-        viewModelScope.launch {
+        launchSafely {
             iptvRepository.markChannelWatched(channel.id)
             _activeChannelAlternateSources.value = iptvRepository.getAlternateSourcesForChannel(channel)
         }
@@ -1362,7 +1404,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
             sourceRepo = source.sourceRepo
         )
         _activeLiveChannel.value = mirrorChannel
-        viewModelScope.launch {
+        launchSafely {
             iptvRepository.markChannelWatched(channel.id)
             _activeChannelAlternateSources.value = iptvRepository.getAlternateSourcesForChannel(mirrorChannel)
         }
@@ -1370,7 +1412,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
 
     fun inspectChannel(channel: LiveChannel) {
         _inspectedChannel.value = channel
-        viewModelScope.launch {
+        launchSafely {
             _activeChannelAlternateSources.value = iptvRepository.getAlternateSourcesForChannel(channel)
         }
     }
@@ -1384,7 +1426,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun reportSourceSuccess(streamUrl: String) {
-        viewModelScope.launch {
+        launchSafely {
             iptvRepository.markSourceWorking(streamUrl)
         }
     }
@@ -1394,8 +1436,14 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
         failedStreamUrl: String,
         reason: String
     ): ChannelSourceEntity? {
-        iptvRepository.markSourceFailed(failedStreamUrl, reason)
-        return iptvRepository.getFailoverSource(channel, failedStreamUrl)
+        return try {
+            iptvRepository.markSourceFailed(failedStreamUrl, reason)
+            iptvRepository.getFailoverSource(channel, failedStreamUrl)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     fun openSettings() {
@@ -1411,7 +1459,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleFavorite(channel: LiveChannel) {
-        viewModelScope.launch {
+        launchSafely {
             iptvRepository.toggleFavorite(channel.id, channel.isFavorite)
             val updated = _activeLiveChannel.value
             if (updated != null && updated.id == channel.id) {
@@ -1425,12 +1473,16 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun validateStreamsNow() {
-        viewModelScope.launch {
+        viewModelScope.launch(safeCoroutineHandler) {
             _isProviderBusy.value = true
             try {
                 val results = iptvRepository.validateSportsAndHighlightedSources(force = true, maxToProbe = 40)
                 val working = results.values.count { it.status == com.example.live.data.api.StreamValidationService.STATUS_WORKING }
                 _statusMessage.value = "Probed ${results.size} streams ($working working)"
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                _statusMessage.value = "Stream probe failed: ${t.message ?: "Network error"}"
             } finally {
                 _isProviderBusy.value = false
             }
@@ -1438,7 +1490,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun syncEpgNow() {
-        viewModelScope.launch {
+        viewModelScope.launch(safeCoroutineHandler) {
             _isProviderBusy.value = true
             try {
                 val report = epgRepository.syncNow()
@@ -1447,6 +1499,10 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     "Synced ${report.programmeCount} background broadcast listings"
                 }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                _statusMessage.value = "Broadcast matcher sync failed: ${t.message ?: "Network error"}"
             } finally {
                 _isProviderBusy.value = false
             }
@@ -1454,7 +1510,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshAll() {
-        viewModelScope.launch {
+        viewModelScope.launch(safeCoroutineHandler) {
             _isProviderBusy.value = true
             try {
                 footballRepository.refreshFixturesForDate(_dateFilter.value, forceRefresh = true)
@@ -1466,6 +1522,10 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
                     refreshRemoteDirectory(reset = true)
                 }
                 _statusMessage.value = "Live schedules and multi-repo channels refreshed"
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                _statusMessage.value = "Refresh failed: ${t.message ?: "Network error"}"
             } finally {
                 _isProviderBusy.value = false
             }
@@ -1473,7 +1533,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun restorePublicIptvSource() {
-        viewModelScope.launch {
+        viewModelScope.launch(safeCoroutineHandler) {
             _isProviderBusy.value = true
             try {
                 val res = iptvRepository.ensurePublicIptvSourceIfNeeded(forceRestore = true)
@@ -1481,6 +1541,10 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
                     onSuccess = { count -> "Loaded $count public Live TV & sports channels" },
                     onFailure = { err -> "Public IPTV sync failed: ${err.message ?: "Network error"}" }
                 ) ?: "Public Live TV source enabled"
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                _statusMessage.value = "Public IPTV sync failed: ${t.message ?: "Network error"}"
             } finally {
                 _isProviderBusy.value = false
             }
@@ -1488,7 +1552,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun syncFootballDataNow() {
-        viewModelScope.launch {
+        viewModelScope.launch(safeCoroutineHandler) {
             _isProviderBusy.value = true
             try {
                 footballRepository.refreshMeta(forceRefresh = true)
@@ -1496,6 +1560,10 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
                 footballRepository.refreshLiveFixtures(forceRefresh = true)
                 footballRepository.refreshUpcomingTwoMonths(forceRefresh = true)
                 _statusMessage.value = "Synced football fixtures"
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                _statusMessage.value = "Football sync failed: ${t.message ?: "Network error"}"
             } finally {
                 _isProviderBusy.value = false
             }
@@ -1503,7 +1571,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun addRemoteM3uProvider(name: String, url: String, userAgent: String?, referer: String?) {
-        viewModelScope.launch {
+        viewModelScope.launch(safeCoroutineHandler) {
             _isProviderBusy.value = true
             try {
                 val headers = buildMap {
@@ -1515,6 +1583,10 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
                     onSuccess = { count -> "Added M3U source ($count channels)" },
                     onFailure = { err -> "Failed to load M3U: ${err.message ?: "Check URL"}" }
                 )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                _statusMessage.value = "Failed to load M3U: ${t.message ?: "Check URL"}"
             } finally {
                 _isProviderBusy.value = false
             }
@@ -1522,7 +1594,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun importLocalM3u(name: String, uri: Uri) {
-        viewModelScope.launch {
+        viewModelScope.launch(safeCoroutineHandler) {
             _isProviderBusy.value = true
             try {
                 val res = iptvRepository.importLocalM3uPlaylist(name, uri)
@@ -1530,6 +1602,10 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
                     onSuccess = { count -> "Imported $count channels from M3U file" },
                     onFailure = { err -> "Import failed: ${err.message ?: "Invalid file"}" }
                 )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                _statusMessage.value = "Import failed: ${t.message ?: "Invalid file"}"
             } finally {
                 _isProviderBusy.value = false
             }
@@ -1537,7 +1613,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun addXtreamProvider(name: String, serverUrl: String, username: String, password: String) {
-        viewModelScope.launch {
+        viewModelScope.launch(safeCoroutineHandler) {
             _isProviderBusy.value = true
             try {
                 val res = iptvRepository.addXtreamProvider(name, serverUrl, username, password)
@@ -1545,6 +1621,10 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
                     onSuccess = { count -> "Xtream connected ($count live channels)" },
                     onFailure = { err -> "Xtream error: ${err.message ?: "Check credentials"}" }
                 )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                _statusMessage.value = "Xtream error: ${t.message ?: "Check credentials"}"
             } finally {
                 _isProviderBusy.value = false
             }
@@ -1559,7 +1639,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
         userAgent: String?,
         referer: String?
     ) {
-        viewModelScope.launch {
+        viewModelScope.launch(safeCoroutineHandler) {
             _isProviderBusy.value = true
             try {
                 val res = iptvRepository.addManualChannel(
@@ -1574,6 +1654,10 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
                     onSuccess = { ch -> "Added channel \"${ch.name}\"" },
                     onFailure = { err -> err.message ?: "Unable to add channel" }
                 )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                _statusMessage.value = t.message ?: "Unable to add channel"
             } finally {
                 _isProviderBusy.value = false
             }
@@ -1581,7 +1665,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshProvider(providerId: String) {
-        viewModelScope.launch {
+        viewModelScope.launch(safeCoroutineHandler) {
             _isProviderBusy.value = true
             try {
                 val res = iptvRepository.refreshProvider(providerId)
@@ -1589,6 +1673,10 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
                     onSuccess = { count -> "Updated provider ($count channels)" },
                     onFailure = { err -> "Refresh failed: ${err.message ?: "Network error"}" }
                 )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                _statusMessage.value = "Refresh failed: ${t.message ?: "Network error"}"
             } finally {
                 _isProviderBusy.value = false
             }
@@ -1596,19 +1684,19 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setProviderEnabled(providerId: String, enabled: Boolean) {
-        viewModelScope.launch {
+        launchSafely {
             iptvRepository.setProviderEnabled(providerId, enabled)
         }
     }
 
     fun renameProvider(providerId: String, newName: String) {
-        viewModelScope.launch {
+        launchSafely {
             iptvRepository.renameProvider(providerId, newName)
         }
     }
 
     fun deleteProvider(providerId: String) {
-        viewModelScope.launch {
+        launchSafely {
             iptvRepository.deleteProvider(providerId)
             _statusMessage.value = "Source removed"
         }
@@ -1620,7 +1708,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
         competitionCategory: CompetitionCategory? = null,
         notes: String? = null
     ) {
-        viewModelScope.launch {
+        launchSafely {
             iptvRepository.saveManualMapping(
                 channelId = channelId,
                 matchId = matchId,
@@ -1633,7 +1721,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteMapping(mappingId: String) {
-        viewModelScope.launch {
+        launchSafely {
             iptvRepository.deleteMapping(mappingId)
         }
     }
@@ -1644,7 +1732,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
         enablePip: Boolean? = null,
         xtreamStreamFormat: String? = null
     ) {
-        viewModelScope.launch {
+        launchSafely {
             credentialVault.updatePlaybackPreferences(
                 defaultUserAgent = defaultUserAgent,
                 autoReconnect = autoReconnect,
@@ -1655,7 +1743,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearAllCaches() {
-        viewModelScope.launch {
+        launchSafely {
             footballRepository.clearCachedFixtures()
             _statusMessage.value = "Cleared cached match schedules"
         }

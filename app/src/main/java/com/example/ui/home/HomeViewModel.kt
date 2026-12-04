@@ -30,6 +30,8 @@ import com.example.social.SocialProfileRepository
 import com.example.social.SocialUiState
 import com.example.social.UserPublicBundle
 import com.google.firebase.auth.FirebaseUser
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -45,6 +47,8 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 
 data class DetailMediaShelves(
     val similarMovies: List<MediaItem> = emptyList(),
@@ -165,6 +169,22 @@ internal fun buildDetailMediaShelves(
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class HomeViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val safeCoroutineHandler = CoroutineExceptionHandler { _, _ -> }
+
+    private fun launchSafely(
+        context: CoroutineContext = EmptyCoroutineContext,
+        block: suspend kotlinx.coroutines.CoroutineScope.() -> Unit
+    ) {
+        viewModelScope.launch(context + safeCoroutineHandler) {
+            try {
+                block()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+            }
+        }
+    }
 
     private val database = AppDatabase.getInstance(application)
     val repository = MediaRepository(database, application.applicationContext)
@@ -366,12 +386,14 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     val isAddonsOpen: StateFlow<Boolean> = _isAddonsOpen.asStateFlow()
 
     init {
-        ReleaseReminderStore.loadIfNeeded(application.applicationContext)
-        LocalMediaQueueStore.loadIfNeeded(application.applicationContext)
+        launchSafely(Dispatchers.IO) {
+            ReleaseReminderStore.loadIfNeeded(application.applicationContext)
+            LocalMediaQueueStore.loadIfNeeded(application.applicationContext)
+        }
         removeAuthListener = googleAuthManager.observeAuthState { user ->
             _currentUser.value = user
             if (user != null) {
-                viewModelScope.launch {
+                launchSafely {
                     socialRepository.ensureUserBootstrapped(
                         user = user,
                         favoriteCompetitions = emptySet(),
@@ -381,7 +403,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
-        viewModelScope.launch(Dispatchers.IO) {
+        launchSafely(Dispatchers.IO) {
             heroSpotlightItems.collect { spotlight ->
                 persistWidgetCatalogSnapshot(spotlight)
             }
@@ -591,7 +613,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         val current = _activePlayerMedia.value ?: return
         val episodes = _activeEpisodes.value
         val ep = episodes.getOrNull(index) ?: return
-        viewModelScope.launch {
+        launchSafely {
             val epLabel = "S${"%02d".format(ep.season ?: 1)}E${"%02d".format(ep.episode ?: 1)}"
             val targetMedia = current.copy(
                 seasonNumber = ep.season,

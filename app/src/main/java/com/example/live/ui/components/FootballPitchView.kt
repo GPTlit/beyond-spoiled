@@ -403,10 +403,7 @@ private fun LineupStatusBadgeRow(
     val (dotColor, badgeText, textColor) = when (status) {
         LineupConfirmationStatus.CONFIRMED -> Triple(
             Color(0xFF22C55E),
-            buildString {
-                append("CONFIRMED XI")
-                lineup?.sourceProvider?.takeIf { it.isNotBlank() }?.let { append(" · $it") }
-            },
+            "CONFIRMED XI",
             Color(0xFF86EFAC)
         )
         LineupConfirmationStatus.HISTORICAL_REFERENCE -> Triple(

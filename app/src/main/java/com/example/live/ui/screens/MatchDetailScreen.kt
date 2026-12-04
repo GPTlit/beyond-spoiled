@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -86,6 +87,7 @@ import com.example.live.ui.components.StandingsFilterTab
 import com.example.live.ui.components.StandingsSegmentToggle
 import com.example.live.ui.components.StandingsTableCard
 import com.example.live.ui.components.TeamBadge
+import com.example.ui.components.BeyondWaveLoader
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -477,7 +479,7 @@ fun MatchDetailScreen(
                     }
                 }
 
-                if (!detailError.isNullOrBlank() && detailBundle == null) {
+                if (!detailError.isNullOrBlank() && detailBundle == null && !isLoadingDetails) {
                     item {
                         Box(modifier = Modifier.padding(horizontal = 14.dp)) {
                             Column(
@@ -518,6 +520,8 @@ fun MatchDetailScreen(
                                     match = match,
                                     roundLabel = detailBundle?.roundLabel,
                                     venue = detailBundle?.venue ?: match.venueName,
+                                    referee = detailBundle?.referee,
+                                    attendance = detailBundle?.attendance,
                                     primaryChannel = primaryChannel,
                                     onWatchClick = {
                                         if (primaryChannel != null) {
@@ -537,6 +541,25 @@ fun MatchDetailScreen(
                                 )
                             }
                         }
+                        if (isLoadingDetails && detailBundle == null) {
+                            item {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 14.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(ScoreCenterColors.CardBg)
+                                        .padding(vertical = 24.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    BeyondWaveLoader(
+                                        subtitle = "Loading match stats & events...",
+                                        tint = Color.White,
+                                        subtitleColor = ScoreCenterColors.TextMuted
+                                    )
+                                }
+                            }
+                        }
                         val keyEvents = detailBundle?.events.orEmpty()
                         if (keyEvents.isNotEmpty()) {
                             item {
@@ -548,7 +571,10 @@ fun MatchDetailScreen(
                                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp)
                                 )
                             }
-                            items(keyEvents.take(6)) { ev ->
+                            itemsIndexed(
+                                items = keyEvents.take(6),
+                                key = { idx, ev -> "detail_ev_${idx}_${ev.minute}_${ev.type.name}" }
+                            ) { _, ev ->
                                 Box(modifier = Modifier.padding(horizontal = 12.dp)) {
                                     MatchTimelineEventCard(
                                         event = ev,
@@ -685,37 +711,6 @@ fun MatchDetailScreen(
                                 }
                             }
                         }
-                        if (detailBundle != null) {
-                            item {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 4.dp)
-                                        .testTag("match_attribution_footer"),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    val providersLabel = detailBundle.dataProviders
-                                        .ifEmpty { listOf("Beyond Football") }
-                                        .joinToString(" · ")
-                                    val syncSuffix = detailBundle.lastSyncedAt
-                                        ?.takeIf { it.isNotBlank() }
-                                        ?.let { " · Synced $it" }
-                                        .orEmpty()
-                                    Text(
-                                        text = "Source: $providersLabel$syncSuffix",
-                                        color = ScoreCenterColors.TextSubtle,
-                                        fontSize = 11.sp
-                                    )
-                                    detailBundle.availabilityNote?.takeIf { it.isNotBlank() }?.let { note ->
-                                        Text(
-                                            text = note,
-                                            color = ScoreCenterColors.TextSubtle,
-                                            fontSize = 11.sp
-                                        )
-                                    }
-                                }
-                            }
-                        }
                     }
 
                     MatchSubPill.LINEUPS -> {
@@ -744,7 +739,10 @@ fun MatchDetailScreen(
                                         .testTag("subbed_in_header")
                                 )
                             }
-                            items(subbedIn, key = { "subin_${selectedPitchSide.name}_${it.id}" }) { player ->
+                            itemsIndexed(
+                                items = subbedIn,
+                                key = { idx, player -> "subin_${selectedPitchSide.name}_${idx}_${player.id}" }
+                            ) { _, player ->
                                 Box(modifier = Modifier.padding(horizontal = 12.dp)) {
                                     LineupPlayerRow(
                                         player = player,
@@ -758,6 +756,7 @@ fun MatchDetailScreen(
 
                         val starters = selectedLineup?.starters.orEmpty()
                         val lineupHeaderSuffix = when {
+                            starters.isEmpty() && isLoadingDetails -> "Starting XI (Loading)"
                             starters.isEmpty() -> "Starting XI (Pending)"
                             selectedLineup?.confirmationStatus == com.example.live.data.models.LineupConfirmationStatus.CONFIRMED ->
                                 "Confirmed Starting XI (${starters.size})"
@@ -777,16 +776,39 @@ fun MatchDetailScreen(
                             )
                         }
                         if (starters.isEmpty()) {
-                            item {
-                                Text(
-                                    text = "Lineup unavailable yet — official starting XI typically drops 60–90 minutes before kickoff.",
-                                    color = ScoreCenterColors.TextMuted,
-                                    fontSize = 13.sp,
-                                    modifier = Modifier.padding(horizontal = 14.dp)
-                                )
+                            if (isLoadingDetails) {
+                                item {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(ScoreCenterColors.CardBg)
+                                            .padding(vertical = 24.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        BeyondWaveLoader(
+                                            subtitle = "Loading lineups & formations...",
+                                            tint = Color.White,
+                                            subtitleColor = ScoreCenterColors.TextMuted
+                                        )
+                                    }
+                                }
+                            } else {
+                                item {
+                                    Text(
+                                        text = "Lineup unavailable yet — official starting XI typically drops 60–90 minutes before kickoff.",
+                                        color = ScoreCenterColors.TextMuted,
+                                        fontSize = 13.sp,
+                                        modifier = Modifier.padding(horizontal = 14.dp)
+                                    )
+                                }
                             }
                         } else {
-                            items(starters, key = { "start_${selectedPitchSide.name}_${it.id}" }) { player ->
+                            itemsIndexed(
+                                items = starters,
+                                key = { idx, player -> "start_${selectedPitchSide.name}_${idx}_${player.id}" }
+                            ) { _, player ->
                                 Box(modifier = Modifier.padding(horizontal = 12.dp)) {
                                     LineupPlayerRow(
                                         player = player,
@@ -808,7 +830,10 @@ fun MatchDetailScreen(
                                         .testTag("bench_header")
                                 )
                             }
-                            items(bench, key = { "bench_${selectedPitchSide.name}_${it.id}" }) { player ->
+                            itemsIndexed(
+                                items = bench,
+                                key = { idx, player -> "bench_${selectedPitchSide.name}_${idx}_${player.id}" }
+                            ) { _, player ->
                                 Box(modifier = Modifier.padding(horizontal = 12.dp)) {
                                     LineupPlayerRow(
                                         player = player,
@@ -824,29 +849,49 @@ fun MatchDetailScreen(
                         val stats = detailBundle?.stats.orEmpty()
                         val hasFormStats = detailBundle?.homeForm != null || detailBundle?.awayForm != null
                         if (stats.isEmpty() && !hasFormStats) {
-                            item {
-                                Box(modifier = Modifier.padding(horizontal = 12.dp)) {
-                                    Column(
+                            if (isLoadingDetails) {
+                                item {
+                                    Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
+                                            .padding(horizontal = 12.dp)
                                             .clip(RoundedCornerShape(14.dp))
                                             .background(ScoreCenterColors.CardBg)
-                                            .padding(20.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally
+                                            .padding(vertical = 28.dp),
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        Text(
-                                            text = "Match Stats Pending",
-                                            color = ScoreCenterColors.TextWhite,
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.Bold
+                                        BeyondWaveLoader(
+                                            subtitle = "Loading match stats...",
+                                            tint = Color.White,
+                                            subtitleColor = ScoreCenterColors.TextMuted
                                         )
-                                        Spacer(modifier = Modifier.height(6.dp))
-                                        Text(
-                                            text = "Possession, shots, shots on target, xG, corners, passes, pass accuracy, offsides, fouls, and cards appear once the match starts.",
-                                            color = ScoreCenterColors.TextMuted,
-                                            fontSize = 13.sp,
-                                            textAlign = TextAlign.Center
-                                        )
+                                    }
+                                }
+                            } else {
+                                item {
+                                    Box(modifier = Modifier.padding(horizontal = 12.dp)) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(ScoreCenterColors.CardBg)
+                                                .padding(20.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            Text(
+                                                text = "Match Stats Pending",
+                                                color = ScoreCenterColors.TextWhite,
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            Text(
+                                                text = "Possession, shots, shots on target, xG, corners, passes, pass accuracy, offsides, fouls, and cards appear once the match starts.",
+                                                color = ScoreCenterColors.TextMuted,
+                                                fontSize = 13.sp,
+                                                textAlign = TextAlign.Center
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -881,7 +926,22 @@ fun MatchDetailScreen(
                         }
                         item {
                             Box(modifier = Modifier.padding(horizontal = 12.dp)) {
-                                if (activeRows.isEmpty() &&
+                                if (isLoadingDetails && activeRows.isEmpty()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(ScoreCenterColors.CardBg)
+                                            .padding(vertical = 28.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        BeyondWaveLoader(
+                                            subtitle = "Loading standings...",
+                                            tint = Color.White,
+                                            subtitleColor = ScoreCenterColors.TextMuted
+                                        )
+                                    }
+                                } else if (activeRows.isEmpty() &&
                                     standingsFilter != StandingsFilterTab.OVERALL &&
                                     detailBundle?.overallStandings?.isNotEmpty() == true
                                 ) {
@@ -992,7 +1052,10 @@ fun MatchDetailScreen(
                         }
                     }
                 } else {
-                    items(matchWithChannels.matchedChannels, key = { it.channel.id }) { matched ->
+                    items(
+                        items = matchWithChannels.matchedChannels.distinctBy { it.channel.id },
+                        key = { it.channel.id }
+                    ) { matched ->
                         val ch = matched.channel
                         val isPlayable = ch.isPlayableInApp && ch.playbackStatus != ArabicSportsCatalog.STATUS_UNAVAILABLE
                         val confidenceLabel = when (matched.confidence) {
@@ -1089,7 +1152,10 @@ fun MatchDetailScreen(
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
                         )
                     }
-                    items(events) { ev ->
+                    itemsIndexed(
+                        items = events,
+                        key = { idx, ev -> "watch_ev_${idx}_${ev.minute}_${ev.type.name}" }
+                    ) { _, ev ->
                         Box(modifier = Modifier.padding(horizontal = 12.dp)) {
                             MatchTimelineEventCard(
                                 event = ev,

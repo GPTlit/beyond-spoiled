@@ -75,7 +75,20 @@ class SupabaseHybridArchitectureTest {
     fun `priority broadcasters non-sports networks and competition-specific matching rank correctly`() {
         val priorityNames = listOf(
             "beIN SPORTS 1 HD",
-            "Thmanyah Sports 1",
+            "beIN SPORTS 8",
+            "beIN SPORTS 9",
+            "beIN SPORTS EXTRA 1",
+            "beIN SPORTS EXTRA 9",
+            "beIN MAX 1",
+            "beIN SPORTS NEWS",
+            "Thamanya 1",
+            "Thmanyah Sports 3",
+            "ASO Sport",
+            "Falcone 1",
+            "MBC 3",
+            "MBC 3 USA"
+        )
+        val supabaseRemoteNames = listOf(
             "SSC 1 HD",
             "SuperSport Premier League",
             "ESPN Africa",
@@ -85,7 +98,6 @@ class SupabaseHybridArchitectureTest {
             "Alwan Al Arabiya",
             "MBC 1",
             "MBC 2",
-            "MBC 3",
             "MBC Action",
             "MBC Max",
             "MBC Drama",
@@ -98,24 +110,47 @@ class SupabaseHybridArchitectureTest {
             "National Geographic Abu Dhabi"
         )
 
-        val channels = priorityNames.mapIndexed { idx, name ->
-            LiveChannel(
-                id = "ch_p_$idx",
+        fun buildTestChannel(id: String, name: String): LiveChannel {
+            val upper = name.uppercase(Locale.US)
+            val isSport = upper.contains("SPORT") || upper.contains("BEIN") ||
+                upper.contains("THAMANYA") || upper.contains("THMANYAH") ||
+                upper.contains("SSC") || upper.contains("KASS") ||
+                upper.contains("ASO") || upper.contains("FALCONE") ||
+                upper.contains("ESPN")
+            val isFoot = upper.contains("BEIN") || upper.contains("THAMANYA") ||
+                upper.contains("THMANYAH") || upper.contains("SSC") ||
+                upper.contains("SUPERSPORT") || upper.contains("ESPN") ||
+                upper.contains("ASO") || upper.contains("FALCONE")
+            return LiveChannel(
+                id = id,
                 providerId = "prov_test",
                 name = name,
-                streamUrl = "https://cdn.broadcaster.example/$idx/live.m3u8",
-                category = if (name.contains("Sport", true) || name.contains("beIN", true) || name.contains("Thmanyah", true) || name.contains("SSC", true)) "Sports" else "Entertainment",
-                isSports = name.contains("Sport", true) || name.contains("beIN", true) || name.contains("Thmanyah", true) || name.contains("SSC", true) || name.contains("Kass", true),
-                isFootball = name.contains("beIN", true) || name.contains("Thmanyah", true) || name.contains("SSC", true) || name.contains("SuperSport", true) || name.contains("ESPN", true)
+                streamUrl = "https://cdn.broadcaster.example/$id/live.m3u8",
+                category = when {
+                    isFoot -> "Football"
+                    isSport -> "Sports"
+                    upper.contains("MBC 3") -> "Kids"
+                    else -> "Entertainment"
+                },
+                isSports = isSport,
+                isFootball = isFoot
             )
         }
 
-        channels.forEach { ch ->
-            assertTrue("Expected priority broadcaster: ${ch.name}", ArabicSportsCatalog.isPriorityBroadcaster(ch))
+        val priorityChannels = priorityNames.mapIndexed { idx, name -> buildTestChannel("ch_p_$idx", name) }
+        val supabaseRemoteChannels = supabaseRemoteNames.mapIndexed { idx, name -> buildTestChannel("ch_sb_$idx", name) }
+
+        priorityChannels.forEach { ch ->
+            assertTrue("Expected Beyond priority broadcaster: ${ch.name}", ArabicSportsCatalog.isPriorityBroadcaster(ch))
+        }
+        supabaseRemoteChannels.forEach { ch ->
+            assertFalse("Expected Supabase remote broadcaster: ${ch.name}", ArabicSportsCatalog.isPriorityBroadcaster(ch))
         }
 
-        // Add 500 filler non-priority channels and verify filterForLocalPriorityCatalog caps below maxLocalChannels
-        val bulkChannels = channels + (1..500).map { i ->
+        val allChannels = priorityChannels + supabaseRemoteChannels
+
+        // Add 500 filler non-priority channels and verify filterForLocalPriorityCatalog keeps priority locally and routes bulk/non-priority to Supabase
+        val bulkChannels = allChannels + (1..500).map { i ->
             LiveChannel(
                 id = "ch_bulk_$i",
                 providerId = "prov_test",
@@ -127,6 +162,7 @@ class SupabaseHybridArchitectureTest {
         val localBounded = ArabicSportsCatalog.filterForLocalPriorityCatalog(bulkChannels, maxLocalChannels = 100)
         assertTrue(localBounded.size <= 100)
         assertTrue(priorityNames.all { pname -> localBounded.any { it.name == pname } })
+        assertTrue(supabaseRemoteNames.none { rname -> localBounded.any { it.name == rname } })
 
         // Competition-specific channel matching checks
         val eplMatch = FootballMatch(
@@ -141,7 +177,7 @@ class SupabaseHybridArchitectureTest {
             status = MatchStatus.LIVE,
             statusShort = "LIVE"
         )
-        val eplMatched = MatchChannelMatcher.matchChannelsForFixture(eplMatch, channels, emptyList())
+        val eplMatched = MatchChannelMatcher.matchChannelsForFixture(eplMatch, allChannels, emptyList())
         assertTrue(eplMatched.isNotEmpty())
         assertTrue(eplMatched.first().channel.name.contains("beIN SPORTS", ignoreCase = true))
 
@@ -157,10 +193,11 @@ class SupabaseHybridArchitectureTest {
             status = MatchStatus.LIVE,
             statusShort = "LIVE"
         )
-        val splMatched = MatchChannelMatcher.matchChannelsForFixture(splMatch, channels, emptyList())
+        val splMatched = MatchChannelMatcher.matchChannelsForFixture(splMatch, allChannels, emptyList())
         assertTrue(splMatched.isNotEmpty())
         assertTrue(
             splMatched.first().channel.name.contains("Thmanyah", ignoreCase = true) ||
+                splMatched.first().channel.name.contains("Thamanya", ignoreCase = true) ||
                 splMatched.first().channel.name.contains("SSC", ignoreCase = true)
         )
 
@@ -176,7 +213,7 @@ class SupabaseHybridArchitectureTest {
             status = MatchStatus.LIVE,
             statusShort = "LIVE"
         )
-        val cafMatched = MatchChannelMatcher.matchChannelsForFixture(cafMatch, channels, emptyList())
+        val cafMatched = MatchChannelMatcher.matchChannelsForFixture(cafMatch, allChannels, emptyList())
         assertTrue(cafMatched.any { it.channel.name.contains("SuperSport", ignoreCase = true) })
         assertTrue(cafMatched.any { it.channel.name.contains("ESPN Africa", ignoreCase = true) })
     }

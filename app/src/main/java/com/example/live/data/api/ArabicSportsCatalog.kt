@@ -652,59 +652,40 @@ object ArabicSportsCatalog {
         return ExtendedLiveSportsProvider.sportsRankFor(channel)
     }
 
+    fun extendedPriorityOrderRank(channel: LiveChannel): Int {
+        return ExtendedLiveSportsProvider.priorityRankFor(channel)
+    }
+
     fun isPriorityBroadcaster(channel: LiveChannel): Boolean {
         return isImportedPriorityChannel(channel) ||
-            ExtendedLiveSportsProvider.isExtendedSportsChannel(channel) ||
+            ExtendedLiveSportsProvider.isExtendedPriorityChannel(channel) ||
             priorityBroadcasterRank(channel) < 100
     }
 
     fun priorityBroadcasterRank(channel: LiveChannel): Int {
         val importedRank = importedPriorityOrderRank(channel)
         if (importedRank != Int.MAX_VALUE) return importedRank
-        val extendedRank = extendedLiveSportsOrderRank(channel)
-        if (extendedRank != Int.MAX_VALUE) return extendedRank
+        val extendedPriorityRank = extendedPriorityOrderRank(channel)
+        if (extendedPriorityRank != Int.MAX_VALUE) return extendedPriorityRank
         val text = "${channel.name} ${channel.originalName.orEmpty()} ${channel.tvgId.orEmpty()} ${channel.category}".lowercase(Locale.US)
         return when {
             text.contains("bein") || text.contains("بي ان") || text.contains("بي إن") ->
                 if (text.contains("news") || text.contains("اخبار")) 4 else 8
             text.contains("thmanyah") || text.contains("thamanya") || text.contains("ثمانية") || text.contains("ثمانيه") -> 12
-            text.contains("aso sport") || text.contains("falcone") -> 14
-            text.contains("ssc") || text.contains("ksa sport") || text.contains("riyadiya") || text.contains("السعودية الرياض") -> 16
-            text.contains("supersport") || text.contains("super sport") -> 20
-            text.contains("espn") && text.contains("africa") -> 22
-            text.contains("alkass") || text.contains("al kass") || text.contains("الكاس") || text.contains("الكأس") -> 25
-            text.contains("abu dhabi sport") || text.contains("ad sport") || text.contains("ابوظبي") -> 27
-            text.contains("dubai sport") || text.contains("دبي الرياض") -> 29
-            text.contains("alwan") || text.contains("ألوان") || text.contains("الوان") -> 32
-            text.contains("on time sport") || text.contains("ontime sport") || text.contains("arryadia") ||
-                text.contains("kuwait sport") || text.contains("sharjah sport") || text.contains("iraqiya sport") -> 35
-            Regex("\\bmbc\\s*1\\b|\\bmbc1\\b").containsMatchIn(text) -> 38
-            Regex("\\bmbc\\s*2\\b|\\bmbc2\\b").containsMatchIn(text) -> 39
-            Regex("\\bmbc\\s*3\\b|\\bmbc3\\b").containsMatchIn(text) -> 40
-            text.contains("mbc action") -> 41
-            text.contains("mbc max") -> 42
-            text.contains("mbc drama") -> 43
-            Regex("\\bmbc\\b").containsMatchIn(text) || text.contains("إم بي سي") || text.contains("ام بي سي") -> 46
-            Regex("\\bnbc\\b").containsMatchIn(text) -> 50
-            text.contains("al jazeera") || text.contains("aljazeera") || text.contains("الجزيرة") -> 52
-            Regex("\\bbbc\\b").containsMatchIn(text) -> 54
-            Regex("\\bcnn\\b").containsMatchIn(text) -> 56
-            Regex("\\bcnbc\\b").containsMatchIn(text) -> 58
-            Regex("\\bcbc\\b").containsMatchIn(text) -> 60
-            text.contains("national geographic") || text.contains("nat geo") || text.contains("ناشيونال جيوغرافيك") -> 62
-            isHighlightedArabicSports(channel) -> 68
+            text.contains("aso sport") || text.contains("asosport") || text.contains("aso sports") || text.contains("falcone") -> 14
+            Regex("\\bmbc\\s*3\\b|\\bmbc3\\b").containsMatchIn(text) || text.contains("إم بي سي 3") || text.contains("ام بي سي 3") -> 25
             else -> 200
         }
     }
 
     fun filterForLocalPriorityCatalog(
         channels: List<LiveChannel>,
-        maxLocalChannels: Int = 350
+        maxLocalChannels: Int = 450
     ): List<LiveChannel> {
         if (channels.isEmpty()) return emptyList()
         val sorted = sortHighlightedChannels(channels)
         val priorityOnly = sorted.filter { isPriorityBroadcaster(it) || it.isFavorite || it.lastWatchedAtMs > 0L }
-        return if (priorityOnly.size >= 40) {
+        return if (priorityOnly.size >= 12) {
             priorityOnly.take(maxLocalChannels)
         } else {
             val remainingSlots = (maxLocalChannels - priorityOnly.size).coerceAtLeast(0)

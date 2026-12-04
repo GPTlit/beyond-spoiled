@@ -453,8 +453,7 @@ fun ChannelDetailsSheetDialog(
                         channel.countryName ?: channel.countryCode,
                         channel.languageName ?: channel.languageCode?.uppercase(),
                         channel.category,
-                        channel.streamFormat.takeIf { it != "OFFICIAL_LINK" },
-                        channel.sourceRepo
+                        channel.streamFormat.takeIf { it != "OFFICIAL_LINK" }
                     ).joinToString(" · ")
                     Text(
                         text = metaLine,
@@ -522,7 +521,7 @@ fun ChannelDetailsSheetDialog(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "${src.sourceRepo} · ${src.sourceType}",
+                                    text = "Mirror · ${src.sourceType}",
                                     color = TextPrimary,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,

@@ -133,6 +133,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+@OptIn(UnstableApi::class)
 private enum class LiveAspectMode(val label: String, val resizeMode: Int) {
     FIT("Fit", AspectRatioFrameLayout.RESIZE_MODE_FIT),
     FILL("Fill", AspectRatioFrameLayout.RESIZE_MODE_FILL),
@@ -1064,7 +1065,7 @@ private fun SourceMirrorOverlay(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "${src.sourceRepo} · ${src.sourceType}",
+                                text = "Mirror · ${src.sourceType}",
                                 color = if (isCurrent) AccentCyan else Color.White,
                                 fontSize = 13.5.sp,
                                 fontWeight = FontWeight.Bold,

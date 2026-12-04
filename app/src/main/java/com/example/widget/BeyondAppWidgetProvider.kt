@@ -12,8 +12,10 @@ import com.example.R
 import com.example.data.download.DownloadForegroundService
 import com.example.data.local.AppDatabase
 import com.example.live.data.database.LiveDatabase
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -25,14 +27,14 @@ class BeyondAppWidgetProvider : AppWidgetProvider() {
         appWidgetIds: IntArray
     ) {
         val pendingResult = goAsync()
-        CoroutineScope(Dispatchers.IO).launch {
+        widgetScope.launch {
             try {
                 val views = buildRemoteViews(context)
                 appWidgetIds.forEach { widgetId ->
                     appWidgetManager.updateAppWidget(widgetId, views)
                 }
             } finally {
-                pendingResult.finish()
+                runCatching { pendingResult.finish() }
             }
         }
     }
@@ -41,7 +43,7 @@ class BeyondAppWidgetProvider : AppWidgetProvider() {
         super.onReceive(context, intent)
         if (intent.action == ACTION_WIDGET_REFRESH) {
             val pendingResult = goAsync()
-            CoroutineScope(Dispatchers.IO).launch {
+            widgetScope.launch {
                 try {
                     val manager = AppWidgetManager.getInstance(context)
                     val ids = manager.getAppWidgetIds(
@@ -52,7 +54,7 @@ class BeyondAppWidgetProvider : AppWidgetProvider() {
                         ids.forEach { manager.updateAppWidget(it, views) }
                     }
                 } finally {
-                    pendingResult.finish()
+                    runCatching { pendingResult.finish() }
                 }
             }
         }
@@ -60,6 +62,9 @@ class BeyondAppWidgetProvider : AppWidgetProvider() {
 
     companion object {
         const val ACTION_WIDGET_REFRESH = "com.example.widget.ACTION_WIDGET_REFRESH"
+        private val widgetScope = CoroutineScope(
+            SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> }
+        )
 
         fun requestUpdate(context: Context) {
             try {
@@ -69,7 +74,7 @@ class BeyondAppWidgetProvider : AppWidgetProvider() {
                     ComponentName(appCtx, BeyondAppWidgetProvider::class.java)
                 )
                 if (ids.isEmpty()) return
-                CoroutineScope(Dispatchers.IO).launch {
+                widgetScope.launch {
                     runCatching {
                         val views = buildRemoteViews(appCtx)
                         ids.forEach { manager.updateAppWidget(it, views) }

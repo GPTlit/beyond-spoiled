@@ -132,6 +132,7 @@ import kotlinx.coroutines.delay
 import java.io.File
 import kotlin.math.roundToInt
 
+@OptIn(UnstableApi::class)
 private enum class AspectResizeOption(val label: String, val mode: Int) {
     FIT("Fit", AspectRatioFrameLayout.RESIZE_MODE_FIT),
     FILL("Fill", AspectRatioFrameLayout.RESIZE_MODE_FILL),

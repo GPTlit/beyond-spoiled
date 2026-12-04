@@ -1,5 +1,6 @@
 package com.example.live.data.api
 
+import com.example.BeyondApplication
 import com.example.live.data.database.ChannelSourceDao
 import com.example.live.data.database.ChannelSourceEntity
 import com.example.live.data.database.LiveChannelDao
@@ -15,7 +16,6 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.URI
 import java.util.Locale
-import java.util.concurrent.TimeUnit
 
 data class StreamValidationResult(
     val status: String, // WORKING, UNSTABLE, UNAVAILABLE, UNSUPPORTED
@@ -34,11 +34,10 @@ data class StreamValidationResult(
  * For non-HLS TS/MP4 streams, inspects initial bytes for TS sync (0x47) or MP4/FLV headers.
  */
 class StreamValidationService(
-    private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(7, TimeUnit.SECONDS)
-        .readTimeout(9, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .build()
+    private val client: OkHttpClient = BeyondApplication.httpClient(
+        connectTimeoutSec = 7L,
+        readTimeoutSec = 9L
+    )
 ) {
     private val resolver = LiveStreamResolver(client)
 
@@ -56,14 +55,18 @@ class StreamValidationService(
         dao: ChannelSourceDao,
         sources: List<ChannelSourceEntity>,
         force: Boolean = false,
-        channelDao: LiveChannelDao? = null
+        channelDao: LiveChannelDao? = null,
+        preserveUnverifiedOnFailure: Boolean = false
     ): Map<String, StreamValidationResult> = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         val semaphore = Semaphore(6)
         val results = coroutineScope {
             sources.map { src ->
                 async(Dispatchers.IO) {
-                    if (!force && src.nextRetryAtMs > now && src.validationStatus == STATUS_UNAVAILABLE) {
+                    if (!force &&
+                        src.nextRetryAtMs > now &&
+                        (src.validationStatus == STATUS_UNAVAILABLE || preserveUnverifiedOnFailure)
+                    ) {
                         return@async src.sourceId to StreamValidationResult(
                             status = src.validationStatus,
                             latencyMs = src.latencyMs,
@@ -73,6 +76,11 @@ class StreamValidationService(
                     semaphore.withPermit {
                         val res = validateSingleUrl(src.streamUrl, src.userAgent, src.referer, src.audioStreamUrl)
                         val checkedAt = System.currentTimeMillis()
+                        val effectiveStatus = if (preserveUnverifiedOnFailure && res.status != STATUS_WORKING) {
+                            STATUS_UNVERIFIED
+                        } else {
+                            res.status
+                        }
                         val failures = if (res.status == STATUS_WORKING) 0 else src.consecutiveFailures + 1
                         val backoffMs = if (failures == 0) 0L else {
                             val shift = (failures - 1).coerceAtMost(7)
@@ -80,7 +88,7 @@ class StreamValidationService(
                         }
                         dao.upsertSource(
                             src.copy(
-                                validationStatus = res.status,
+                                validationStatus = effectiveStatus,
                                 latencyMs = res.latencyMs,
                                 failureReason = res.failureReason,
                                 lastValidatedMs = checkedAt,
@@ -88,12 +96,14 @@ class StreamValidationService(
                                 nextRetryAtMs = if (failures == 0) 0L else checkedAt + backoffMs
                             )
                         )
-                        channelDao?.updateChannelHealthByUrl(
-                            streamUrl = src.streamUrl,
-                            status = res.status,
-                            checkedAtMs = checkedAt,
-                            latencyMs = res.latencyMs
-                        )
+                        if (res.status == STATUS_WORKING || !preserveUnverifiedOnFailure) {
+                            channelDao?.updateChannelHealthByUrl(
+                                streamUrl = src.streamUrl,
+                                status = effectiveStatus,
+                                checkedAtMs = checkedAt,
+                                latencyMs = res.latencyMs
+                            )
+                        }
                         src.sourceId to res
                     }
                 }
@@ -241,14 +251,19 @@ class StreamValidationService(
                 if (!resp.isSuccessful) {
                     return StreamValidationResult(STATUS_UNAVAILABLE, baseLatency, "Variant HTTP ${resp.code}")
                 }
-                val body = resp.body?.string().orEmpty()
+                val body = resp.body?.source()?.let { src ->
+                    val maxBytes = 2L * 1024L * 1024L
+                    src.request(maxBytes)
+                    val len = minOf(src.buffer.size, maxBytes).toInt()
+                    src.buffer.snapshot(len).utf8()
+                }.orEmpty()
                 if (!body.trimStart().startsWith("#EXTM3U", ignoreCase = true)) {
                     return StreamValidationResult(STATUS_UNAVAILABLE, baseLatency, "Variant is not HLS #EXTM3U")
                 }
                 validateHlsPlaylist(resp.request.url.toString(), body, baseLatency, userAgent, referer, depth)
             }
-        } catch (e: Exception) {
-            StreamValidationResult(STATUS_UNAVAILABLE, baseLatency, "Variant fetch failed: ${e.message}")
+        } catch (t: Throwable) {
+            StreamValidationResult(STATUS_UNAVAILABLE, baseLatency, "Variant fetch failed: ${t.message}")
         }
     }
 
@@ -284,8 +299,8 @@ class StreamValidationService(
                     StreamValidationResult(STATUS_UNSTABLE, baseLatency, "Segment signature unrecognized")
                 }
             }
-        } catch (e: Exception) {
-            StreamValidationResult(STATUS_UNAVAILABLE, baseLatency, "Segment unreachable: ${e.message}")
+        } catch (t: Throwable) {
+            StreamValidationResult(STATUS_UNAVAILABLE, baseLatency, "Segment unreachable: ${t.message}")
         }
     }
 

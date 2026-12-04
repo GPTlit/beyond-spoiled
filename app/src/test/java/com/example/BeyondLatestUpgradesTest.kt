@@ -8,6 +8,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -94,6 +95,7 @@ class BeyondLatestUpgradesTest {
                 )
             }
         }
+        composeRule.onNodeWithTag("profile_list").performScrollToNode(hasTestTag("profile_addons_button"))
         composeRule.onNodeWithTag("profile_addons_button").performClick()
         assertTrue(openedAddons)
     }

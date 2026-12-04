@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import android.provider.MediaStore
+import com.example.BeyondApplication
 import com.example.data.local.DownloadDao
 import com.example.data.local.DownloadedMediaEntity
 import com.example.data.model.MediaItem
@@ -19,6 +20,7 @@ import com.example.data.stremio.model.StremioSubtitle
 import com.example.data.stremio.model.StremioVideoEpisode
 import com.example.data.torrent.LocalTorrentStreamEngine
 import com.example.widget.BeyondAppWidgetProvider
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -35,6 +37,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONObject
 import org.libtorrent4j.AnnounceEntry
 import org.libtorrent4j.Priority
 import org.libtorrent4j.TorrentFlags
@@ -45,7 +48,6 @@ import java.io.FileOutputStream
 import java.net.URLEncoder
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.TimeUnit
 
 data class ActiveDownloadNotificationState(
     val activeCount: Int = 0,
@@ -73,17 +75,20 @@ data class DownloadMetadataExtras(
 )
 
 class RealDownloadManager(
-    private val context: Context,
+    context: Context,
     private val downloadDao: DownloadDao,
-    private val okHttpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .followSslRedirects(true)
-        .build(),
-    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val okHttpClient: OkHttpClient = BeyondApplication.httpClient(
+        connectTimeoutSec = 20L,
+        readTimeoutSec = 60L
+    ),
+    private val scope: CoroutineScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, _ -> }
+    )
 ) {
     private val appContext = context.applicationContext
+    private val headersPrefs by lazy {
+        appContext.getSharedPreferences("beyond_download_headers", Context.MODE_PRIVATE)
+    }
     private val activeJobs = ConcurrentHashMap<String, Job>()
     private val activeHandles = ConcurrentHashMap<String, TorrentHandle>()
     private val pausedByUserIds = ConcurrentHashMap.newKeySet<String>()
@@ -95,11 +100,17 @@ class RealDownloadManager(
     val downloadCacheDir: File
         get() = File(appContext.cacheDir, "beyond_download_cache").apply { mkdirs() }
 
-    private val _cacheSizeBytes = MutableStateFlow(computeCacheSizeBytes())
+    private val _cacheSizeBytes = MutableStateFlow(0L)
     val cacheSizeBytes: StateFlow<Long> = _cacheSizeBytes.asStateFlow()
 
-    private val _storageSummary = MutableStateFlow(computeStorageSummary())
+    private val _storageSummary = MutableStateFlow(DeviceStorageSummary())
     val storageSummary: StateFlow<DeviceStorageSummary> = _storageSummary.asStateFlow()
+
+    init {
+        scope.launch {
+            runCatching { refreshCacheSize() }
+        }
+    }
 
     val downloads: Flow<List<DownloadedMediaEntity>> = downloadDao.getAllDownloads().map { list ->
         list.filter { entity ->
@@ -335,20 +346,74 @@ class RealDownloadManager(
         }.getOrNull()
     }
 
+    private fun saveHeadersForDownload(downloadId: String, headers: Map<String, String>?) {
+        if (headers.isNullOrEmpty()) return
+        runCatching {
+            val json = JSONObject().apply {
+                headers.forEach { (k, v) -> put(k, v) }
+            }.toString()
+            headersPrefs.edit().putString(downloadId, json).apply()
+        }
+    }
+
+    private fun loadHeadersForDownload(downloadId: String): Map<String, String>? {
+        val raw = headersPrefs.getString(downloadId, null) ?: return null
+        return runCatching {
+            val obj = JSONObject(raw)
+            buildMap {
+                obj.keys().forEach { key ->
+                    val v = obj.optString(key)
+                    if (v.isNotBlank()) put(key, v)
+                }
+            }.takeIf { it.isNotEmpty() }
+        }.getOrNull()
+    }
+
+    private fun clearHeadersForDownload(downloadId: String) {
+        runCatching {
+            headersPrefs.edit().remove(downloadId).apply()
+        }
+    }
+
     fun pauseDownload(downloadId: String) {
         pausedByUserIds.add(downloadId)
         activeJobs.remove(downloadId)?.cancel()
         activeProgress.remove(downloadId)
-        activeHandles.remove(downloadId)?.let { handle ->
-            try {
-                if (handle.isValid) {
-                    handle.pause()
+        val pausedHandle = activeHandles.remove(downloadId)
+        var handleDone = -1L
+        var handleWanted = -1L
+        if (pausedHandle != null) {
+            runCatching {
+                if (pausedHandle.isValid) {
+                    val st = pausedHandle.status()
+                    handleDone = st.totalWantedDone().coerceAtLeast(0L)
+                    handleWanted = st.totalWanted().coerceAtLeast(0L)
+                    pausedHandle.pause()
                 }
-            } catch (_: Exception) {
             }
         }
         scope.launch {
-            downloadDao.pauseDownload(downloadId)
+            val entity = downloadDao.getDownload(downloadId)
+            if (entity != null) {
+                val diskBytes = File(entity.filePath).takeIf { it.exists() }?.length() ?: 0L
+                val exactDone = maxOf(handleDone, diskBytes, entity.fileSizeBytes)
+                val exactTotal = maxOf(handleWanted, entity.totalBytes)
+                val pct = if (exactTotal > 0L && exactDone > 0L) {
+                    (exactDone.toFloat() / exactTotal.toFloat()).coerceIn(0.01f, 0.99f)
+                } else {
+                    entity.downloadProgress
+                }
+                downloadDao.updateProgressWithStats(
+                    id = downloadId,
+                    progress = pct,
+                    fileSize = exactDone,
+                    totalBytes = exactTotal,
+                    speedBps = 0L,
+                    status = "PAUSED"
+                )
+            } else {
+                downloadDao.pauseDownload(downloadId)
+            }
             emitNotificationState(subtitle = "Paused")
             refreshStorageSummary()
         }
@@ -394,11 +459,12 @@ class RealDownloadManager(
             year = entity.year,
             category = entity.category
         )
+        val savedHeaders = loadHeadersForDownload(entity.id)
         startHttpDownloadInternal(
             downloadId = entity.id,
             item = item,
             streamUrl = entity.streamUrl,
-            headers = null,
+            headers = savedHeaders,
             existingTargetPath = entity.filePath,
             extras = extras
         )
@@ -414,6 +480,8 @@ class RealDownloadManager(
     ) {
         pausedByUserIds.remove(downloadId)
         activeJobs.remove(downloadId)?.cancel()
+        saveHeadersForDownload(downloadId, headers)
+        val resolvedHeaders = headers ?: loadHeadersForDownload(downloadId)
         val downloadDir = appContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
             ?: appContext.filesDir
         downloadDir.mkdirs()
@@ -496,7 +564,7 @@ class RealDownloadManager(
                     reqBuilder.header("Range", "bytes=$existingBytes-")
                 }
 
-                headers?.filterKeys { !it.equals("User-Agent", ignoreCase = true) }
+                resolvedHeaders?.filterKeys { !it.equals("User-Agent", ignoreCase = true) }
                     ?.forEach { (k, v) ->
                         reqBuilder.header(k, v)
                     }
@@ -506,6 +574,7 @@ class RealDownloadManager(
                     if (response.code == 416 && existingBytes > 0L && (priorTotalBytes <= 0L || existingBytes >= priorTotalBytes)) {
                         val completedTotal = maxOf(existingBytes, priorTotalBytes)
                         exportVideoToPublicMoviesGallery(targetFile, item.title)
+                        clearHeadersForDownload(downloadId)
                         downloadDao.updateProgressWithStats(downloadId, 1.0f, existingBytes, completedTotal, 0L, "COMPLETED")
                         activeProgress.remove(downloadId)
                         emitNotificationState(subtitle = "Download complete", completedTitle = item.title)
@@ -543,8 +612,11 @@ class RealDownloadManager(
                         return@launch
                     }
 
-                    val isAppend = response.code == 206 && existingBytes > 0L
-                    val contentRangeTotal = response.header("Content-Range")
+                    val contentRangeHeader = response.header("Content-Range")
+                    val rangeStartByte = contentRangeHeader?.let {
+                        Regex("bytes\\s+(\\d+)-", RegexOption.IGNORE_CASE).find(it)?.groupValues?.getOrNull(1)?.toLongOrNull()
+                    }
+                    val contentRangeTotal = contentRangeHeader
                         ?.substringAfterLast('/')
                         ?.toLongOrNull()
                         ?.takeIf { it > 0L }
@@ -553,6 +625,7 @@ class RealDownloadManager(
                     // If server ignored Range (200) and file on disk already matches server's full size, mark complete
                     if (response.code == 200 && existingBytes > 0L && remainingLength > 0L && existingBytes == remainingLength) {
                         exportVideoToPublicMoviesGallery(targetFile, item.title)
+                        clearHeadersForDownload(downloadId)
                         downloadDao.updateProgressWithStats(downloadId, 1.0f, existingBytes, remainingLength, 0L, "COMPLETED")
                         activeProgress.remove(downloadId)
                         emitNotificationState(subtitle = "Download complete", completedTitle = item.title)
@@ -561,63 +634,94 @@ class RealDownloadManager(
                         return@launch
                     }
 
+                    val (isAppend, bytesToSkipFromStream, startOffsetBytes) = when {
+                        response.code == 206 && existingBytes > 0L -> {
+                            val rStart = rangeStartByte ?: existingBytes
+                            when {
+                                rStart == existingBytes -> Triple(true, 0L, existingBytes)
+                                rStart in 0L until existingBytes -> Triple(true, existingBytes - rStart, existingBytes)
+                                else -> Triple(false, 0L, 0L)
+                            }
+                        }
+                        response.code == 200 && existingBytes > 0L && (remainingLength <= 0L || existingBytes < remainingLength) -> {
+                            // Server ignored Range header and restarted from byte 0: skip already-downloaded bytes instead of wiping progress
+                            Triple(true, existingBytes, existingBytes)
+                        }
+                        else -> Triple(false, 0L, 0L)
+                    }
+
                     val totalBytes = when {
                         contentRangeTotal != null -> contentRangeTotal
-                        remainingLength > 0L && isAppend -> existingBytes + remainingLength
+                        response.code == 206 && remainingLength > 0L -> (rangeStartByte ?: existingBytes) + remainingLength
                         remainingLength > 0L -> remainingLength
                         else -> priorTotalBytes
                     }
-                    var downloadedBytes = if (isAppend) existingBytes else 0L
+                    var downloadedBytes = startOffsetBytes
+                    var interruptedDuringSkip = false
 
                     body.byteStream().use { input ->
-                        FileOutputStream(targetFile, isAppend).use { output ->
-                            val buffer = ByteArray(32 * 1024)
-                            var lastUpdateMs = System.currentTimeMillis()
-                            var lastBytesAtUpdate = downloadedBytes
-
-                            while (isActive && !pausedByUserIds.contains(downloadId)) {
-                                val bytesRead = input.read(buffer)
-                                if (bytesRead == -1) break
-                                output.write(buffer, 0, bytesRead)
-                                downloadedBytes += bytesRead
-
-                                val now = System.currentTimeMillis()
-                                val elapsedMs = now - lastUpdateMs
-                                if (elapsedMs > 500) {
-                                    output.flush()
-                                    val deltaBytes = (downloadedBytes - lastBytesAtUpdate).coerceAtLeast(0L)
-                                    val speedBps = (deltaBytes * 1000L) / elapsedMs.coerceAtLeast(1L)
-                                    val progress = if (totalBytes > 0) {
-                                        (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0.01f, 0.99f)
-                                    } else {
-                                        0.15f
-                                    }
-                                    val pct = (progress * 100).toInt().coerceIn(1, 99)
-                                    downloadDao.updateProgressWithStats(
-                                        id = downloadId,
-                                        progress = progress,
-                                        fileSize = downloadedBytes,
-                                        totalBytes = totalBytes,
-                                        speedBps = speedBps,
-                                        status = "DOWNLOADING"
-                                    )
-                                    activeProgress[downloadId] = item.title to pct
-                                    val sizeText = if (totalBytes > 0) {
-                                        "${formatFileSize(downloadedBytes)} / ${formatFileSize(totalBytes)}"
-                                    } else {
-                                        formatFileSize(downloadedBytes)
-                                    }
-                                    emitNotificationState(subtitle = "$pct% · $sizeText · ${formatSpeed(speedBps)}")
-                                    refreshCacheSize()
-                                    lastUpdateMs = now
-                                    lastBytesAtUpdate = downloadedBytes
-                                }
+                        val skipBuf = if (bytesToSkipFromStream > 0L) ByteArray(32 * 1024) else null
+                        var remainingToSkip = bytesToSkipFromStream
+                        while (remainingToSkip > 0L && isActive && !pausedByUserIds.contains(downloadId)) {
+                            val toRead = minOf(remainingToSkip, (skipBuf?.size ?: 0).toLong()).toInt()
+                            val skipped = input.read(skipBuf!!, 0, toRead)
+                            if (skipped == -1) {
+                                interruptedDuringSkip = true
+                                break
                             }
-                            output.flush()
+                            remainingToSkip -= skipped
+                        }
+
+                        if (!interruptedDuringSkip && isActive && !pausedByUserIds.contains(downloadId)) {
+                            FileOutputStream(targetFile, isAppend).use { output ->
+                                val buffer = ByteArray(32 * 1024)
+                                var lastUpdateMs = System.currentTimeMillis()
+                                var lastBytesAtUpdate = downloadedBytes
+
+                                while (isActive && !pausedByUserIds.contains(downloadId)) {
+                                    val bytesRead = input.read(buffer)
+                                    if (bytesRead == -1) break
+                                    output.write(buffer, 0, bytesRead)
+                                    downloadedBytes += bytesRead
+
+                                    val now = System.currentTimeMillis()
+                                    val elapsedMs = now - lastUpdateMs
+                                    if (elapsedMs > 500) {
+                                        output.flush()
+                                        val deltaBytes = (downloadedBytes - lastBytesAtUpdate).coerceAtLeast(0L)
+                                        val speedBps = (deltaBytes * 1000L) / elapsedMs.coerceAtLeast(1L)
+                                        val progress = if (totalBytes > 0) {
+                                            (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0.01f, 0.99f)
+                                        } else {
+                                            0.15f
+                                        }
+                                        val pct = (progress * 100).toInt().coerceIn(1, 99)
+                                        downloadDao.updateProgressWithStats(
+                                            id = downloadId,
+                                            progress = progress,
+                                            fileSize = downloadedBytes,
+                                            totalBytes = totalBytes,
+                                            speedBps = speedBps,
+                                            status = "DOWNLOADING"
+                                        )
+                                        activeProgress[downloadId] = item.title to pct
+                                        val sizeText = if (totalBytes > 0) {
+                                            "${formatFileSize(downloadedBytes)} / ${formatFileSize(totalBytes)}"
+                                        } else {
+                                            formatFileSize(downloadedBytes)
+                                        }
+                                        emitNotificationState(subtitle = "$pct% · $sizeText · ${formatSpeed(speedBps)}")
+                                        refreshCacheSize()
+                                        lastUpdateMs = now
+                                        lastBytesAtUpdate = downloadedBytes
+                                    }
+                                }
+                                output.flush()
+                            }
                         }
                     }
 
-                    if (!isActive || pausedByUserIds.contains(downloadId)) {
+                    if (interruptedDuringSkip || !isActive || pausedByUserIds.contains(downloadId)) {
                         val partial = targetFile.takeIf { it.exists() }?.length() ?: downloadedBytes
                         val resolvedTotal = maxOf(totalBytes, priorTotalBytes)
                         val pct = if (resolvedTotal > 0L) {
@@ -633,6 +737,7 @@ class RealDownloadManager(
                     val finalSize = targetFile.length()
                     if (finalSize > 0) {
                         exportVideoToPublicMoviesGallery(targetFile, item.title)
+                        clearHeadersForDownload(downloadId)
                         val resolvedFinalTotal = maxOf(finalSize, totalBytes)
                         downloadDao.updateProgressWithStats(downloadId, 1.0f, finalSize, resolvedFinalTotal, 0L, "COMPLETED")
                         activeProgress.remove(downloadId)
@@ -699,6 +804,8 @@ class RealDownloadManager(
             var torrentHandle: TorrentHandle? = null
             try {
                 val existingEntity = downloadDao.getDownload(downloadId)
+                val initialPct = ((existingEntity?.downloadProgress ?: 0f) * 100).toInt().coerceIn(0, 99)
+                activeProgress[downloadId] = item.title to initialPct
                 downloadDao.insertOrUpdate(
                     DownloadedMediaEntity(
                         id = downloadId,
@@ -715,7 +822,7 @@ class RealDownloadManager(
                         streamUrl = "magnet:?xt=urn:btih:$cleanHash",
                         status = "DOWNLOADING",
                         downloadProgress = existingEntity?.downloadProgress ?: 0f,
-                        downloadedAt = System.currentTimeMillis(),
+                        downloadedAt = existingEntity?.downloadedAt ?: System.currentTimeMillis(),
                         seriesId = extras?.seriesId ?: existingEntity?.seriesId,
                         seriesTitle = extras?.seriesTitle ?: existingEntity?.seriesTitle,
                         seasonNumber = extras?.seasonNumber ?: item.seasonNumber ?: existingEntity?.seasonNumber,
@@ -739,15 +846,22 @@ class RealDownloadManager(
                 var torrentInfo: TorrentInfo? = withTimeoutOrNull(2_500L) {
                     LocalTorrentStreamEngine.fetchTorrentMetadataOverHttps(cleanHash)
                 }
-                if (torrentInfo == null && isActive) {
+                if (torrentInfo == null && isActive && !pausedByUserIds.contains(downloadId)) {
                     val bytes = sm.fetchMagnet(magnetUri, 20, stageDir)
                     if (bytes != null && bytes.isNotEmpty()) {
                         torrentInfo = TorrentInfo.bdecode(bytes)
                     }
                 }
                 if (torrentInfo == null || !isActive || pausedByUserIds.contains(downloadId)) {
-                    val nextStatus = if (pausedByUserIds.contains(downloadId)) "PAUSED" else "FAILED"
-                    downloadDao.updateProgressWithStats(downloadId, 0f, 0L, 0L, 0L, nextStatus)
+                    val nextStatus = if (pausedByUserIds.contains(downloadId) || (existingEntity?.fileSizeBytes ?: 0L) > 0L) "PAUSED" else "FAILED"
+                    downloadDao.updateProgressWithStats(
+                        id = downloadId,
+                        progress = existingEntity?.downloadProgress ?: 0f,
+                        fileSize = existingEntity?.fileSizeBytes ?: 0L,
+                        totalBytes = existingEntity?.totalBytes ?: 0L,
+                        speedBps = 0L,
+                        status = nextStatus
+                    )
                     activeProgress.remove(downloadId)
                     emitNotificationState(subtitle = if (nextStatus == "PAUSED") "Paused" else "Metadata unavailable")
                     return@launch
@@ -1006,6 +1120,7 @@ class RealDownloadManager(
         pausedByUserIds.remove(id)
         activeJobs.remove(id)?.cancel()
         activeProgress.remove(id)
+        clearHeadersForDownload(id)
         activeHandles.remove(id)?.let { handle ->
             try {
                 if (handle.isValid) {
@@ -1141,6 +1256,13 @@ class RealDownloadManager(
                 INSTANCE ?: RealDownloadManager(context.applicationContext, downloadDao).also {
                     INSTANCE = it
                 }
+            }
+        }
+
+        @androidx.annotation.VisibleForTesting
+        internal fun resetForTests() {
+            synchronized(this) {
+                INSTANCE = null
             }
         }
 

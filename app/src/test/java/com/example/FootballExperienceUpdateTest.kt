@@ -528,7 +528,9 @@ class FootballExperienceUpdateTest {
         }
         composeRule.onNodeWithTag("player_profile_dialog").assertIsDisplayed()
         composeRule.onNodeWithText("Lamine Yamal").assertIsDisplayed()
-        composeRule.onNodeWithText("Photo: CommonsPhotog (CC BY-SA 4.0)").assertIsDisplayed()
+        composeRule.onNodeWithText("8").assertIsDisplayed()
+        composeRule.onNodeWithText("Photo:", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("CommonsPhotog", substring = true).assertDoesNotExist()
         composeRule.onNodeWithTag("player_profile_close_button").performClick()
         assertTrue(dismissedDialog)
     }

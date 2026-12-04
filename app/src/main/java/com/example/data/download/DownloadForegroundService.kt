@@ -19,6 +19,7 @@ import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.data.local.AppDatabase
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -28,7 +29,8 @@ import kotlinx.coroutines.launch
 
 class DownloadForegroundService : Service() {
 
-    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val exceptionHandler = CoroutineExceptionHandler { _, _ -> }
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + exceptionHandler)
     private var observerJob: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -40,19 +42,17 @@ class DownloadForegroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         ensureChannel(this)
-        when (intent?.action) {
-            ACTION_CANCEL_ALL -> {
-                val db = AppDatabase.getInstance(applicationContext)
-                val mgr = RealDownloadManager.getInstance(applicationContext, db.downloadDao())
-                mgr.cancelAllActiveDownloads()
-                stopForegroundCleanly()
-                return START_NOT_STICKY
-            }
-        }
 
-        val initialTitle = intent?.getStringExtra(EXTRA_TITLE) ?: "Preparing download..."
-        val initialPercent = intent?.getIntExtra(EXTRA_PERCENT, 0) ?: 0
-        val initialSubtitle = intent?.getStringExtra(EXTRA_SUBTITLE) ?: "Downloading in background..."
+        val isCancelAction = intent?.action == ACTION_CANCEL_ALL
+        val initialTitle = when {
+            isCancelAction -> "Canceling downloads..."
+            else -> intent?.getStringExtra(EXTRA_TITLE) ?: "Preparing download..."
+        }
+        val initialPercent = if (isCancelAction) 0 else (intent?.getIntExtra(EXTRA_PERCENT, 0) ?: 0)
+        val initialSubtitle = when {
+            isCancelAction -> "Stopping active transfers..."
+            else -> intent?.getStringExtra(EXTRA_SUBTITLE) ?: "Downloading in background..."
+        }
 
         val initialNotification = buildProgressNotification(
             context = this,
@@ -62,19 +62,39 @@ class DownloadForegroundService : Service() {
             indeterminate = initialPercent <= 0
         )
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ServiceCompat.startForeground(
-                this,
-                NOTIFICATION_ID,
-                initialNotification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, initialNotification)
+        val startedForeground = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ServiceCompat.startForeground(
+                    this,
+                    NOTIFICATION_ID,
+                    initialNotification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, initialNotification)
+            }
+            true
+        }.getOrDefault(false)
+
+        if (!startedForeground) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        if (isCancelAction || intent == null) {
+            if (isCancelAction) {
+                runCatching {
+                    val db = AppDatabase.getInstance(applicationContext)
+                    val mgr = RealDownloadManager.getInstance(applicationContext, db.downloadDao())
+                    mgr.cancelAllActiveDownloads()
+                }
+            }
+            stopForegroundCleanly()
+            return START_NOT_STICKY
         }
 
         observeDownloads()
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     private fun observeDownloads() {
@@ -109,7 +129,9 @@ class DownloadForegroundService : Service() {
     private fun stopForegroundCleanly() {
         observerJob?.cancel()
         observerJob = null
-        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        runCatching {
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        }
         stopSelf()
     }
 

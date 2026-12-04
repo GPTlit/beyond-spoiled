@@ -1,7 +1,7 @@
 package com.example.live.data.models
 
 enum class ProviderType(val label: String) {
-    PUBLIC_API("Public GitHub IPTV API"),
+    PUBLIC_API("Public TV Directory"),
     M3U_URL("Remote M3U URL"),
     M3U_LOCAL("Local M3U File"),
     XTREAM("Xtream Codes"),

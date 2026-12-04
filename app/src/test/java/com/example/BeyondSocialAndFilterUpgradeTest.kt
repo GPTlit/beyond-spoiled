@@ -62,6 +62,7 @@ class BeyondSocialAndFilterUpgradeTest {
             }
         }
         composeRule.onNodeWithTag("profile_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("profile_list").performScrollToNode(hasTestTag("profile_addons_button"))
         composeRule.onNodeWithTag("profile_addons_button").assertIsDisplayed()
 
         // External redirects and hidden toggles must not appear in UI

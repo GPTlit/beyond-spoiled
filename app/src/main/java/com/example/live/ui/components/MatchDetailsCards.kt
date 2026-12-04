@@ -17,7 +17,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.SportsSoccer
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.HorizontalDivider
@@ -225,6 +227,8 @@ fun MatchInfoCard(
     match: FootballMatch,
     roundLabel: String?,
     venue: String?,
+    referee: String? = null,
+    attendance: String? = null,
     primaryChannel: LiveChannel?,
     onWatchClick: () -> Unit,
     onAddScheduleClick: () -> Unit,
@@ -355,6 +359,72 @@ fun MatchInfoCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+        }
+
+        if (!referee.isNullOrBlank()) {
+            HorizontalDivider(color = ScoreCenterColors.Divider)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Person,
+                    contentDescription = "Referee",
+                    tint = ScoreCenterColors.AccentBlue,
+                    modifier = Modifier.size(24.dp)
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = referee,
+                        color = ScoreCenterColors.TextWhite,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Referee",
+                        color = ScoreCenterColors.TextMuted,
+                        fontSize = 11.5.sp
+                    )
+                }
+            }
+        }
+
+        if (!attendance.isNullOrBlank()) {
+            HorizontalDivider(color = ScoreCenterColors.Divider)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Groups,
+                    contentDescription = "Attendance",
+                    tint = ScoreCenterColors.AccentBlue,
+                    modifier = Modifier.size(24.dp)
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = attendance,
+                        color = ScoreCenterColors.TextWhite,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Attendance",
+                        color = ScoreCenterColors.TextMuted,
+                        fontSize = 11.5.sp
+                    )
+                }
             }
         }
 

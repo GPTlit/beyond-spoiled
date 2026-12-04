@@ -148,7 +148,7 @@ fun LazyListScope.continuousFootballFixturesItems(
                 )
             }
             items(
-                items = dayMatches,
+                items = dayMatches.distinctBy { it.match.id },
                 key = { it.match.id },
                 contentType = { "match_card" }
             ) { item ->

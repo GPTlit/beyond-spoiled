@@ -106,10 +106,10 @@ class LivescoreFootballProvider(
         )
 
         private val defaultClient: OkHttpClient by lazy {
-            OkHttpClient.Builder()
-                .connectTimeout(12, TimeUnit.SECONDS)
-                .readTimeout(20, TimeUnit.SECONDS)
-                .build()
+            com.example.BeyondApplication.httpClient(
+                connectTimeoutSec = 12L,
+                readTimeoutSec = 20L
+            )
         }
 
         private val SUB_REGEX = Regex(
@@ -824,7 +824,7 @@ class LivescoreFootballProvider(
         val topScorersNote = topScorersObj?.optString("reason")
             ?.takeIf { it.isNotBlank() }
             ?: if (topScorersObj != null && topScorersObj.has("available") && !topScorersObj.optBoolean("available", true)) {
-                "League-wide top scorers are not exposed by livescoreFootball."
+                "League-wide top scorers are unavailable for this competition."
             } else {
                 null
             }
@@ -1676,22 +1676,22 @@ class LivescoreFootballProvider(
                 if (resp.code == 429) {
                     val limitLabel = rateLimit.limit?.let { "$it req limit" } ?: "rate limit"
                     return FootballApiResult.Error(
-                        message = "livescoreFootball API $limitLabel reached. Retrying shortly.",
+                        message = "Football data $limitLabel reached. Retrying shortly.",
                         isRateLimited = true,
                         retryAfterSeconds = retryAfter ?: 15L
                     )
                 }
                 if (!resp.isSuccessful) {
-                    return FootballApiResult.Error("livescoreFootball HTTP ${resp.code}")
+                    return FootballApiResult.Error("Football data HTTP ${resp.code}")
                 }
                 val body = resp.body?.string().orEmpty()
                 if (body.isBlank()) {
-                    return FootballApiResult.Error("Empty response from livescoreFootball")
+                    return FootballApiResult.Error("Empty response from football data service")
                 }
                 FootballApiResult.Success(parser(body, rateLimit))
             }
         } catch (e: Exception) {
-            FootballApiResult.Error(e.message ?: "Network error contacting livescoreFootball")
+            FootballApiResult.Error(e.message ?: "Network error loading football data")
         }
     }
 }

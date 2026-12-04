@@ -350,7 +350,7 @@ fun UniversalSearchScreen(
                 }
             }
             if (matchingChannels.isNotEmpty() && onLiveChannelClick != null) {
-                items(matchingChannels, key = { "live_${it.id}" }) { ch ->
+                items(matchingChannels.distinctBy { it.id }, key = { "live_${it.id}" }) { ch ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()

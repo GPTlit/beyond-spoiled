@@ -2,11 +2,14 @@ package com.example.live.data.api
 
 import android.util.JsonReader
 import android.util.JsonToken
+import com.example.BeyondApplication
 import com.example.live.data.models.LiveChannel
 import com.example.live.data.parsers.M3uParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -14,17 +17,16 @@ import java.io.InputStream
 import java.io.InputStreamReader
 import java.security.MessageDigest
 import java.util.Locale
-import java.util.concurrent.TimeUnit
 
 /**
  * Fetches publicly indexed free-to-air live TV & sports channels from the
- * iptv-org GitHub API (https://iptv-org.github.io/api/).
+ * public live TV directory.
  */
 class PublicIptvOrgProvider(
-    private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .build()
+    private val client: OkHttpClient = BeyondApplication.httpClient(
+        connectTimeoutSec = 15L,
+        readTimeoutSec = 30L
+    )
 ) {
     companion object {
         const val PUBLIC_PROVIDER_ID = "prov_public_iptv_org"
@@ -55,10 +57,11 @@ class PublicIptvOrgProvider(
     suspend fun fetchPublicChannels(): Result<List<LiveChannel>> = withContext(Dispatchers.IO) {
         try {
             coroutineScope {
-                val channelsDeferred = async(Dispatchers.IO) { fetchChannelsMap() }
-                val logosDeferred = async(Dispatchers.IO) { fetchLogosMap() }
-                val streamsDeferred = async(Dispatchers.IO) { fetchStreamsList() }
-                val indexM3uDeferred = async(Dispatchers.IO) { fetchFullIndexM3u() }
+                val semaphore = Semaphore(2)
+                val channelsDeferred = async(Dispatchers.IO) { semaphore.withPermit { fetchChannelsMap() } }
+                val logosDeferred = async(Dispatchers.IO) { semaphore.withPermit { fetchLogosMap() } }
+                val streamsDeferred = async(Dispatchers.IO) { semaphore.withPermit { fetchStreamsList() } }
+                val indexM3uDeferred = async(Dispatchers.IO) { semaphore.withPermit { fetchFullIndexM3u() } }
 
                 val channelsMap = channelsDeferred.await()
                 val logosMap = logosDeferred.await()
