@@ -75,6 +75,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -300,11 +301,12 @@ fun VideoPlayerScreen(
         }
     }
 
-    // True full-screen immersive mode: hide status & navigation bars; swipe reveals them, auto-hides in 3.5s
+    // True full-screen immersive mode + keep screen on during video playback
     var systemBarsRevealedNonce by remember { mutableIntStateOf(0) }
     DisposableEffect(activity, view) {
         val window = activity?.window
         if (window != null) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             val controller = WindowCompat.getInsetsController(window, view)
             controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             controller.hide(WindowInsetsCompat.Type.systemBars())
@@ -320,6 +322,7 @@ fun VideoPlayerScreen(
         onDispose {
             val w = activity?.window
             if (w != null) {
+                w.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 ViewCompat.setOnApplyWindowInsetsListener(view, null)
                 WindowCompat.getInsetsController(w, view).show(WindowInsetsCompat.Type.systemBars())
                 w.attributes = w.attributes.apply {
@@ -395,31 +398,66 @@ fun VideoPlayerScreen(
     var gestureBrightnessFraction by remember { mutableFloatStateOf(0.5f) }
     var gestureHideNonce by remember { mutableIntStateOf(0) }
 
-    val exoPlayer = remember(item.id, candidateIndex, resolvedStreamUri, forceHlsMime) {
-        // Play-as-it-loads buffer tuning + 3 min memory backBuffer for instant -10s rewinds
+    var isPlayerReleased by remember { mutableStateOf(false) }
+
+    val httpDataSourceFactory = remember {
+        DefaultHttpDataSource.Factory()
+            .setUserAgent(com.example.data.stremio.client.StremioApiClient.USER_AGENT)
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(8_000)
+            .setReadTimeoutMs(15_000)
+    }
+
+    // Single reused ExoPlayer with memory-bounded LoadControl (32 MB byte cap prevents OOM/LMK kill)
+    val exoPlayer = remember {
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
                 15_000, // minBufferMs
-                60_000, // maxBufferMs
+                45_000, // maxBufferMs
                 500,    // bufferForPlaybackMs (immediate playback as first frames arrive)
                 1_500   // bufferForPlaybackAfterRebufferMs
             )
-            .setBackBuffer(180_000, true)
-            .setPrioritizeTimeOverSizeThresholds(true)
+            .setTargetBufferBytes(32 * 1024 * 1024)
+            .setBackBuffer(30_000, false)
+            .setPrioritizeTimeOverSizeThresholds(false)
             .build()
+
+        ExoPlayer.Builder(context)
+            .setLoadControl(loadControl)
+            .build()
+    }
+
+    var activeMediaSourceFactory by remember { mutableStateOf<DefaultMediaSourceFactory?>(null) }
+
+    val latestHasMoreCandidates by rememberUpdatedState(hasMoreCandidates)
+    val latestIsTorrentStream by rememberUpdatedState(isTorrentStream)
+    val latestResolvedStreamUri by rememberUpdatedState(resolvedStreamUri)
+    val latestForceHlsMime by rememberUpdatedState(forceHlsMime)
+    val latestActiveSubtitles by rememberUpdatedState(activeSubtitles)
+    val latestOnUpdateProgress by rememberUpdatedState(onUpdateProgress)
+    val latestCurrentPositionMs by rememberUpdatedState(currentPositionMs)
+
+    LaunchedEffect(item.id, candidateIndex, resolvedStreamUri, forceHlsMime, activeHeaders) {
+        if (isPlayerReleased) return@LaunchedEffect
+        if (resolvedStreamUri.isBlank()) {
+            runCatching {
+                exoPlayer.stop()
+                exoPlayer.clearMediaItems()
+            }
+            return@LaunchedEffect
+        }
 
         val customUa = activeHeaders.entries.firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value
             ?: com.example.data.stremio.client.StremioApiClient.USER_AGENT
-        val filteredHeaders = activeHeaders.filterKeys { !it.equals("User-Agent", ignoreCase = true) }
-        val httpDataSourceFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent(customUa)
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(8_000)
-            .setReadTimeoutMs(if (isTorrentStream) 18_000 else 12_000)
-
-        if (filteredHeaders.isNotEmpty() && directStreamUri.isNotBlank()) {
-            httpDataSourceFactory.setDefaultRequestProperties(filteredHeaders)
+        val filteredHeaders = if (directStreamUri.isNotBlank()) {
+            activeHeaders.filterKeys { !it.equals("User-Agent", ignoreCase = true) }
+        } else {
+            emptyMap()
         }
+        httpDataSourceFactory
+            .setUserAgent(customUa)
+            .setReadTimeoutMs(if (isTorrentStream) 18_000 else 12_000)
+            .setDefaultRequestProperties(filteredHeaders)
 
         val maxRetries = if (hasMoreCandidates) 1 else 2
         val retryPolicy = object : DefaultLoadErrorHandlingPolicy(maxRetries) {
@@ -429,62 +467,63 @@ fun VideoPlayerScreen(
         }
 
         val isLocalFile = resolvedStreamUri.startsWith("/") || resolvedStreamUri.startsWith("file://")
+        val isHlsOrDash = forceHlsMime ||
+            resolvedStreamUri.contains(".m3u8", ignoreCase = true) ||
+            resolvedStreamUri.contains(".mpd", ignoreCase = true) ||
+            resolvedStreamUri.contains("/hls", ignoreCase = true)
         val upstreamFactory = DefaultDataSource.Factory(context, httpDataSourceFactory)
         val cachedDataSourceFactory = PlayerMediaCache.buildDataSourceFactory(
             context = context,
             upstreamFactory = upstreamFactory,
-            bypassDiskCache = isTorrentStream || isLocalFile
+            bypassDiskCache = isTorrentStream || isLocalFile || isHlsOrDash
         )
         val mediaSourceFactory = DefaultMediaSourceFactory(cachedDataSourceFactory)
             .setLoadErrorHandlingPolicy(retryPolicy)
+        activeMediaSourceFactory = mediaSourceFactory
 
-        val player = ExoPlayer.Builder(context)
-            .setLoadControl(loadControl)
-            .setMediaSourceFactory(mediaSourceFactory)
-            .build()
+        val subtitleConfigs = activeSubtitles.take(5).mapIndexed { idx, sub ->
+            val mimeType = when {
+                sub.url.contains(".vtt", ignoreCase = true) -> MimeTypes.TEXT_VTT
+                sub.url.contains(".ass", ignoreCase = true) || sub.url.contains(".ssa", ignoreCase = true) -> MimeTypes.TEXT_SSA
+                else -> MimeTypes.APPLICATION_SUBRIP
+            }
 
-        if (resolvedStreamUri.isNotBlank()) {
-            val subtitleConfigs = activeSubtitles.take(5).mapIndexed { idx, sub ->
-                val mimeType = when {
-                    sub.url.contains(".vtt", ignoreCase = true) -> MimeTypes.TEXT_VTT
-                    sub.url.contains(".ass", ignoreCase = true) || sub.url.contains(".ssa", ignoreCase = true) -> MimeTypes.TEXT_SSA
-                    else -> MimeTypes.APPLICATION_SUBRIP
+            ExoMediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url))
+                .setMimeType(mimeType)
+                .setLanguage(sub.lang)
+                .setLabel(sub.label ?: sub.lang)
+                .apply {
+                    if (idx == 0) setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
                 }
-
-                ExoMediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url))
-                    .setMimeType(mimeType)
-                    .setLanguage(sub.lang)
-                    .setLabel(sub.label ?: sub.lang)
-                    .apply {
-                        if (idx == 0) setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
-                    }
-                    .build()
-            }
-
-            val parsedUri = if (resolvedStreamUri.startsWith("/")) {
-                Uri.fromFile(File(resolvedStreamUri))
-            } else {
-                Uri.parse(resolvedStreamUri)
-            }
-
-            val mediaBuilder = ExoMediaItem.Builder()
-                .setUri(parsedUri)
-                .setSubtitleConfigurations(subtitleConfigs)
-
-            if (forceHlsMime || resolvedStreamUri.contains(".m3u8", ignoreCase = true) || resolvedStreamUri.contains("/hls", ignoreCase = true)) {
-                mediaBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
-            } else if (resolvedStreamUri.contains(".mpd", ignoreCase = true)) {
-                mediaBuilder.setMimeType(MimeTypes.APPLICATION_MPD)
-            }
-
-            player.setMediaItem(mediaBuilder.build())
-            if (resumePositionMs > 0L) {
-                player.seekTo(resumePositionMs)
-            }
-            player.prepare()
-            player.playWhenReady = true
+                .build()
         }
-        player
+
+        val parsedUri = if (resolvedStreamUri.startsWith("/")) {
+            Uri.fromFile(File(resolvedStreamUri))
+        } else {
+            Uri.parse(resolvedStreamUri)
+        }
+
+        val mediaBuilder = ExoMediaItem.Builder()
+            .setUri(parsedUri)
+            .setSubtitleConfigurations(subtitleConfigs)
+
+        if (forceHlsMime || resolvedStreamUri.contains(".m3u8", ignoreCase = true) || resolvedStreamUri.contains("/hls", ignoreCase = true)) {
+            mediaBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
+        } else if (resolvedStreamUri.contains(".mpd", ignoreCase = true)) {
+            mediaBuilder.setMimeType(MimeTypes.APPLICATION_MPD)
+        }
+
+        val mediaSource = mediaSourceFactory.createMediaSource(mediaBuilder.build())
+        val startPos = resumePositionMs
+        if (startPos > 0L) {
+            exoPlayer.setMediaSource(mediaSource, startPos)
+        } else {
+            exoPlayer.setMediaSource(mediaSource)
+        }
+        exoPlayer.setPlaybackSpeed(playbackSpeed)
+        exoPlayer.prepare()
+        exoPlayer.playWhenReady = true
     }
 
     // Progress-aware startup stall guard
@@ -492,7 +531,7 @@ fun VideoPlayerScreen(
         if (resolvedStreamUri.isNotBlank() && !hasReachedReady) {
             val startMs = System.currentTimeMillis()
             var lastProgressMs = startMs
-            var lastBufferedPos = exoPlayer.bufferedPosition
+            var lastBufferedPos = runCatching { exoPlayer.bufferedPosition }.getOrDefault(0L)
             var lastDownloadedBytes = torrentEngine.liveStats.value.downloadedBytes
 
             val idleLimitMs = when {
@@ -503,12 +542,12 @@ fun VideoPlayerScreen(
             }
             val hardCeilingMs = if (isTorrentStream) 45_000L else 24_000L
 
-            while (!hasReachedReady) {
+            while (!hasReachedReady && !isPlayerReleased) {
                 delay(1_000L)
-                if (hasReachedReady) break
+                if (hasReachedReady || isPlayerReleased) break
 
                 val now = System.currentTimeMillis()
-                val curBuffered = exoPlayer.bufferedPosition
+                val curBuffered = runCatching { exoPlayer.bufferedPosition }.getOrDefault(0L)
                 val curStats = torrentEngine.liveStats.value
 
                 if (curBuffered > lastBufferedPos + 250L) {
@@ -536,18 +575,19 @@ fun VideoPlayerScreen(
         }
     }
 
-    // Lifecycle awareness: release ExoPlayer cleanly on exit while letting torrent keep caching in background
+    // Lifecycle awareness: release single ExoPlayer ONLY on exit while saving watch progress cleanly
     DisposableEffect(lifecycleOwner, exoPlayer) {
-        var isPlayerReleased = false
         fun releasePlayerSafely() {
             if (!isPlayerReleased) {
                 isPlayerReleased = true
-                val currentPos = exoPlayer.currentPosition
-                val duration = exoPlayer.duration
-                if (duration > 0 && onUpdateProgress != null) {
-                    onUpdateProgress(currentPos, duration)
+                runCatching {
+                    val currentPos = exoPlayer.currentPosition
+                    val duration = exoPlayer.duration
+                    if (duration > 0) {
+                        latestOnUpdateProgress?.invoke(currentPos, duration)
+                    }
+                    exoPlayer.release()
                 }
-                exoPlayer.release()
             }
         }
 
@@ -555,12 +595,14 @@ fun VideoPlayerScreen(
             when (event) {
                 Lifecycle.Event.ON_STOP -> {
                     if (!isPlayerReleased) {
-                        val currentPos = exoPlayer.currentPosition
-                        val duration = exoPlayer.duration
-                        if (duration > 0 && onUpdateProgress != null) {
-                            onUpdateProgress(currentPos, duration)
+                        runCatching {
+                            val currentPos = exoPlayer.currentPosition
+                            val duration = exoPlayer.duration
+                            if (duration > 0) {
+                                latestOnUpdateProgress?.invoke(currentPos, duration)
+                            }
+                            exoPlayer.pause()
                         }
-                        exoPlayer.pause()
                     }
                 }
                 Lifecycle.Event.ON_DESTROY -> {
@@ -582,7 +624,7 @@ fun VideoPlayerScreen(
                     hasReachedReady = true
                     playerErrorMessage = null
                     transientRetryCount = 0
-                    val dur = exoPlayer.duration
+                    val dur = runCatching { exoPlayer.duration }.getOrDefault(C.TIME_UNSET)
                     if (dur != C.TIME_UNSET && dur > 0) {
                         durationMs = dur
                     }
@@ -592,25 +634,35 @@ fun VideoPlayerScreen(
             override fun onTracksChanged(tracks: Tracks) {
                 currentTracks = tracks
                 val textActive = tracks.groups.any { it.type == C.TRACK_TYPE_TEXT && it.isSelected }
-                if (!exoPlayer.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)) {
-                    subtitlesEnabled = textActive || activeSubtitles.isNotEmpty()
+                val disabled = runCatching {
+                    exoPlayer.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)
+                }.getOrDefault(false)
+                if (!disabled) {
+                    subtitlesEnabled = textActive || latestActiveSubtitles.isNotEmpty()
                 }
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                if (!isTorrentStream &&
-                    !forceHlsMime &&
+                if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW && !isPlayerReleased) {
+                    exoPlayer.seekToDefaultPosition()
+                    exoPlayer.prepare()
+                    exoPlayer.playWhenReady = true
+                    return
+                }
+                val curUri = latestResolvedStreamUri
+                if (!latestIsTorrentStream &&
+                    !latestForceHlsMime &&
                     error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED &&
-                    resolvedStreamUri.isNotBlank()
+                    curUri.isNotBlank()
                 ) {
                     forceHlsMime = true
-                } else if (hasMoreCandidates) {
+                } else if (latestHasMoreCandidates) {
                     torrentEngine.stop()
                     candidateIndex++
-                } else if (transientRetryCount < 2 && resolvedStreamUri.isNotBlank()) {
+                } else if (transientRetryCount < 2 && curUri.isNotBlank() && !isPlayerReleased) {
                     transientRetryCount++
                     isBuffering = true
-                    val resumeAt = currentPositionMs.coerceAtLeast(0L)
+                    val resumeAt = latestCurrentPositionMs.coerceAtLeast(0L)
                     if (resumeAt > 0L) {
                         exoPlayer.seekTo(resumeAt)
                     }
@@ -638,22 +690,30 @@ fun VideoPlayerScreen(
         }
     }
 
-    // Poll playback position + HTTP cached ranges smoothly
+    // Poll playback position + HTTP cached ranges smoothly & checkpoint watch progress every 30s
     LaunchedEffect(exoPlayer, resolvedStreamUri, isTorrentStream) {
-        while (true) {
+        var lastSavedCheckpointMs = System.currentTimeMillis()
+        while (!isPlayerReleased) {
             if (!isScrubbing && resolvedStreamUri.isNotBlank()) {
-                val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
-                val dur = exoPlayer.duration
-                currentPositionMs = pos
-                resumePositionMs = pos
-                if (dur != C.TIME_UNSET && dur > 0) {
-                    durationMs = dur
-                    if (!isTorrentStream) {
-                        val playedFrac = (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
-                        val bufFrac = (exoPlayer.bufferedPosition.toFloat() / dur.toFloat()).coerceIn(playedFrac, 1f)
-                        httpBufferedFraction = bufFrac
-                        if (playedFrac > httpMaxPlayedFraction) {
-                            httpMaxPlayedFraction = playedFrac
+                runCatching {
+                    val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                    val dur = exoPlayer.duration
+                    currentPositionMs = pos
+                    resumePositionMs = pos
+                    if (dur != C.TIME_UNSET && dur > 0) {
+                        durationMs = dur
+                        if (!isTorrentStream) {
+                            val playedFrac = (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+                            val bufFrac = (exoPlayer.bufferedPosition.toFloat() / dur.toFloat()).coerceIn(playedFrac, 1f)
+                            httpBufferedFraction = bufFrac
+                            if (playedFrac > httpMaxPlayedFraction) {
+                                httpMaxPlayedFraction = playedFrac
+                            }
+                        }
+                        val now = System.currentTimeMillis()
+                        if (exoPlayer.isPlaying && now - lastSavedCheckpointMs >= 30_000L) {
+                            lastSavedCheckpointMs = now
+                            latestOnUpdateProgress?.invoke(pos, dur)
                         }
                     }
                 }
@@ -1452,7 +1512,12 @@ fun VideoPlayerScreen(
                             } else if (resolvedStreamUri.contains(".mpd", ignoreCase = true)) {
                                 builder.setMimeType(MimeTypes.APPLICATION_MPD)
                             }
-                            exoPlayer.setMediaItem(builder.build(), pos)
+                            val factory = activeMediaSourceFactory
+                            if (factory != null) {
+                                exoPlayer.setMediaSource(factory.createMediaSource(builder.build()), pos)
+                            } else {
+                                exoPlayer.setMediaItem(builder.build(), pos)
+                            }
                             exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
                                 .buildUpon()
                                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)

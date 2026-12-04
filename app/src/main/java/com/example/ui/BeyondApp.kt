@@ -233,14 +233,12 @@ fun BeyondApp(
     if (liveChannel != null) {
         val pickerChannels by liveViewModel.pickerChannels.collectAsState()
         val livePlaybackPrefs by liveViewModel.playbackPreferences.collectAsState()
-        val channelEpgMap by liveViewModel.channelEpgMap.collectAsState()
         val alternateSources by liveViewModel.activeChannelAlternateSources.collectAsState()
         LiveTvPlayerScreen(
             channel = liveChannel,
             allChannels = pickerChannels,
             preferences = livePlaybackPrefs,
             isInPipMode = isInPipMode,
-            nowNextEpg = channelEpgMap[liveChannel.id],
             alternateSources = alternateSources,
             onReportSourceSuccess = { url -> liveViewModel.reportSourceSuccess(url) },
             onReportSourceFailure = { ch, url, reason ->

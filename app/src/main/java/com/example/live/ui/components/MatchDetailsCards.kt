@@ -229,6 +229,9 @@ fun MatchInfoCard(
     onWatchClick: () -> Unit,
     onAddScheduleClick: () -> Unit,
     onCompetitionClick: (() -> Unit)? = null,
+    isRecommended: Boolean = false,
+    isConfirmedMatch: Boolean = false,
+    isUncertainMatch: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val fullDateFormatted = remember(match.kickoffEpochSeconds, match.dateKey) {
@@ -357,7 +360,7 @@ fun MatchInfoCard(
 
         HorizontalDivider(color = ScoreCenterColors.Divider)
 
-        // Row 4: Watch Match Now (beIN SPORTS / matched IPTV channel)
+        // Row 4: Watch Match Now (confirmed/matched live channel)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -366,22 +369,55 @@ fun MatchInfoCard(
                 .testTag("match_info_watch_row"),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                imageVector = Icons.Rounded.Tv,
-                contentDescription = "Watch Match Now",
-                tint = ScoreCenterColors.AccentBlue,
-                modifier = Modifier.size(24.dp)
-            )
+            if (primaryChannel != null) {
+                ChannelLogoBadge(channel = primaryChannel, sizeDp = 28)
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.Tv,
+                    contentDescription = "Watch Match Now",
+                    tint = ScoreCenterColors.AccentBlue,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Watch Match Now",
+                        color = ScoreCenterColors.TextWhite,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    if (primaryChannel != null && isRecommended) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(ScoreCenterColors.AccentBlue.copy(alpha = 0.2f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                .testTag("match_info_recommended_badge")
+                        ) {
+                            Text(
+                                text = "Recommended",
+                                color = ScoreCenterColors.AccentBlue,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+                val channelSubtitle = when {
+                    primaryChannel == null -> "No confirmed channel available · Tap to assign"
+                    !primaryChannel.isPlayableInApp || primaryChannel.playbackStatus == com.example.live.data.api.ArabicSportsCatalog.STATUS_UNAVAILABLE ->
+                        "${primaryChannel.name} · Stream unavailable"
+                    isConfirmedMatch -> "${primaryChannel.name} · Confirmed broadcast"
+                    isUncertainMatch -> "${primaryChannel.name} · Possible match"
+                    else -> primaryChannel.name
+                }
                 Text(
-                    text = "Watch Match Now",
-                    color = ScoreCenterColors.TextWhite,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Text(
-                    text = primaryChannel?.name ?: "Tap to choose or assign a live TV channel",
+                    text = channelSubtitle,
                     color = if (primaryChannel != null) ScoreCenterColors.AccentBlue else ScoreCenterColors.TextMuted,
                     fontSize = 12.sp,
                     maxLines = 1,

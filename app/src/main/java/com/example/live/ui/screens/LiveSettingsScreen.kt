@@ -310,9 +310,9 @@ fun LiveSettingsScreen(
                 )
             }
 
-            // Section 2: Add IPTV Sources, EPG & Stream Health
+            // Section 2: Add IPTV Sources, Matching & Stream Health
             item {
-                SettingsSectionHeader("IPTV SOURCES, EPG & STREAM HEALTH")
+                SettingsSectionHeader("IPTV SOURCES, MATCHING & STREAM HEALTH")
                 Spacer(modifier = Modifier.height(6.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SettingsActionCard(
@@ -355,8 +355,8 @@ fun LiveSettingsScreen(
                     )
                     SettingsActionCard(
                         icon = Icons.Rounded.CalendarMonth,
-                        title = "Sync beIN & Sports XMLTV EPG",
-                        subtitle = "Refresh Now/Next match programmes from al7omed/bein-epg & open-epg",
+                        title = "Sync Broadcast Matcher Listings",
+                        subtitle = "Refresh background XMLTV feeds for fixture-to-channel matching",
                         accentTint = Color.White,
                         onClick = onSyncEpgNow,
                         testTag = "settings_sync_epg_now"

@@ -26,6 +26,7 @@ data class LiveChannel(
     val originalName: String? = null,
     val logoUrl: String? = null,
     val streamUrl: String,
+    val audioStreamUrl: String? = null,
     val category: String = "General",
     val countryCode: String? = null,
     val countryName: String? = null,

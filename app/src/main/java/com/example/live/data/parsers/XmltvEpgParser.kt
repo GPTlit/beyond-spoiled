@@ -12,7 +12,8 @@ import java.util.TimeZone
 data class XmltvChannelInfo(
     val id: String,
     val displayName: String,
-    val iconUrl: String?
+    val iconUrl: String?,
+    val aliasNames: List<String> = emptyList()
 )
 
 data class XmltvParseResult(
@@ -21,6 +22,8 @@ data class XmltvParseResult(
 )
 
 object XmltvEpgParser {
+
+    private val isoOffsetRegex = Regex("([+-]\\d{2}):(\\d{2})$")
 
     fun parse(inputStream: InputStream): XmltvParseResult {
         val channels = LinkedHashMap<String, XmltvChannelInfo>()
@@ -31,13 +34,14 @@ object XmltvEpgParser {
         parser.setInput(InputStreamReader(inputStream, Charsets.UTF_8))
 
         var currentChannelId: String? = null
-        var currentChannelName: String? = null
+        val currentChannelNames = ArrayList<String>(4)
         var currentChannelIcon: String? = null
 
         var progChannelId: String? = null
         var progStartMs = 0L
         var progEndMs = 0L
         var progTitle = ""
+        var progSubTitle: String? = null
         var progDesc: String? = null
         var progCategory: String? = null
         var progIcon: String? = null
@@ -52,11 +56,14 @@ object XmltvEpgParser {
                         "channel" -> {
                             inChannel = true
                             currentChannelId = parser.getAttributeValue(null, "id")?.trim()
-                            currentChannelName = null
+                            currentChannelNames.clear()
                             currentChannelIcon = null
                         }
-                        "display-name" -> if (inChannel && currentChannelName.isNullOrBlank()) {
-                            currentChannelName = runCatching { parser.nextText().trim() }.getOrNull()
+                        "display-name" -> if (inChannel) {
+                            val text = runCatching { parser.nextText().trim() }.getOrNull()
+                            if (!text.isNullOrBlank()) {
+                                currentChannelNames.add(text)
+                            }
                         }
                         "programme" -> {
                             inProgramme = true
@@ -64,6 +71,7 @@ object XmltvEpgParser {
                             progStartMs = parseXmltvTimestamp(parser.getAttributeValue(null, "start"))
                             progEndMs = parseXmltvTimestamp(parser.getAttributeValue(null, "stop"))
                             progTitle = ""
+                            progSubTitle = null
                             progDesc = null
                             progCategory = null
                             progIcon = null
@@ -71,17 +79,23 @@ object XmltvEpgParser {
                         "title" -> if (inProgramme && progTitle.isBlank()) {
                             progTitle = runCatching { parser.nextText().trim() }.getOrDefault("")
                         }
+                        "sub-title" -> if (inProgramme && progSubTitle.isNullOrBlank()) {
+                            progSubTitle = runCatching { parser.nextText().trim() }.getOrNull()
+                        }
                         "desc" -> if (inProgramme && progDesc.isNullOrBlank()) {
                             progDesc = runCatching { parser.nextText().trim() }.getOrNull()
                         }
-                        "category" -> if (inProgramme && progCategory.isNullOrBlank()) {
-                            progCategory = runCatching { parser.nextText().trim() }.getOrNull()
+                        "category" -> if (inProgramme) {
+                            val cat = runCatching { parser.nextText().trim() }.getOrNull()
+                            if (!cat.isNullOrBlank()) {
+                                progCategory = if (progCategory.isNullOrBlank()) cat else "$progCategory · $cat"
+                            }
                         }
                         "icon" -> {
                             val src = parser.getAttributeValue(null, "src")?.trim()
                             if (!src.isNullOrBlank()) {
-                                if (inChannel) currentChannelIcon = src
-                                if (inProgramme) progIcon = src
+                                if (inChannel && currentChannelIcon.isNullOrBlank()) currentChannelIcon = src
+                                if (inProgramme && progIcon.isNullOrBlank()) progIcon = src
                             }
                         }
                     }
@@ -91,10 +105,12 @@ object XmltvEpgParser {
                         "channel" -> {
                             val id = currentChannelId
                             if (!id.isNullOrBlank()) {
+                                val primaryName = currentChannelNames.firstOrNull() ?: id
                                 channels[id] = XmltvChannelInfo(
                                     id = id,
-                                    displayName = currentChannelName ?: id,
-                                    iconUrl = currentChannelIcon
+                                    displayName = primaryName,
+                                    iconUrl = currentChannelIcon,
+                                    aliasNames = currentChannelNames.distinct()
                                 )
                             }
                             inChannel = false
@@ -102,15 +118,20 @@ object XmltvEpgParser {
                         "programme" -> {
                             val chId = progChannelId
                             if (!chId.isNullOrBlank() && progTitle.isNotBlank() && progStartMs > 0L && progEndMs > progStartMs) {
-                                val displayName = channels[chId]?.displayName ?: chId
-                                val isMatch = looksLikeFootballProgramme(progTitle, progDesc, progCategory)
+                                val info = channels[chId]
+                                val displayName = info?.displayName ?: chId
+                                val combinedDesc = listOfNotNull(
+                                    progSubTitle?.takeIf { it.isNotBlank() },
+                                    progDesc?.takeIf { it.isNotBlank() }
+                                ).distinct().joinToString(" — ").ifBlank { null }
+                                val isMatch = looksLikeFootballProgramme(progTitle, combinedDesc, progCategory)
                                 programmes.add(
                                     EpgProgrammeEntity(
                                         id = "${chId}_${progStartMs}",
                                         channelEpgId = chId,
                                         channelDisplayName = displayName,
                                         title = progTitle,
-                                        description = progDesc,
+                                        description = combinedDesc,
                                         category = progCategory,
                                         startEpochMs = progStartMs,
                                         endEpochMs = progEndMs,
@@ -132,12 +153,22 @@ object XmltvEpgParser {
 
     fun parseXmltvTimestamp(raw: String?): Long {
         if (raw.isNullOrBlank()) return 0L
-        val cleaned = raw.trim()
+        var cleaned = raw.trim()
+        if (cleaned.endsWith("Z", ignoreCase = true) && cleaned.contains("T")) {
+            cleaned = cleaned.dropLast(1) + "+0000"
+        } else if (cleaned.endsWith(" Z", ignoreCase = true) || cleaned.endsWith(" UTC", ignoreCase = true)) {
+            cleaned = cleaned.substringBeforeLast(' ') + " +0000"
+        }
+        cleaned = isoOffsetRegex.replace(cleaned) { m -> "${m.groupValues[1]}${m.groupValues[2]}" }
+
         val formats = listOf(
             "yyyyMMddHHmmss Z",
             "yyyyMMddHHmmssZ",
             "yyyyMMddHHmm Z",
-            "yyyyMMddHHmmss"
+            "yyyyMMddHHmmZ",
+            "yyyyMMddHHmmss",
+            "yyyy-MM-dd'T'HH:mm:ssZ",
+            "yyyy-MM-dd'T'HH:mm:ss"
         )
         for (pattern in formats) {
             try {
@@ -158,12 +189,18 @@ object XmltvEpgParser {
         val text = "$title ${desc.orEmpty()} ${cat.orEmpty()}".lowercase(Locale.US)
         return text.contains(" vs ") ||
             text.contains(" v ") ||
+            text.contains("ضد") ||
             text.contains("league") ||
             text.contains("champions") ||
+            text.contains("europa") ||
             text.contains("football") ||
             text.contains("soccer") ||
             text.contains("دوري") ||
             text.contains("مباراة") ||
-            text.contains("كأس")
+            text.contains("كأس") ||
+            text.contains("كاس") ||
+            text.contains("بطولة") ||
+            text.contains("clasico") ||
+            text.contains("derby")
     }
 }

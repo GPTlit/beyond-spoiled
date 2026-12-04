@@ -16,12 +16,13 @@ object M3uParser {
     private val sportsKeywords = listOf(
         "sport", "sports", "رياض", "bein", "beinsport", "bein sport", "ssc", "espn",
         "sky sport", "tnt sport", "bt sport", "dazn", "arena", "alkass", "alkas",
-        "ad sport", "ad-sport", "abu dhabi", "thmanyah", "shahid", "premier",
-        "fox sport", "cbs sport", "eurosport", "canal+", "eleven", "alwan", "ألوان"
+        "ad sport", "ad-sport", "abu dhabi", "thmanyah", "thamanya", "aso sport", "falcone",
+        "shahid", "premier", "fox sport", "cbs sport", "eurosport", "canal+", "eleven", "alwan", "ألوان"
     )
 
     private val footballKeywords = listOf(
         "football", "soccer", "كرة", "bein", "beinsport", "bein sport", "ssc",
+        "thmanyah", "thamanya",
         "premier league", "la liga", "laliga", "champions", "bundesliga",
         "serie a", "ligue 1", "europa", "alkass", "alkas", "ad sport", "ad-sport",
         "koora", "kora", "gol", "match", "liga"

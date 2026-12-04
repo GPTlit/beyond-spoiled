@@ -109,6 +109,8 @@ object LiveChannelDirectoryFilter {
 
             scored.sortWith(
                 compareBy<Pair<Int, LiveChannel>> { it.first }
+                    .thenBy { ArabicSportsCatalog.importedPriorityOrderRank(it.second) }
+                    .thenBy { ArabicSportsCatalog.extendedLiveSportsOrderRank(it.second) }
                     .thenBy { !it.second.isPlayableInApp }
                     .thenByDescending { it.second.playbackStatus == ArabicSportsCatalog.STATUS_WORKING }
                     .thenBy { it.second.logoUrl.isNullOrBlank() }
@@ -189,6 +191,14 @@ object LiveChannelDirectoryFilter {
     }
 
     private fun featuredTier(ch: LiveChannel): Int {
+        val importedRank = ArabicSportsCatalog.importedPriorityOrderRank(ch)
+        if (importedRank != Int.MAX_VALUE) {
+            return -200 + importedRank
+        }
+        val extendedRank = ArabicSportsCatalog.extendedLiveSportsOrderRank(ch)
+        if (extendedRank != Int.MAX_VALUE) {
+            return -200 + extendedRank
+        }
         if (ch.isFavorite) return -100
         if (ch.lastWatchedAtMs > 0L) return -50
         if (ch.playbackStatus == ArabicSportsCatalog.STATUS_UNAVAILABLE) return 200

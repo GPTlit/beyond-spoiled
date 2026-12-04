@@ -64,6 +64,7 @@ import com.example.live.data.database.ChannelSourceEntity
 import com.example.live.data.models.CompetitionCategory
 import com.example.live.data.models.LiveChannel
 import com.example.live.data.models.MatchStatus
+import com.example.live.data.repositories.BroadcastMatchConfidence
 import com.example.live.data.repositories.NowNextEpg
 import com.example.live.domain.models.MatchWithChannels
 import com.example.ui.theme.AccentCyan
@@ -100,6 +101,44 @@ fun LiveBadgePill(
             fontWeight = FontWeight.ExtraBold,
             letterSpacing = 0.5.sp
         )
+    }
+}
+
+@Composable
+fun ChannelLogoBadge(
+    channel: LiveChannel,
+    sizeDp: Int = 34,
+    modifier: Modifier = Modifier
+) {
+    val monogram = remember(channel.name) { ArabicSportsCatalog.buildChannelMonogram(channel.name) }
+    val accentColor = remember(channel.id, channel.name) { Color(ArabicSportsCatalog.channelBrandAccentArgb(channel)) }
+    Box(
+        modifier = modifier
+            .size(sizeDp.dp)
+            .clip(RoundedCornerShape((sizeDp / 4).coerceAtLeast(6).dp))
+            .background(if (!channel.logoUrl.isNullOrBlank()) Color(0xFF141418) else accentColor.copy(alpha = 0.22f))
+            .border(1.dp, accentColor.copy(alpha = 0.45f), RoundedCornerShape((sizeDp / 4).coerceAtLeast(6).dp)),
+        contentAlignment = Alignment.Center
+    ) {
+        if (!channel.logoUrl.isNullOrBlank()) {
+            AsyncImage(
+                model = channel.logoUrl,
+                contentDescription = channel.name,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .size((sizeDp - 4).coerceAtLeast(16).dp)
+                    .padding(2.dp)
+            )
+        } else {
+            Text(
+                text = monogram,
+                color = Color.White,
+                fontSize = (sizeDp / 3.2f).coerceIn(8f, 12f).sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                overflow = TextOverflow.Clip
+            )
+        }
     }
 }
 
@@ -227,17 +266,15 @@ fun LiveChannelGridButton(
     val isUnavailable = channel.playbackStatus == ArabicSportsCatalog.STATUS_UNAVAILABLE ||
         channel.playbackStatus == ArabicSportsCatalog.STATUS_UNSUPPORTED ||
         !channel.isPlayableInApp
-    val verifiedComp = channel.verifiedCompetitions?.takeIf { it.isNotBlank() }
-        ?: nowNextEpg?.verifiedCompetitions?.takeIf { it.isNotBlank() }
-    val subtitleText = remember(channel.countryCode, channel.streamFormat, nowNextEpg?.nowPlaying?.title, verifiedComp) {
-        when {
-            !verifiedComp.isNullOrBlank() -> verifiedComp
-            !nowNextEpg?.nowPlaying?.title.isNullOrBlank() -> nowNextEpg!!.nowPlaying!!.title
-            else -> listOfNotNull(
-                channel.countryCode?.takeIf { it.isNotBlank() },
-                channel.streamFormat.takeIf { it.isNotBlank() && it != "OFFICIAL_LINK" }
-            ).joinToString(" · ")
-        }
+    val isHevcStream = remember(channel.streamUrl, channel.name) {
+        channel.streamUrl.contains("hevc", ignoreCase = true) || channel.name.contains("hevc", ignoreCase = true)
+    }
+    val subtitleText = remember(channel.countryCode, channel.streamFormat, isHevcStream) {
+        listOfNotNull(
+            channel.countryCode?.takeIf { it.isNotBlank() },
+            channel.streamFormat.takeIf { it.isNotBlank() && it != "OFFICIAL_LINK" },
+            if (isHevcStream) "HEVC" else null
+        ).joinToString(" · ")
     }
 
     Column(
@@ -377,7 +414,6 @@ fun ChannelDetailsSheetDialog(
                 !it.streamUrl.startsWith("official://", ignoreCase = true)
         }
     }
-    val timeFmt = remember { java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -459,57 +495,6 @@ fun ChannelDetailsSheetDialog(
                                 text = "${channel.latencyMs}ms",
                                 color = TextSecondary,
                                 fontSize = 11.sp
-                            )
-                        }
-                    }
-                }
-
-                val verifiedComps = channel.verifiedCompetitions?.takeIf { it.isNotBlank() }
-                    ?: nowNextEpg?.verifiedCompetitions?.takeIf { it.isNotBlank() }
-                if (!verifiedComps.isNullOrBlank()) {
-                    item {
-                        Text(
-                            text = "EPG Verified Competitions: $verifiedComps",
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-                }
-
-                if (nowNextEpg != null && (nowNextEpg.nowPlaying != null || nowNextEpg.upcomingSchedule.isNotEmpty())) {
-                    item {
-                        Text(
-                            text = "PROGRAMME GUIDE",
-                            color = TextSecondary,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    val scheduleList = buildList {
-                        nowNextEpg.nowPlaying?.let { add("NOW" to it) }
-                        nowNextEpg.upcomingSchedule.forEach { prog ->
-                            if (prog.id != nowNextEpg.nowPlaying?.id) add("NEXT" to prog)
-                        }
-                    }.take(4)
-                    items(scheduleList, key = { "dlg_epg_${it.second.id}" }) { (tag, prog) ->
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(SurfaceCard)
-                                .padding(8.dp)
-                        ) {
-                            Text(
-                                text = "$tag · ${timeFmt.format(java.util.Date(prog.startEpochMs))} – ${timeFmt.format(java.util.Date(prog.endEpochMs))}",
-                                color = TextSecondary,
-                                fontSize = 10.5.sp
-                            )
-                            Text(
-                                text = prog.title,
-                                color = TextPrimary,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.SemiBold
                             )
                         }
                     }
@@ -601,7 +586,8 @@ fun FootballMatchCard(
     modifier: Modifier = Modifier
 ) {
     val match = item.match
-    val primaryChannel = item.matchedChannels.firstOrNull()?.channel
+    val primaryMatched = item.matchedChannels.firstOrNull()
+    val primaryChannel = primaryMatched?.channel
     val cardShape = RoundedCornerShape(18.dp)
     val tnum = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum")
     val countdownText = remember(match.kickoffEpochSeconds, match.status) {
@@ -817,34 +803,84 @@ fun FootballMatchCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (primaryChannel != null) {
-                Text(
-                    text = "Watch on ${primaryChannel.name}",
-                    color = Color.White,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
+                val isChannelPlayable = primaryChannel.isPlayableInApp &&
+                    primaryChannel.playbackStatus != ArabicSportsCatalog.STATUS_UNAVAILABLE
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ChannelLogoBadge(channel = primaryChannel, sizeDp = 24)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = primaryChannel.name,
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            if (primaryMatched?.isRecommended == true) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(AccentCyan.copy(alpha = 0.2f))
+                                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                                        .testTag("recommended_channel_badge_${match.id}")
+                                ) {
+                                    Text(
+                                        text = "Recommended",
+                                        color = AccentCyan,
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                        }
+                        val noteText = when {
+                            !isChannelPlayable -> "Stream unavailable"
+                            primaryMatched?.confidence == BroadcastMatchConfidence.UNCERTAIN_EPG -> "Possible match"
+                            else -> null
+                        }
+                        if (noteText != null) {
+                            Text(
+                                text = noteText,
+                                color = TextSecondary,
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
                 if (onWatchClick != null) {
+                    Spacer(modifier = Modifier.width(8.dp))
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .background(Color.White)
+                            .background(if (isChannelPlayable) Color.White else Color(0xFF27272F))
                             .clickable { onWatchClick(primaryChannel) }
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                            .testTag("match_card_watch_button_${match.id}"),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.PlayArrow,
                             contentDescription = "Watch Live",
-                            tint = Color.Black,
+                            tint = if (isChannelPlayable) Color.Black else Color.White,
                             modifier = Modifier.size(15.dp)
                         )
                         Spacer(modifier = Modifier.width(3.dp))
                         Text(
-                            text = "Watch",
-                            color = Color.Black,
+                            text = if (isChannelPlayable) "Watch" else "Check",
+                            color = if (isChannelPlayable) Color.Black else Color.White,
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -852,7 +888,7 @@ fun FootballMatchCard(
                 }
             } else {
                 Text(
-                    text = "Tap for lineups, stats & schedule",
+                    text = "No confirmed channel available · Tap for details",
                     color = TextSecondary,
                     fontSize = 11.5.sp,
                     maxLines = 1,

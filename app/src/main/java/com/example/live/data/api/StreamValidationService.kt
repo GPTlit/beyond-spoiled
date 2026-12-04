@@ -40,6 +40,8 @@ class StreamValidationService(
         .followRedirects(true)
         .build()
 ) {
+    private val resolver = LiveStreamResolver(client)
+
     companion object {
         const val STATUS_WORKING = "WORKING"
         const val STATUS_UNSTABLE = "UNSTABLE"
@@ -69,7 +71,7 @@ class StreamValidationService(
                         )
                     }
                     semaphore.withPermit {
-                        val res = validateSingleUrl(src.streamUrl, src.userAgent, src.referer)
+                        val res = validateSingleUrl(src.streamUrl, src.userAgent, src.referer, src.audioStreamUrl)
                         val checkedAt = System.currentTimeMillis()
                         val failures = if (res.status == STATUS_WORKING) 0 else src.consecutiveFailures + 1
                         val backoffMs = if (failures == 0) 0L else {
@@ -103,17 +105,20 @@ class StreamValidationService(
     fun validateSingleUrl(
         streamUrl: String,
         userAgent: String? = null,
-        referer: String? = null
+        referer: String? = null,
+        audioStreamUrl: String? = null
     ): StreamValidationResult {
-        val (classifiedFormat, classifiedStatus) = ArabicSportsCatalog.classifyStreamUrl(streamUrl)
-        if (classifiedFormat == "OFFICIAL_LINK") {
+        if (streamUrl.trim().startsWith("official://", ignoreCase = true)) {
             return StreamValidationResult(
                 status = STATUS_UNAVAILABLE,
                 latencyMs = 0L,
                 failureReason = "Metadata-only channel listing (no direct stream URL)"
             )
         }
-        if (classifiedStatus == STATUS_UNSUPPORTED) {
+        if (ArabicSportsCatalog.isBrowserOnlyHost(streamUrl) ||
+            (!streamUrl.trim().startsWith("http://", ignoreCase = true) &&
+                !streamUrl.trim().startsWith("https://", ignoreCase = true))
+        ) {
             return StreamValidationResult(
                 status = STATUS_UNSUPPORTED,
                 latencyMs = 0L,
@@ -122,57 +127,62 @@ class StreamValidationService(
         }
 
         val startMs = System.currentTimeMillis()
-        return try {
-            val req = buildRequest(streamUrl, userAgent, referer, rangeBytes = null)
-            client.newCall(req).execute().use { resp ->
-                val latency = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
-                if (!resp.isSuccessful) {
-                    return StreamValidationResult(STATUS_UNAVAILABLE, latency, "HTTP ${resp.code}")
+        return when (val resolved = resolver.resolve(streamUrl, userAgent, referer)) {
+            is LiveStreamResolveResult.Unsupported -> StreamValidationResult(
+                status = STATUS_UNSUPPORTED,
+                latencyMs = (System.currentTimeMillis() - startMs).coerceAtLeast(1L),
+                failureReason = resolved.reason
+            )
+            is LiveStreamResolveResult.Unavailable -> StreamValidationResult(
+                status = STATUS_UNAVAILABLE,
+                latencyMs = resolved.latencyMs.coerceAtLeast(1L),
+                failureReason = resolved.reason
+            )
+            is LiveStreamResolveResult.PlayableDash -> StreamValidationResult(
+                status = STATUS_WORKING,
+                latencyMs = resolved.latencyMs.coerceAtLeast(1L),
+                failureReason = null
+            )
+            is LiveStreamResolveResult.PlayableDirect -> StreamValidationResult(
+                status = STATUS_WORKING,
+                latencyMs = resolved.latencyMs.coerceAtLeast(1L),
+                failureReason = null
+            )
+            is LiveStreamResolveResult.PlayableHls -> {
+                val effectiveReferer = resolved.referer ?: referer
+                val videoRes = fetchAndValidateHlsPlaylistUrl(
+                    url = resolved.manifestUrl,
+                    baseLatency = resolved.latencyMs.coerceAtLeast(1L),
+                    userAgent = resolved.userAgent,
+                    referer = effectiveReferer,
+                    depth = 0
+                )
+                if (videoRes.status != STATUS_WORKING || audioStreamUrl.isNullOrBlank()) {
+                    return videoRes
                 }
-                val contentType = resp.header("Content-Type")?.lowercase(Locale.US).orEmpty()
-                if (contentType.contains("text/html") || contentType.contains("application/xhtml")) {
-                    return StreamValidationResult(STATUS_UNAVAILABLE, latency, "Returned HTML page instead of stream")
-                }
-
-                val body = resp.body ?: return StreamValidationResult(STATUS_UNAVAILABLE, latency, "Empty response body")
-                val headBytes = body.source().let { src ->
-                    src.request(65536L)
-                    val len = minOf(src.buffer.size, 65536L).toInt()
-                    src.buffer.snapshot(len).toByteArray()
-                }
-
-                if (headBytes.isEmpty()) {
-                    return StreamValidationResult(STATUS_UNAVAILABLE, latency, "Zero-byte response")
-                }
-
-                val textHead = headBytes.toString(Charsets.UTF_8).trimStart()
-                val lowerHead = textHead.lowercase(Locale.US)
-                if (lowerHead.startsWith("<!doctype") || lowerHead.startsWith("<html") || lowerHead.contains("<head>")) {
-                    return StreamValidationResult(STATUS_UNAVAILABLE, latency, "HTML body returned")
-                }
-
-                if (textHead.startsWith("#EXTM3U", ignoreCase = true) || streamUrl.contains(".m3u8", ignoreCase = true)) {
-                    val resolvedUrl = resp.request.url.toString()
-                    return validateHlsPlaylist(resolvedUrl, textHead, latency, userAgent, referer, depth = 0)
-                }
-
-                if (lowerHead.contains("<mpd") || streamUrl.contains(".mpd", ignoreCase = true) || contentType.contains("dash+xml")) {
-                    return if (lowerHead.contains("<mpd") && (lowerHead.contains("period") || lowerHead.contains("adaptation"))) {
-                        StreamValidationResult(STATUS_WORKING, latency, null)
-                    } else {
-                        StreamValidationResult(STATUS_UNAVAILABLE, latency, "Invalid MPEG-DASH MPD manifest")
+                when (val audioResolved = resolver.resolve(audioStreamUrl, resolved.userAgent, effectiveReferer, resolved.headers)) {
+                    is LiveStreamResolveResult.PlayableHls -> {
+                        val audioRes = fetchAndValidateHlsPlaylistUrl(
+                            url = audioResolved.manifestUrl,
+                            baseLatency = maxOf(videoRes.latencyMs, audioResolved.latencyMs),
+                            userAgent = audioResolved.userAgent,
+                            referer = audioResolved.referer ?: effectiveReferer,
+                            depth = 0
+                        )
+                        if (audioRes.status == STATUS_WORKING) videoRes else audioRes
                     }
-                }
-
-                if (looksLikeBinaryMediaSegment(headBytes)) {
-                    StreamValidationResult(STATUS_WORKING, latency, null)
-                } else {
-                    StreamValidationResult(STATUS_UNSTABLE, latency, "Unrecognized media container bytes")
+                    is LiveStreamResolveResult.Unavailable -> StreamValidationResult(
+                        status = STATUS_UNAVAILABLE,
+                        latencyMs = audioResolved.latencyMs,
+                        failureReason = "Audio playlist unavailable: ${audioResolved.reason}"
+                    )
+                    else -> StreamValidationResult(
+                        status = STATUS_UNAVAILABLE,
+                        latencyMs = videoRes.latencyMs,
+                        failureReason = "Audio playlist format unsupported"
+                    )
                 }
             }
-        } catch (e: Exception) {
-            val latency = (System.currentTimeMillis() - startMs).coerceAtLeast(1L)
-            StreamValidationResult(STATUS_UNAVAILABLE, latency, e.message ?: "Connection timeout")
         }
     }
 
@@ -201,12 +211,21 @@ class StreamValidationService(
             return fetchAndValidateHlsPlaylistUrl(variantUrl, initialLatencyMs, userAgent, referer, depth + 1)
         }
 
-        // Media playlist -> inspect segments
+        // Media playlist -> inspect segments and optional #EXT-X-MAP (fMP4 init segment)
         val firstSegment = lines.firstOrNull { !it.startsWith("#") }
+        val extMapUri = lines.firstOrNull { it.startsWith("#EXT-X-MAP", ignoreCase = true) }
+            ?.let { Regex("""URI\s*=\s*"([^"]+)"""", RegexOption.IGNORE_CASE).find(it)?.groupValues?.getOrNull(1) }
+        val targetSegment = firstSegment ?: extMapUri
             ?: return StreamValidationResult(STATUS_UNAVAILABLE, initialLatencyMs, "HLS playlist has no playable segments")
         val hasEncryptedKey = lines.any { it.startsWith("#EXT-X-KEY", ignoreCase = true) && !it.contains("METHOD=NONE", ignoreCase = true) }
-        val segmentUrl = resolveRelativeUrl(playlistUrl, firstSegment)
-        return probeMediaSegment(segmentUrl, initialLatencyMs, hasEncryptedKey, userAgent, referer)
+        val segmentUrl = resolveRelativeUrl(playlistUrl, targetSegment)
+        val primaryResult = probeMediaSegment(segmentUrl, initialLatencyMs, hasEncryptedKey, userAgent, referer)
+        if (primaryResult.status != STATUS_WORKING && extMapUri != null && firstSegment != null) {
+            val mapUrl = resolveRelativeUrl(playlistUrl, extMapUri)
+            val mapResult = probeMediaSegment(mapUrl, initialLatencyMs, hasEncryptedKey, userAgent, referer)
+            if (mapResult.status == STATUS_WORKING) return mapResult
+        }
+        return primaryResult
     }
 
     private fun fetchAndValidateHlsPlaylistUrl(
@@ -281,7 +300,9 @@ class StreamValidationService(
         }
         if (bytes.size >= 8) {
             val box = String(bytes, 4, 4, Charsets.US_ASCII)
-            if (box == "ftyp" || box == "moof" || box == "styp" || box == "mdat" || box == "sidx") {
+            if (box == "ftyp" || box == "moof" || box == "moov" || box == "styp" ||
+                box == "mdat" || box == "sidx" || box == "emsg"
+            ) {
                 return true
             }
         }

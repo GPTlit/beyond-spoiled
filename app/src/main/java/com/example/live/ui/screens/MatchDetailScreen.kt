@@ -59,13 +59,16 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.live.data.api.ArabicSportsCatalog
 import com.example.live.data.models.FootballMatch
 import com.example.live.data.models.LiveChannel
 import com.example.live.data.models.MatchDetailBundle
 import com.example.live.data.models.MatchStatus
 import com.example.live.data.models.PredictionChoice
 import com.example.live.data.models.TeamSide
+import com.example.live.data.repositories.BroadcastMatchConfidence
 import com.example.live.domain.models.MatchWithChannels
+import com.example.live.ui.components.ChannelLogoBadge
 import com.example.live.ui.components.ChannelPickerMappingDialog
 import com.example.live.ui.components.FootballPitchView
 import com.example.live.ui.components.HeadToHeadCard
@@ -141,7 +144,8 @@ fun MatchDetailScreen(
     val awayLineup = detailBundle?.awayLineup
     val selectedLineup = if (selectedPitchSide == TeamSide.AWAY) awayLineup else homeLineup
     val selectedAccent = if (selectedPitchSide == TeamSide.AWAY) Color(0xFFF59E0B) else ScoreCenterColors.AccentBlue
-    val primaryChannel = matchWithChannels.matchedChannels.firstOrNull()?.channel
+    val primaryMatched = matchWithChannels.matchedChannels.firstOrNull()
+    val primaryChannel = primaryMatched?.channel
     val tnum = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum")
 
     Column(
@@ -526,7 +530,10 @@ fun MatchDetailScreen(
                                         reminderEnabled = true
                                         Toast.makeText(context, "Added to your match schedule", Toast.LENGTH_SHORT).show()
                                     },
-                                    onCompetitionClick = { onCompetitionClick(match.competitionCategory) }
+                                    onCompetitionClick = { onCompetitionClick(match.competitionCategory) },
+                                    isRecommended = primaryMatched?.isRecommended == true,
+                                    isConfirmedMatch = primaryMatched?.confidence == BroadcastMatchConfidence.CONFIRMED_EPG,
+                                    isUncertainMatch = primaryMatched?.confidence == BroadcastMatchConfidence.UNCERTAIN_EPG
                                 )
                             }
                         }
@@ -962,14 +969,14 @@ fun MatchDetailScreen(
                                 )
                                 Spacer(modifier = Modifier.height(8.dp))
                                 Text(
-                                    text = "No channel linked yet",
+                                    text = "No confirmed channel available",
                                     color = ScoreCenterColors.TextWhite,
                                     fontSize = 14.5.sp,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
-                                    text = if (allChannels.isEmpty()) "Public Live TV channels are syncing. Tap Assign Channel once loaded." else "Tap Assign Channel to bind any Live TV stream to this match.",
+                                    text = if (allChannels.isEmpty()) "Public Live TV channels are syncing. Tap Assign Channel once loaded." else "No broadcast listing is confirmed yet. Tap Assign Channel to bind any Live TV stream.",
                                     color = ScoreCenterColors.TextMuted,
                                     fontSize = 12.5.sp,
                                     textAlign = TextAlign.Center
@@ -986,28 +993,85 @@ fun MatchDetailScreen(
                     }
                 } else {
                     items(matchWithChannels.matchedChannels, key = { it.channel.id }) { matched ->
+                        val ch = matched.channel
+                        val isPlayable = ch.isPlayableInApp && ch.playbackStatus != ArabicSportsCatalog.STATUS_UNAVAILABLE
+                        val confidenceLabel = when (matched.confidence) {
+                            BroadcastMatchConfidence.CONFIRMED_EPG -> "Confirmed broadcast"
+                            BroadcastMatchConfidence.UNCERTAIN_EPG -> "Possible match"
+                            BroadcastMatchConfidence.MANUAL -> "Assigned channel"
+                            BroadcastMatchConfidence.CATALOG_FALLBACK -> matched.matchReason
+                        }
+                        val formatOrHealth = when {
+                            !ch.isPlayableInApp || ch.playbackStatus == ArabicSportsCatalog.STATUS_UNAVAILABLE -> "Stream unavailable"
+                            ch.streamUrl.contains("hevc", ignoreCase = true) -> "${ch.streamFormat} · HEVC"
+                            else -> ch.streamFormat
+                        }
                         Box(modifier = Modifier.padding(horizontal = 12.dp)) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(14.dp))
                                     .background(ScoreCenterColors.CardBg)
-                                    .clickable { onWatchChannel(matched.channel) }
-                                    .padding(14.dp),
+                                    .clickable { onWatchChannel(ch) }
+                                    .padding(14.dp)
+                                    .testTag("matched_broadcaster_row_${ch.id}"),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                ChannelLogoBadge(channel = ch, sizeDp = 38)
+                                Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(matched.channel.name, color = ScoreCenterColors.TextWhite, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
-                                    Text("${matched.matchReason} · ${matched.channel.category}", color = ScoreCenterColors.TextMuted, fontSize = 12.sp)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = ch.name,
+                                            color = ScoreCenterColors.TextWhite,
+                                            fontSize = 14.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        if (matched.isRecommended) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(4.dp))
+                                                    .background(ScoreCenterColors.AccentBlue.copy(alpha = 0.2f))
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    .testTag("recommended_badge_${ch.id}")
+                                            ) {
+                                                Text(
+                                                    text = "Recommended",
+                                                    color = ScoreCenterColors.AccentBlue,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = "$confidenceLabel · $formatOrHealth · ${ch.category}",
+                                        color = ScoreCenterColors.TextMuted,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
+                                Spacer(modifier = Modifier.width(8.dp))
                                 Button(
-                                    onClick = { onWatchChannel(matched.channel) },
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
-                                    modifier = Modifier.testTag("watch_live_channel_${matched.channel.id}")
+                                    onClick = { onWatchChannel(ch) },
+                                    colors = if (isPlayable) {
+                                        ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)
+                                    } else {
+                                        ButtonDefaults.buttonColors(containerColor = Color(0xFF27272F), contentColor = Color.White)
+                                    },
+                                    modifier = Modifier.testTag("watch_live_channel_${ch.id}")
                                 ) {
                                     Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Watch Live", fontWeight = FontWeight.Bold)
+                                    Text(if (isPlayable) "Watch Live" else "Check", fontWeight = FontWeight.Bold)
                                 }
                             }
                         }

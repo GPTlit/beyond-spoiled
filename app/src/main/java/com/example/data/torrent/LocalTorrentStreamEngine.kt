@@ -251,7 +251,7 @@ class LocalTorrentStreamEngine {
     private var streamJob: Job? = null
     private var prefetchJob: Job? = null
     private var serverThread: Thread? = null
-    private val clientExecutor = Executors.newCachedThreadPool()
+    private val clientExecutor = Executors.newFixedThreadPool(8)
 
     fun startStream(
         context: Context,

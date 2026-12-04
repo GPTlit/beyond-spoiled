@@ -240,6 +240,9 @@ interface EpgProgrammeDao {
     @Query("SELECT * FROM epg_programmes WHERE endEpochMs >= :cutoffMs ORDER BY startEpochMs ASC")
     fun observeUpcomingAndCurrent(cutoffMs: Long): Flow<List<EpgProgrammeEntity>>
 
+    @Query("SELECT * FROM epg_programmes WHERE endEpochMs >= :cutoffMs ORDER BY startEpochMs ASC")
+    fun observeAllForMatching(cutoffMs: Long): Flow<List<EpgProgrammeEntity>>
+
     @Query("SELECT COUNT(*) FROM epg_programmes")
     suspend fun getCount(): Int
 

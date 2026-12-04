@@ -114,13 +114,18 @@ object ArabicSportsCatalog {
         "ita" to "Italian",
         "it" to "Italian",
         "tur" to "Turkish",
-        "tr" to "Turkish"
+        "tr" to "Turkish",
+        "kur" to "Kurdish",
+        "ku" to "Kurdish"
     )
 
     private val nonWordRegex = Regex("[^\\p{L}\\p{N} ]+")
     private val multiSpaceRegex = Regex("\\s+")
     private val arabicCharRegex = Regex("[\\u0600-\\u06FF\\u0750-\\u077F\\u08A0-\\u08FF]")
     private val digitBoundaryRegexes: Map<Int, Regex> = (1..9).associateWith { n -> Regex("\\b$n\\b") }
+    private val beinExtraRegex = Regex("(?:extra|xtra|اكسترا)\\s*([1-9])(?:\\b|$)")
+    private val beinMaxRegex = Regex("(?:max|ماكس)\\s*([1-9])(?:\\b|$)")
+    private val mbcNumberRegex = Regex("(?:\\bmbc|\\bام بي سي|\\bإم بي سي)\\s*([1-9])(?:\\b|$)")
 
     val officialBeinChannels: List<OfficialBeinChannelSpec> = buildList {
         add(
@@ -220,7 +225,8 @@ object ArabicSportsCatalog {
 
     private val sportsHintTokens = listOf(
         "bein", "بي ان", "بي إن",
-        "thmanyah", "ثمانية", "ثمانيه",
+        "thmanyah", "thamanya", "ثمانية", "ثمانيه",
+        "aso sport", "falcone",
         "supersport", "super sport",
         "espn africa",
         "alkass", "al kass", "الكاس", "الكأس",
@@ -322,6 +328,7 @@ object ArabicSportsCatalog {
                 "de", "deu", "ger", "german" -> "deu"
                 "it", "ita", "italian" -> "ita"
                 "tr", "tur", "turkish" -> "tur"
+                "ku", "kur", "kurdish" -> "kur"
                 else -> clean.take(3)
             }
         }
@@ -357,6 +364,17 @@ object ArabicSportsCatalog {
             lower.contains("alwan")
     }
 
+    private val unsupportedBrowserHosts = listOf(
+        "youtube.com/", "www.youtube.com/", "m.youtube.com/", "youtu.be/",
+        "twitch.tv/", "www.twitch.tv/", "dailymotion.com/", "vimeo.com/",
+        "facebook.com/", "instagram.com/", "tiktok.com/"
+    )
+
+    fun isBrowserOnlyHost(url: String): Boolean {
+        val lower = url.trim().lowercase(Locale.US)
+        return unsupportedBrowserHosts.any { lower.contains(it) }
+    }
+
     fun classifyStreamUrl(url: String): Pair<String, String> {
         val clean = url.trim()
         val lower = clean.lowercase(Locale.US)
@@ -368,12 +386,16 @@ object ArabicSportsCatalog {
         if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
             return "UNSUPPORTED" to STATUS_UNSUPPORTED
         }
-        val unsupportedHosts = listOf(
-            "youtube.com/", "www.youtube.com/", "m.youtube.com/", "youtu.be/",
-            "twitch.tv/", "www.twitch.tv/", "dailymotion.com/", "vimeo.com/",
-            "facebook.com/", "instagram.com/", "tiktok.com/"
-        )
-        if (unsupportedHosts.any { lower.contains(it) } ||
+        if (ImportedPriorityChannelsProvider.isKnownPriorityUrl(clean) ||
+            ExtendedLiveSportsProvider.isKnownLiveUrl(clean)
+        ) {
+            val fmt = when {
+                pathOnly.endsWith(".mpd") || lower.contains("/dash/") -> "DASH"
+                else -> "HLS"
+            }
+            return fmt to STATUS_UNVERIFIED
+        }
+        if (isBrowserOnlyHost(clean) ||
             pathOnly.endsWith(".html") || pathOnly.endsWith(".htm") || pathOnly.endsWith(".php")
         ) {
             return "UNSUPPORTED" to STATUS_UNSUPPORTED
@@ -445,9 +467,20 @@ object ArabicSportsCatalog {
             return if (num != null) "alwan_al_arabiya_$num" else "alwan_al_arabiya"
         }
 
-        if (combined.contains("thmanyah") || combined.contains("ثمانية") || combined.contains("ثمانيه")) {
+        if (combined.contains("thmanyah") || combined.contains("thamanya") ||
+            combined.contains("ثمانية") || combined.contains("ثمانيه")
+        ) {
             val num = extractChannelNumber(combined, 1..4)
             return if (num != null) "thmanyah_$num" else "thmanyah_1"
+        }
+
+        if (combined.contains("aso sport") || combined.contains("asosport")) {
+            return "aso_sport"
+        }
+
+        if (combined.contains("falcone")) {
+            val num = extractChannelNumber(combined, 1..4)
+            return if (num != null) "falcone_$num" else "falcone_1"
         }
 
         if (combined.contains("supersport") || combined.contains("super sport")) {
@@ -470,19 +503,36 @@ object ArabicSportsCatalog {
             if (combined.contains("news") || combined.contains("الاخبار") || combined.contains("اخبار")) {
                 return "bein_sports_news"
             }
+            beinExtraRegex.find(combined)?.let { m ->
+                return "bein_sports_extra_${m.groupValues[1]}"
+            }
+            beinMaxRegex.find(combined)?.let { m ->
+                return "bein_max_${m.groupValues[1]}"
+            }
             for (n in 1..9) {
                 val wordRegex = digitBoundaryRegexes[n]
                 if ((wordRegex != null && wordRegex.containsMatchIn(combined)) ||
                     combined.contains("sports$n") ||
-                    combined.contains("sport$n")
+                    combined.contains("sport$n") ||
+                    combined.contains("bein$n")
                 ) {
                     return "bein_sports_$n"
                 }
             }
-            if (combined.contains("xtra 1") || combined.contains("extra 1")) return "bein_sports_xtra_1"
-            if (combined.contains("xtra 2") || combined.contains("extra 2")) return "bein_sports_xtra_2"
+            if (combined.contains("xtra") || combined.contains("extra") || combined.contains("اكسترا")) {
+                return "bein_sports_extra_1"
+            }
+            if (combined.contains("max") || combined.contains("ماكس")) {
+                return "bein_max_1"
+            }
             if (combined.contains("global") || combined.contains("english")) return "bein_sports_english"
             return "bein_sports_general"
+        }
+
+        if (combined.contains("mbc") || combined.contains("ام بي سي") || combined.contains("إم بي سي")) {
+            mbcNumberRegex.find(combined)?.let { m ->
+                return "mbc_${m.groupValues[1]}"
+            }
         }
 
         if (combined.contains("alkass") || combined.contains("al kass") || combined.contains("الكاس")) {
@@ -590,16 +640,35 @@ object ArabicSportsCatalog {
             channel.providerId == "prov_official_bein_guide"
     }
 
+    fun isImportedPriorityChannel(channel: LiveChannel): Boolean {
+        return ImportedPriorityChannelsProvider.isImportedPriorityChannel(channel)
+    }
+
+    fun importedPriorityOrderRank(channel: LiveChannel): Int {
+        return ImportedPriorityChannelsProvider.rankFor(channel)
+    }
+
+    fun extendedLiveSportsOrderRank(channel: LiveChannel): Int {
+        return ExtendedLiveSportsProvider.sportsRankFor(channel)
+    }
+
     fun isPriorityBroadcaster(channel: LiveChannel): Boolean {
-        return priorityBroadcasterRank(channel) < 100
+        return isImportedPriorityChannel(channel) ||
+            ExtendedLiveSportsProvider.isExtendedSportsChannel(channel) ||
+            priorityBroadcasterRank(channel) < 100
     }
 
     fun priorityBroadcasterRank(channel: LiveChannel): Int {
+        val importedRank = importedPriorityOrderRank(channel)
+        if (importedRank != Int.MAX_VALUE) return importedRank
+        val extendedRank = extendedLiveSportsOrderRank(channel)
+        if (extendedRank != Int.MAX_VALUE) return extendedRank
         val text = "${channel.name} ${channel.originalName.orEmpty()} ${channel.tvgId.orEmpty()} ${channel.category}".lowercase(Locale.US)
         return when {
             text.contains("bein") || text.contains("بي ان") || text.contains("بي إن") ->
                 if (text.contains("news") || text.contains("اخبار")) 4 else 8
-            text.contains("thmanyah") || text.contains("ثمانية") || text.contains("ثمانيه") -> 12
+            text.contains("thmanyah") || text.contains("thamanya") || text.contains("ثمانية") || text.contains("ثمانيه") -> 12
+            text.contains("aso sport") || text.contains("falcone") -> 14
             text.contains("ssc") || text.contains("ksa sport") || text.contains("riyadiya") || text.contains("السعودية الرياض") -> 16
             text.contains("supersport") || text.contains("super sport") -> 20
             text.contains("espn") && text.contains("africa") -> 22
@@ -681,6 +750,14 @@ object ArabicSportsCatalog {
         val specRank = curatedArabicSportsSpecs.associate { it.canonicalId to it.priorityRank }
         return channels.sortedWith(
             compareBy<LiveChannel> { ch ->
+                val importedRank = importedPriorityOrderRank(ch)
+                if (importedRank != Int.MAX_VALUE) {
+                    return@compareBy -1000 + importedRank
+                }
+                val extendedRank = extendedLiveSportsOrderRank(ch)
+                if (extendedRank != Int.MAX_VALUE) {
+                    return@compareBy -1000 + extendedRank
+                }
                 val pRank = priorityBroadcasterRank(ch)
                 val baseRank = specRank[normalizeChannelKey(ch.name, ch.tvgId)] ?: when {
                     pRank < 100 && ch.playbackStatus == STATUS_WORKING -> pRank
@@ -708,6 +785,19 @@ object ArabicSportsCatalog {
     }
 
     fun buildChannelMonogram(name: String): String {
+        val key = normalizeChannelKey(name)
+        if (key.startsWith("bein_sports_")) {
+            val suffix = key.removePrefix("bein_sports_")
+            return if (suffix == "news") "bN" else "beIN ${suffix.take(2).uppercase(Locale.US)}"
+        }
+        if (key.startsWith("thmanyah_")) {
+            val num = key.removePrefix("thmanyah_")
+            return "TH $num"
+        }
+        if (key == "aso_sport") return "ASO"
+        if (key.startsWith("falcone_")) {
+            return "F${key.removePrefix("falcone_")}"
+        }
         val cleaned = name.replace(nonWordRegex, " ")
             .trim()
             .split(multiSpaceRegex)
@@ -723,6 +813,9 @@ object ArabicSportsCatalog {
         val lower = channel.name.lowercase(Locale.US)
         return when {
             lower.contains("bein") -> 0xFF7C3AEDL
+            lower.contains("thamanya") || lower.contains("thmanyah") -> 0xFF10B981L
+            lower.contains("aso") -> 0xFF0EA5E9L
+            lower.contains("falcone") -> 0xFFF59E0BL
             lower.contains("mbc") -> 0xFF0EA5E9L
             lower.contains("spacetoon") -> 0xFFF59E0BL
             lower.contains("nbc") -> 0xFF6366F1L

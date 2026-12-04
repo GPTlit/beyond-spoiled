@@ -51,14 +51,16 @@ class LiveRefreshWorker(
 
             footballRepo.refreshFixturesForDate(MatchDateFilter.TODAY, forceRefresh = false)
             footballRepo.refreshLiveFixtures(forceRefresh = false)
+            iptvRepo.syncImportedPriorityChannels(validateStreams = false)
+            iptvRepo.syncExtendedLiveChannels(validateStreams = false)
             if (supabaseClient.isConfigured()) {
                 iptvRepo.syncSupabasePriorityChannels(forceRefresh = false)
             } else {
                 iptvRepo.syncCuratedArabicAndSportsRepos(forceRefresh = false)
-                epgRepo.refreshIfStale()
             }
+            epgRepo.refreshForBackgroundMatching()
             Result.success()
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             Result.retry()
         }
     }

@@ -70,6 +70,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -92,6 +93,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -104,23 +106,32 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.dash.DashMediaSource
+import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.runtime.rememberCoroutineScope
+import android.media.MediaCodecList
 import coil.compose.AsyncImage
+import com.example.live.data.api.LiveStreamResolveResult
+import com.example.live.data.api.LiveStreamResolver
+import com.example.live.data.api.ResolvedLivePlayback
 import com.example.live.data.api.StreamValidationService
 import com.example.live.data.database.ChannelSourceEntity
 import com.example.live.data.models.LiveChannel
 import com.example.live.data.models.LivePlaybackPreferences
-import com.example.live.data.repositories.NowNextEpg
 import com.example.ui.components.BeyondWaveLoader
 import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.SurfaceCard
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private enum class LiveAspectMode(val label: String, val resizeMode: Int) {
     FIT("Fit", AspectRatioFrameLayout.RESIZE_MODE_FIT),
@@ -142,7 +153,6 @@ fun LiveTvPlayerScreen(
     allChannels: List<LiveChannel>,
     preferences: LivePlaybackPreferences,
     isInPipMode: Boolean = false,
-    nowNextEpg: NowNextEpg? = null,
     alternateSources: List<ChannelSourceEntity> = emptyList(),
     onReportSourceSuccess: (String) -> Unit = {},
     onReportSourceFailure: (suspend (LiveChannel, String, String) -> ChannelSourceEntity?)? = null,
@@ -158,6 +168,7 @@ fun LiveTvPlayerScreen(
     val coroutineScope = rememberCoroutineScope()
 
     var activeStreamUrl by remember(channel.id, channel.streamUrl) { mutableStateOf(channel.streamUrl) }
+    var activeAudioStreamUrl by remember(channel.id, channel.audioStreamUrl) { mutableStateOf(channel.audioStreamUrl) }
     var activeUserAgent by remember(channel.id, channel.userAgent) { mutableStateOf(channel.userAgent) }
     var activeReferer by remember(channel.id, channel.referer) { mutableStateOf(channel.referer) }
     var failedUrlsInSession by remember(channel.id) { mutableStateOf(emptySet<String>()) }
@@ -175,19 +186,16 @@ fun LiveTvPlayerScreen(
     var showAudioDialog by remember { mutableStateOf(false) }
     var showSubtitleDialog by remember { mutableStateOf(false) }
     var showSourceDialog by remember { mutableStateOf(false) }
-    var showScheduleDialog by remember { mutableStateOf(false) }
     var audioTracks by remember { mutableStateOf<List<LiveTrackOption>>(emptyList()) }
     var subtitleTracks by remember { mutableStateOf<List<LiveTrackOption>>(emptyList()) }
 
-    LaunchedEffect(activeStreamUrl) {
-        val (_, status) = com.example.live.data.api.ArabicSportsCatalog.classifyStreamUrl(activeStreamUrl)
-        if (activeStreamUrl.startsWith("official://", ignoreCase = true) ||
-            status == com.example.live.data.api.ArabicSportsCatalog.STATUS_UNSUPPORTED
-        ) {
-            isBuffering = false
-            playerError = "This source does not provide a direct in-app video stream (HTML/redirect URLs are blocked to keep playback inside Beyond)."
-        }
-    }
+    val latestChannel by rememberUpdatedState(channel)
+    val latestActiveStreamUrl by rememberUpdatedState(activeStreamUrl)
+    val latestIsInPipMode by rememberUpdatedState(isInPipMode)
+    val latestPreferences by rememberUpdatedState(preferences)
+    val latestOnReportSourceSuccess by rememberUpdatedState(onReportSourceSuccess)
+    val latestOnReportSourceFailure by rememberUpdatedState(onReportSourceFailure)
+    val streamResolver = remember { LiveStreamResolver() }
 
     BackHandler {
         when {
@@ -195,19 +203,34 @@ fun LiveTvPlayerScreen(
             showAudioDialog -> showAudioDialog = false
             showSubtitleDialog -> showSubtitleDialog = false
             showSourceDialog -> showSourceDialog = false
-            showScheduleDialog -> showScheduleDialog = false
             else -> onBack()
         }
     }
 
-    // Immersive landscape fullscreen & keep screen on while Live TV player is open
-    DisposableEffect(activity, isLandscape) {
+    // Keep screen awake cleanly for entire lifetime of Live TV player
+    DisposableEffect(activity) {
+        val window = activity?.window
+        window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            if (window != null) {
+                runCatching {
+                    WindowCompat.getInsetsController(window, view).show(WindowInsetsCompat.Type.systemBars())
+                }
+            }
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
+
+    // Apply orientation & immersive bars without dropping keepScreenOn or recreating player
+    LaunchedEffect(activity, isLandscape) {
         val window = activity?.window
         if (window != null) {
-            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            val controller = WindowCompat.getInsetsController(window, view)
-            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            controller.hide(WindowInsetsCompat.Type.systemBars())
+            runCatching {
+                val controller = WindowCompat.getInsetsController(window, view)
+                controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+            }
         }
         if (activity != null) {
             activity.requestedOrientation = if (isLandscape) {
@@ -216,79 +239,41 @@ fun LiveTvPlayerScreen(
                 ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             }
         }
-        onDispose {
-            if (window != null) {
-                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                WindowCompat.getInsetsController(window, view).show(WindowInsetsCompat.Type.systemBars())
-            }
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-        }
     }
 
-    // Build ExoPlayer per active channel / mirror / retry
-    val exoPlayer = remember(channel.id, activeStreamUrl, retryToken) {
-        val mergedHeaders = buildMap {
-            putAll(channel.headers)
-            if (!activeReferer.isNullOrBlank()) {
-                put("Referer", activeReferer!!)
-            }
-        }
-        val effectiveUa = activeUserAgent?.takeIf { it.isNotBlank() }
-            ?: preferences.defaultUserAgent.ifBlank { LivePlaybackPreferences.DEFAULT_LIVE_USER_AGENT }
-
-        val httpFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent(effectiveUa)
-            .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(25_000)
-            .setAllowCrossProtocolRedirects(true)
-        if (mergedHeaders.isNotEmpty()) {
-            httpFactory.setDefaultRequestProperties(mergedHeaders)
-        }
-
-        val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
+    // Single reused ExoPlayer instance with bounded live buffer thresholds to avoid OOM/codec exhaustion
+    val exoPlayer = remember {
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                15_000, // minBufferMs
-                45_000, // maxBufferMs
+                12_000, // minBufferMs
+                30_000, // maxBufferMs
                 1_500,  // bufferForPlaybackMs (fast channel zap)
                 3_000   // bufferForPlaybackAfterRebufferMs
             )
-            .setPrioritizeTimeOverSizeThresholds(true)
+            .setTargetBufferBytes(20 * 1024 * 1024)
+            .setBackBuffer(0, false)
+            .setPrioritizeTimeOverSizeThresholds(false)
             .build()
 
-        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
-            .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(4))
+        val audioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
 
         ExoPlayer.Builder(context)
-            .setMediaSourceFactory(mediaSourceFactory)
             .setLoadControl(loadControl)
+            .setAudioAttributes(audioAttributes, true)
             .build()
-            .apply {
-                val (_, st) = com.example.live.data.api.ArabicSportsCatalog.classifyStreamUrl(activeStreamUrl)
-                if (!activeStreamUrl.startsWith("official://", ignoreCase = true) &&
-                    st != com.example.live.data.api.ArabicSportsCatalog.STATUS_UNSUPPORTED
-                ) {
-                    val uri = Uri.parse(activeStreamUrl)
-                    val mimeType = inferLiveMimeType(activeStreamUrl)
-                    val mediaItemBuilder = MediaItem.Builder().setUri(uri)
-                    if (mimeType != null) {
-                        mediaItemBuilder.setMimeType(mimeType)
-                    }
-                    setMediaItem(mediaItemBuilder.build())
-                    playWhenReady = true
-                    prepare()
-                }
-            }
     }
 
-    DisposableEffect(exoPlayer, activeStreamUrl) {
+    DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 isBuffering = playbackState == Player.STATE_BUFFERING
                 if (playbackState == Player.STATE_READY) {
                     playerError = null
                     reconnectAttempt = 0
-                    onReportSourceSuccess(activeStreamUrl)
+                    latestOnReportSourceSuccess(latestActiveStreamUrl)
                 }
             }
 
@@ -324,35 +309,193 @@ fun LiveTvPlayerScreen(
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                val msg = error.cause?.localizedMessage ?: error.localizedMessage ?: "Live stream disconnected"
-                val failedUrl = activeStreamUrl
+                if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+                    playerError = null
+                    isBuffering = true
+                    exoPlayer.seekToDefaultPosition()
+                    exoPlayer.prepare()
+                    exoPlayer.playWhenReady = true
+                    return
+                }
+
+                val failedUrl = latestActiveStreamUrl
+                val (readableMsg, isTerminalCodecOrFormat) = formatPlaybackErrorMessage(error, failedUrl)
                 failedUrlsInSession = failedUrlsInSession + failedUrl
+                val prefs = latestPreferences
+                val curChannel = latestChannel
                 coroutineScope.launch {
-                    val failover = onReportSourceFailure?.invoke(channel, failedUrl, msg)
+                    val failover = latestOnReportSourceFailure?.invoke(curChannel, failedUrl, readableMsg)
                     if (failover != null &&
                         failover.streamUrl != failedUrl &&
                         !failedUrlsInSession.contains(failover.streamUrl)
                     ) {
                         activeStreamUrl = failover.streamUrl
-                        activeUserAgent = failover.userAgent ?: channel.userAgent
-                        activeReferer = failover.referer ?: channel.referer
+                        activeAudioStreamUrl = failover.audioStreamUrl
+                        activeUserAgent = failover.userAgent ?: curChannel.userAgent
+                        activeReferer = failover.referer ?: curChannel.referer
                         reconnectAttempt = 0
                         playerError = null
                         retryToken += 1
-                    } else if (preferences.autoReconnect && reconnectAttempt < 3) {
+                    } else if (!isTerminalCodecOrFormat && prefs.autoReconnect && reconnectAttempt < 3) {
                         reconnectAttempt += 1
                         playerError = "Reconnecting ($reconnectAttempt/3)..."
                     } else {
-                        playerError = msg
+                        playerError = readableMsg
                         isBuffering = false
                     }
                 }
             }
         }
+        val lifecycleObserver = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP && !latestIsInPipMode) {
+                exoPlayer.playWhenReady = false
+            }
+        }
         exoPlayer.addListener(listener)
+        lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
             exoPlayer.removeListener(listener)
+            runCatching { exoPlayer.stop() }
             exoPlayer.release()
+        }
+    }
+
+    // Resolve live URL & headers natively off main thread, then prepare inside single ExoPlayer
+    LaunchedEffect(channel.id, activeStreamUrl, activeAudioStreamUrl, activeUserAgent, activeReferer, retryToken) {
+        val rawUrl = activeStreamUrl.trim()
+        val rawAudioUrl = activeAudioStreamUrl?.trim()?.takeIf { it.isNotBlank() }
+
+        if (rawUrl.startsWith("official://", ignoreCase = true) ||
+            com.example.live.data.api.ArabicSportsCatalog.isBrowserOnlyHost(rawUrl)
+        ) {
+            exoPlayer.stop()
+            isBuffering = false
+            playerError = "This source does not provide a direct in-app video stream."
+            return@LaunchedEffect
+        }
+        if (rawUrl.contains("hevc", ignoreCase = true) && !isDeviceHevcSupported()) {
+            exoPlayer.stop()
+            isBuffering = false
+            playerError = "HEVC (H.265) video stream is not supported by this device decoder."
+            return@LaunchedEffect
+        }
+
+        isBuffering = true
+        val effectiveUa = activeUserAgent?.takeIf { it.isNotBlank() }
+            ?: preferences.defaultUserAgent.ifBlank { LivePlaybackPreferences.DEFAULT_LIVE_USER_AGENT }
+
+        val resolved = withContext(Dispatchers.IO) {
+            streamResolver.resolveForPlayback(
+                streamUrl = rawUrl,
+                audioStreamUrl = rawAudioUrl,
+                userAgent = effectiveUa,
+                referer = activeReferer,
+                headers = channel.headers
+            )
+        }
+
+        when (resolved) {
+            is ResolvedLivePlayback.Failed -> {
+                val failUrl = activeStreamUrl
+                if (!resolved.isUnsupported && preferences.autoReconnect && reconnectAttempt < 3) {
+                    reconnectAttempt += 1
+                    playerError = "Reconnecting ($reconnectAttempt/3)..."
+                } else {
+                    isBuffering = false
+                    playerError = resolved.reason
+                    if (!failedUrlsInSession.contains(failUrl)) {
+                        failedUrlsInSession = failedUrlsInSession + failUrl
+                        coroutineScope.launch {
+                            val failover = onReportSourceFailure?.invoke(channel, failUrl, resolved.reason)
+                            if (failover != null &&
+                                failover.streamUrl != failUrl &&
+                                !failedUrlsInSession.contains(failover.streamUrl)
+                            ) {
+                                activeStreamUrl = failover.streamUrl
+                                activeAudioStreamUrl = failover.audioStreamUrl
+                                activeUserAgent = failover.userAgent ?: channel.userAgent
+                                activeReferer = failover.referer ?: channel.referer
+                                reconnectAttempt = 0
+                                playerError = null
+                                retryToken += 1
+                            }
+                        }
+                    }
+                }
+            }
+            is ResolvedLivePlayback.SplitHlsAudioVideo -> {
+                val videoDsFactory = buildLiveDataSourceFactory(
+                    context = context,
+                    userAgent = resolved.video.userAgent,
+                    referer = resolved.video.referer,
+                    origin = resolved.video.origin,
+                    extraHeaders = resolved.video.headers
+                )
+                val audioDsFactory = buildLiveDataSourceFactory(
+                    context = context,
+                    userAgent = resolved.audio.userAgent,
+                    referer = resolved.audio.referer,
+                    origin = resolved.audio.origin,
+                    extraHeaders = resolved.audio.headers
+                )
+                val videoSource = buildExplicitHlsSource(videoDsFactory, resolved.video.manifestUrl)
+                val audioSource = buildExplicitHlsSource(audioDsFactory, resolved.audio.manifestUrl)
+                val mergedSource: MediaSource = MergingMediaSource(true, true, videoSource, audioSource)
+                exoPlayer.setMediaSource(mergedSource, true)
+                exoPlayer.playWhenReady = true
+                exoPlayer.prepare()
+            }
+            is ResolvedLivePlayback.Single -> {
+                val source = when (val primary = resolved.primary) {
+                    is LiveStreamResolveResult.PlayableHls -> {
+                        val dsFactory = buildLiveDataSourceFactory(
+                            context = context,
+                            userAgent = primary.userAgent,
+                            referer = primary.referer,
+                            origin = primary.origin,
+                            extraHeaders = primary.headers
+                        )
+                        buildExplicitHlsSource(dsFactory, primary.manifestUrl)
+                    }
+                    is LiveStreamResolveResult.PlayableDash -> {
+                        val dsFactory = buildLiveDataSourceFactory(
+                            context = context,
+                            userAgent = primary.userAgent,
+                            referer = primary.referer,
+                            origin = primary.origin,
+                            extraHeaders = primary.headers
+                        )
+                        DashMediaSource.Factory(dsFactory)
+                            .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(4))
+                            .createMediaSource(
+                                MediaItem.Builder()
+                                    .setUri(Uri.parse(primary.manifestUrl))
+                                    .setMimeType(MimeTypes.APPLICATION_MPD)
+                                    .build()
+                            )
+                    }
+                    is LiveStreamResolveResult.PlayableDirect -> {
+                        val dsFactory = buildLiveDataSourceFactory(
+                            context = context,
+                            userAgent = primary.userAgent,
+                            referer = primary.referer,
+                            origin = primary.origin,
+                            extraHeaders = primary.headers
+                        )
+                        DefaultMediaSourceFactory(dsFactory)
+                            .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(4))
+                            .createMediaSource(MediaItem.fromUri(Uri.parse(primary.mediaUrl)))
+                    }
+                    is LiveStreamResolveResult.Unavailable,
+                    is LiveStreamResolveResult.Unsupported -> null
+                }
+                if (source != null) {
+                    exoPlayer.setMediaSource(source, true)
+                    exoPlayer.playWhenReady = true
+                    exoPlayer.prepare()
+                }
+            }
         }
     }
 
@@ -361,19 +504,6 @@ fun LiveTvPlayerScreen(
         if (reconnectAttempt in 1..3 && playerError?.startsWith("Reconnecting") == true) {
             delay(1800L * reconnectAttempt)
             retryToken += 1
-        }
-    }
-
-    // Pause when backgrounded unless in PiP mode
-    DisposableEffect(lifecycleOwner, exoPlayer, isInPipMode) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP && !isInPipMode) {
-                exoPlayer.playWhenReady = false
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
 
@@ -402,6 +532,7 @@ fun LiveTvPlayerScreen(
             factory = { ctx ->
                 PlayerView(ctx).apply {
                     useController = false
+                    keepScreenOn = true
                     setShutterBackgroundColor(AndroidColor.BLACK)
                     layoutParams = FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -413,6 +544,7 @@ fun LiveTvPlayerScreen(
                 if (pv.player !== exoPlayer) {
                     pv.player = exoPlayer
                 }
+                pv.keepScreenOn = true
                 pv.resizeMode = aspectMode.resizeMode
             },
             modifier = Modifier.fillMaxSize()
@@ -530,21 +662,6 @@ fun LiveTvPlayerScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            if (nowNextEpg?.nowPlaying != null) {
-                                Text(
-                                    text = buildString {
-                                        append("Now: ${nowNextEpg.nowPlaying.title}")
-                                        if (nowNextEpg.nextUp != null) {
-                                            append(" · Next: ${nowNextEpg.nextUp.title}")
-                                        }
-                                    },
-                                    color = AccentCyan,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
                         }
                     }
 
@@ -643,13 +760,6 @@ fun LiveTvPlayerScreen(
                                 retryToken += 1
                             }
                         )
-                        if (nowNextEpg != null && (nowNextEpg.nowPlaying != null || nowNextEpg.upcomingSchedule.isNotEmpty())) {
-                            PlayerPillButton(
-                                icon = Icons.Rounded.LiveTv,
-                                label = "EPG Guide",
-                                onClick = { showScheduleDialog = true }
-                            )
-                        }
                         if (alternateSources.size > 1) {
                             PlayerPillButton(
                                 icon = Icons.Rounded.Dns,
@@ -886,6 +996,11 @@ fun LiveTvPlayerScreen(
                 onSelect = { src ->
                     if (!src.streamUrl.startsWith("official://", ignoreCase = true)) {
                         activeStreamUrl = src.streamUrl
+                        activeAudioStreamUrl = if (src.streamUrl == channel.streamUrl) {
+                            src.audioStreamUrl ?: channel.audioStreamUrl
+                        } else {
+                            src.audioStreamUrl
+                        }
                         activeUserAgent = src.userAgent ?: channel.userAgent
                         activeReferer = src.referer ?: channel.referer
                         reconnectAttempt = 0
@@ -898,119 +1013,6 @@ fun LiveTvPlayerScreen(
             )
         }
 
-        // EPG Schedule Overlay
-        if (showScheduleDialog && nowNextEpg != null) {
-            PlayerEpgScheduleOverlay(
-                channelName = channel.name,
-                nowNextEpg = nowNextEpg,
-                onDismiss = { showScheduleDialog = false }
-            )
-        }
-    }
-}
-
-@Composable
-private fun PlayerEpgScheduleOverlay(
-    channelName: String,
-    nowNextEpg: NowNextEpg,
-    onDismiss: () -> Unit
-) {
-    val entries = remember(nowNextEpg) {
-        buildList {
-            nowNextEpg.nowPlaying?.let { add("NOW" to it) }
-            nowNextEpg.upcomingSchedule.forEach { prog ->
-                if (prog.id != nowNextEpg.nowPlaying?.id) {
-                    add("NEXT" to prog)
-                }
-            }
-        }
-    }
-    val timeFmt = remember { java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()) }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xAA000000))
-            .clickable(onClick = onDismiss),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            modifier = Modifier
-                .width(360.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(Color(0xFF18181D))
-                .clickable(enabled = false) {}
-                .padding(18.dp)
-        ) {
-            Text(
-                text = "$channelName · Programme Guide",
-                color = Color.White,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (!nowNextEpg.verifiedCompetitions.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "EPG Competitions: ${nowNextEpg.verifiedCompetitions}",
-                    color = AccentCyan,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-            Spacer(modifier = Modifier.height(10.dp))
-            LazyColumn(
-                modifier = Modifier.height(250.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(entries, key = { it.second.id }) { (badge, prog) ->
-                    val startStr = timeFmt.format(java.util.Date(prog.startEpochMs))
-                    val stopStr = timeFmt.format(java.util.Date(prog.endEpochMs))
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(SurfaceCard)
-                            .padding(10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "$startStr – $stopStr",
-                                color = Color(0xFF9CA3AF),
-                                fontSize = 11.sp
-                            )
-                            Text(
-                                text = badge,
-                                color = if (badge == "NOW") AccentCyan else Color(0xFFD1D5DB),
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(3.dp))
-                        Text(
-                            text = prog.title,
-                            color = Color.White,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        if (!prog.description.isNullOrBlank()) {
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = prog.description,
-                                color = Color(0xFF9CA3AF),
-                                fontSize = 11.5.sp,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -1171,12 +1173,95 @@ private fun TrackSelectionOverlay(
     }
 }
 
-private fun inferLiveMimeType(url: String): String? {
-    val clean = url.substringBefore("?").lowercase()
-    return when {
-        clean.endsWith(".m3u8") || clean.contains("/hls/") -> MimeTypes.APPLICATION_M3U8
-        clean.endsWith(".mpd") || clean.contains("/dash/") -> MimeTypes.APPLICATION_MPD
-        else -> null
+@OptIn(UnstableApi::class)
+private fun buildLiveDataSourceFactory(
+    context: Context,
+    userAgent: String,
+    referer: String?,
+    origin: String?,
+    extraHeaders: Map<String, String>
+): DefaultDataSource.Factory {
+    val props = LinkedHashMap<String, String>()
+    extraHeaders.forEach { (k, v) ->
+        if (!k.equals("User-Agent", ignoreCase = true) && v.isNotBlank()) {
+            props[k] = v
+        }
+    }
+    if (!referer.isNullOrBlank() && props.keys.none { it.equals("Referer", ignoreCase = true) }) {
+        props["Referer"] = referer
+    }
+    if (!origin.isNullOrBlank() && props.keys.none { it.equals("Origin", ignoreCase = true) }) {
+        props["Origin"] = origin
+    }
+    val httpFactory = DefaultHttpDataSource.Factory()
+        .setUserAgent(userAgent.ifBlank { LivePlaybackPreferences.DEFAULT_LIVE_USER_AGENT })
+        .setConnectTimeoutMs(15_000)
+        .setReadTimeoutMs(25_000)
+        .setAllowCrossProtocolRedirects(true)
+    if (props.isNotEmpty()) {
+        httpFactory.setDefaultRequestProperties(props)
+    }
+    return DefaultDataSource.Factory(context, httpFactory)
+}
+
+@OptIn(UnstableApi::class)
+private fun buildExplicitHlsSource(
+    dataSourceFactory: DefaultDataSource.Factory,
+    manifestUrl: String
+): HlsMediaSource {
+    val mediaItem = MediaItem.Builder()
+        .setUri(Uri.parse(manifestUrl))
+        .setMimeType(MimeTypes.APPLICATION_M3U8)
+        .build()
+    return HlsMediaSource.Factory(dataSourceFactory)
+        .setAllowChunklessPreparation(false)
+        .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(4))
+        .createMediaSource(mediaItem)
+}
+
+private fun isDeviceHevcSupported(): Boolean {
+    return runCatching {
+        MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { info ->
+            !info.isEncoder && info.supportedTypes.any { type ->
+                type.equals(MimeTypes.VIDEO_H265, ignoreCase = true)
+            }
+        }
+    }.getOrDefault(true)
+}
+
+private fun formatPlaybackErrorMessage(
+    error: PlaybackException,
+    streamUrl: String
+): Pair<String, Boolean> {
+    val detail = listOfNotNull(error.cause?.localizedMessage, error.localizedMessage).joinToString(" ")
+    val lower = "$detail $streamUrl".lowercase()
+    return when (error.errorCode) {
+        PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+        PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+        PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+        PlaybackException.ERROR_CODE_DECODING_FAILED -> {
+            val isHevc = lower.contains("hevc") || lower.contains("h265") || lower.contains("h.265")
+            val msg = if (isHevc) {
+                "HEVC (H.265) video codec is unsupported or failed to initialize on this device."
+            } else {
+                "Unsupported video or audio codec in this broadcast stream."
+            }
+            msg to true
+        }
+        PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+        PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED -> {
+            "Unsupported stream container or playlist format (expected HLS MPEG-TS / fMP4 or DASH)." to true
+        }
+        PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+        PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> {
+            "Stream unavailable or offline (${error.cause?.localizedMessage ?: error.errorCodeName})." to false
+        }
+        else -> {
+            val fallback = error.cause?.localizedMessage ?: error.localizedMessage ?: "Live stream disconnected"
+            fallback to false
+        }
     }
 }
 

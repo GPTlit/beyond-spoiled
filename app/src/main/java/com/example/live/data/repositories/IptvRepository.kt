@@ -3,7 +3,9 @@ package com.example.live.data.repositories
 import android.content.Context
 import android.net.Uri
 import com.example.live.data.api.ArabicSportsCatalog
+import com.example.live.data.api.ExtendedLiveSportsProvider
 import com.example.live.data.api.GitHubIptvDiscoveryService
+import com.example.live.data.api.ImportedPriorityChannelsProvider
 import com.example.live.data.api.PublicIptvOrgProvider
 import com.example.live.data.api.StreamValidationResult
 import com.example.live.data.api.StreamValidationService
@@ -552,7 +554,129 @@ class IptvRepository(
         Result.success(healthPreservedChannels.size)
     }
 
+    suspend fun syncImportedPriorityChannels(validateStreams: Boolean = false): Result<Int> = withContext(Dispatchers.IO) {
+        runCatching {
+            val providerId = ImportedPriorityChannelsProvider.PROVIDER_ID
+            val existingProvider = providerDao.getProvider(providerId)
+            val imported = ImportedPriorityChannelsProvider.loadChannels(context)
+            val existingSources = channelSourceDao.getAllSourcesSnapshot().associateBy { it.streamUrl }
+            val existingChannels = channelDao.getChannelsForProvider(providerId).associateBy { it.id }
+
+            val mergedChannels = imported.map { ch ->
+                val prevSrc = existingSources[ch.streamUrl]
+                val prevCh = existingChannels[ch.id]
+                when {
+                    prevSrc != null &&
+                        prevSrc.validationStatus != StreamValidationService.STATUS_UNVERIFIED &&
+                        ch.playbackStatus != ArabicSportsCatalog.STATUS_UNSUPPORTED -> {
+                        ch.copy(
+                            playbackStatus = prevSrc.validationStatus,
+                            lastHealthCheckMs = prevSrc.lastValidatedMs,
+                            latencyMs = prevSrc.latencyMs
+                        )
+                    }
+                    prevCh != null && prevCh.playbackStatus != ArabicSportsCatalog.STATUS_UNVERIFIED -> {
+                        ch.copy(
+                            playbackStatus = prevCh.playbackStatus,
+                            lastHealthCheckMs = prevCh.lastHealthCheckMs,
+                            latencyMs = prevCh.latencyMs
+                        )
+                    }
+                    else -> ch
+                }
+            }
+
+            val favoriteIds = channelDao.getFavoriteChannelsSnapshot().map { it.id }.toSet()
+            val historyMap = channelDao.getWatchedHistorySnapshot().associate { it.id to it.lastWatchedAtMs }
+            val providerEntity = LiveProviderEntity(
+                id = providerId,
+                name = ImportedPriorityChannelsProvider.PROVIDER_NAME,
+                type = ProviderType.M3U_LOCAL.name,
+                url = "asset://${ImportedPriorityChannelsProvider.ASSET_FILENAME}",
+                isEnabled = existingProvider?.isEnabled ?: true
+            )
+            saveParsedChannelsPreservingUserState(providerEntity, mergedChannels, favoriteIds, historyMap)
+            syncSourcesForChannels(ImportedPriorityChannelsProvider.SOURCE_REPO, mergedChannels)
+
+            if (validateStreams) {
+                val importedSources = channelSourceDao.getAllSourcesSnapshot()
+                    .filter { it.sourceRepo == ImportedPriorityChannelsProvider.SOURCE_REPO }
+                if (importedSources.isNotEmpty()) {
+                    streamValidationService.validateSources(
+                        dao = channelSourceDao,
+                        sources = importedSources,
+                        force = false,
+                        channelDao = channelDao
+                    )
+                }
+            }
+            mergedChannels.size
+        }
+    }
+
+    suspend fun syncExtendedLiveChannels(validateStreams: Boolean = false): Result<Int> = withContext(Dispatchers.IO) {
+        runCatching {
+            val providerId = ExtendedLiveSportsProvider.PROVIDER_ID
+            val existingProvider = providerDao.getProvider(providerId)
+            val loaded = ExtendedLiveSportsProvider.loadChannels()
+            val existingSources = channelSourceDao.getAllSourcesSnapshot().associateBy { it.streamUrl }
+            val existingChannels = channelDao.getChannelsForProvider(providerId).associateBy { it.id }
+
+            val mergedChannels = loaded.map { ch ->
+                val prevSrc = existingSources[ch.streamUrl]
+                val prevCh = existingChannels[ch.id]
+                when {
+                    prevSrc != null &&
+                        prevSrc.validationStatus != StreamValidationService.STATUS_UNVERIFIED &&
+                        ch.playbackStatus != ArabicSportsCatalog.STATUS_UNSUPPORTED -> {
+                        ch.copy(
+                            playbackStatus = prevSrc.validationStatus,
+                            lastHealthCheckMs = prevSrc.lastValidatedMs,
+                            latencyMs = prevSrc.latencyMs
+                        )
+                    }
+                    prevCh != null && prevCh.playbackStatus != ArabicSportsCatalog.STATUS_UNVERIFIED -> {
+                        ch.copy(
+                            playbackStatus = prevCh.playbackStatus,
+                            lastHealthCheckMs = prevCh.lastHealthCheckMs,
+                            latencyMs = prevCh.latencyMs
+                        )
+                    }
+                    else -> ch
+                }
+            }
+
+            val favoriteIds = channelDao.getFavoriteChannelsSnapshot().map { it.id }.toSet()
+            val historyMap = channelDao.getWatchedHistorySnapshot().associate { it.id to it.lastWatchedAtMs }
+            val providerEntity = LiveProviderEntity(
+                id = providerId,
+                name = ExtendedLiveSportsProvider.PROVIDER_NAME,
+                type = ProviderType.M3U_LOCAL.name,
+                url = "builtin://extended-live-pack",
+                isEnabled = existingProvider?.isEnabled ?: true
+            )
+            saveParsedChannelsPreservingUserState(providerEntity, mergedChannels, favoriteIds, historyMap)
+            syncSourcesForChannels(ExtendedLiveSportsProvider.SOURCE_REPO, mergedChannels)
+
+            if (validateStreams) {
+                val packSources = channelSourceDao.getAllSourcesSnapshot()
+                    .filter { it.sourceRepo == ExtendedLiveSportsProvider.SOURCE_REPO }
+                if (packSources.isNotEmpty()) {
+                    streamValidationService.validateSources(
+                        dao = channelSourceDao,
+                        sources = packSources,
+                        force = false,
+                        channelDao = channelDao
+                    )
+                }
+            }
+            mergedChannels.size
+        }
+    }
+
     suspend fun ensurePublicIptvSourceIfNeeded(forceRestore: Boolean = false): Result<Int>? = withContext(Dispatchers.IO) {
+        syncImportedPriorityChannels(validateStreams = false)
+        syncExtendedLiveChannels(validateStreams = false)
         if (!forceRestore && credentialVault.isPublicIptvDismissed()) return@withContext null
         if (forceRestore) {
             credentialVault.setPublicIptvDismissed(false)
@@ -568,22 +692,30 @@ class IptvRepository(
         force: Boolean = true,
         maxToProbe: Int = 20
     ): Map<String, StreamValidationResult> = withContext(Dispatchers.IO) {
-        if (supabaseClient.isConfigured()) {
-            // Stream-health probes run off-device via Supabase check-stream-health worker
-            return@withContext emptyMap()
-        }
-        val personalAndLocalSources = channelSourceDao.getAllSourcesSnapshot()
+        val allSources = channelSourceDao.getAllSourcesSnapshot()
             .filter {
                 it.sourceType != "OFFICIAL_LINK" &&
                     it.sourceType != "UNSUPPORTED" &&
                     it.validationStatus != StreamValidationService.STATUS_UNSUPPORTED
             }
-            .sortedBy { it.lastValidatedMs }
-            .take(maxToProbe)
-        if (personalAndLocalSources.isEmpty()) return@withContext emptyMap()
+        val priorityRepos = setOf(
+            ImportedPriorityChannelsProvider.SOURCE_REPO,
+            ExtendedLiveSportsProvider.SOURCE_REPO
+        )
+        val candidates = if (supabaseClient.isConfigured()) {
+            // Hybrid mode handles external repo probes server-side, but imported local priority streams run locally
+            allSources.filter { it.sourceRepo in priorityRepos }
+        } else {
+            allSources
+        }.sortedWith(
+            compareBy<ChannelSourceEntity> { it.sourceRepo !in priorityRepos }
+                .thenBy { it.sourceRepo != ImportedPriorityChannelsProvider.SOURCE_REPO }
+                .thenBy { it.lastValidatedMs }
+        ).take(maxToProbe)
+        if (candidates.isEmpty()) return@withContext emptyMap()
         streamValidationService.validateSources(
             dao = channelSourceDao,
-            sources = personalAndLocalSources,
+            sources = candidates,
             force = force,
             channelDao = channelDao
         )
@@ -648,6 +780,8 @@ class IptvRepository(
 
     suspend fun refreshAllEnabledProviders() {
         purgeDeprecatedGistData()
+        syncImportedPriorityChannels(validateStreams = false)
+        syncExtendedLiveChannels(validateStreams = false)
         syncCuratedArabicAndSportsRepos(forceRefresh = false)
         providerDao.getEnabledProviders().forEach { provider ->
             val isPersonal = provider.type == ProviderType.XTREAM.name ||
@@ -731,6 +865,7 @@ class IptvRepository(
                 canonicalChannelId = canonical,
                 channelName = ch.name,
                 streamUrl = ch.streamUrl,
+                audioStreamUrl = ch.audioStreamUrl,
                 sourceRepo = repoLabel,
                 sourceType = fmt,
                 userAgent = ch.userAgent,
@@ -822,6 +957,7 @@ class IptvRepository(
             originalName = originalName,
             logoUrl = logoUrl,
             streamUrl = streamUrl,
+            audioStreamUrl = audioStreamUrl,
             category = category,
             countryCode = countryCode,
             countryName = countryName,
@@ -856,6 +992,7 @@ class IptvRepository(
             originalName = originalName,
             logoUrl = logoUrl,
             streamUrl = streamUrl,
+            audioStreamUrl = audioStreamUrl,
             category = category,
             countryCode = countryCode,
             countryName = countryName,

@@ -105,7 +105,6 @@ fun LiveHubScreen(
     val displayedChannels by viewModel.displayedLiveChannels.collectAsState()
     val totalChannelCount by viewModel.totalChannelCount.collectAsState()
     val channelCategories by viewModel.channelCategories.collectAsState()
-    val channelEpgMap by viewModel.channelEpgMap.collectAsState()
     val inspectedChannel by viewModel.inspectedChannel.collectAsState()
     val alternateSources by viewModel.activeChannelAlternateSources.collectAsState()
     val continuousFixtures by viewModel.continuousFixtures.collectAsState()
@@ -443,7 +442,7 @@ fun LiveHubScreen(
                     if (totalChannelCount > displayedChannels.size || searchQuery.isNotBlank()) {
                         item(key = "live_channels_scope_hint") {
                             val hintText = if (searchQuery.isBlank()) {
-                                "Featured ${displayedChannels.size} of $totalChannelCount channels · Long-press for EPG & mirrors"
+                                "Featured ${displayedChannels.size} of $totalChannelCount channels · Long-press for info & mirrors"
                             } else {
                                 "Showing ${displayedChannels.size} matches across $totalChannelCount channels"
                             }
@@ -473,7 +472,6 @@ fun LiveHubScreen(
                                 channel = pair[0],
                                 onClick = { viewModel.playLiveChannel(pair[0]) },
                                 onToggleFavorite = { viewModel.toggleFavorite(pair[0]) },
-                                nowNextEpg = channelEpgMap[pair[0].id],
                                 onLongClick = { viewModel.inspectChannel(pair[0]) },
                                 modifier = Modifier.weight(1f)
                             )
@@ -482,7 +480,6 @@ fun LiveHubScreen(
                                     channel = pair[1],
                                     onClick = { viewModel.playLiveChannel(pair[1]) },
                                     onToggleFavorite = { viewModel.toggleFavorite(pair[1]) },
-                                    nowNextEpg = channelEpgMap[pair[1].id],
                                     onLongClick = { viewModel.inspectChannel(pair[1]) },
                                     modifier = Modifier.weight(1f)
                                 )
@@ -757,7 +754,7 @@ fun LiveHubScreen(
         if (inspected != null) {
             ChannelDetailsSheetDialog(
                 channel = inspected,
-                nowNextEpg = channelEpgMap[inspected.id],
+                nowNextEpg = null,
                 alternateSources = alternateSources,
                 onPlayPrimary = { viewModel.playLiveChannel(inspected) },
                 onPlayMirror = { src -> viewModel.playVerifiedMirrorUrl(inspected, src) },

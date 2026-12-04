@@ -233,6 +233,12 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
         initialValue = emptyMap()
     )
 
+    private val epgMatchingProgrammes = epgRepository.observeMatchingProgrammes().stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
     val repoDiagnostics: StateFlow<List<RepoSyncDiagnostic>> = iptvRepository.repoDiagnostics.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
@@ -441,13 +447,20 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    private val broadcastContextFlow = combine(
+        allChannels,
+        mappings,
+        epgMatchingProgrammes
+    ) { channels, channelMappings, programmes ->
+        Triple(channels, channelMappings, programmes)
+    }
+
     val allDateMatchesWithChannels: StateFlow<List<MatchWithChannels>> = combine(
         rawDateFixtures,
         rawLiveFixtures,
-        allChannels,
-        mappings,
+        broadcastContextFlow,
         _dateFilter
-    ) { dateList, liveList, channels, channelMappings, currentFilter ->
+    ) { dateList, liveList, (channels, channelMappings, programmes), currentFilter ->
         val merged = if (currentFilter == MatchDateFilter.TODAY) {
             (liveList + dateList).distinctBy { it.id }
         } else {
@@ -465,7 +478,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
                 .thenBy { it.competitionCategory.priorityRank }
                 .thenBy { it.kickoffEpochSeconds }
         )
-        getMatchesWithChannels(sorted, channels, channelMappings)
+        getMatchesWithChannels(sorted, channels, channelMappings, programmes)
     }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
@@ -474,15 +487,14 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
 
     val twoMonthFixturesWithChannels: StateFlow<List<MatchWithChannels>> = combine(
         rawTwoMonthFixtures,
-        allChannels,
-        mappings
-    ) { fixtures, channels, channelMappings ->
+        broadcastContextFlow
+    ) { fixtures, (channels, channelMappings, programmes) ->
         val sorted = fixtures.sortedWith(
             compareBy<FootballMatch> { it.kickoffEpochSeconds }
                 .thenBy { it.competitionCategory.priorityRank }
                 .thenByDescending { it.involvesSaudiClub }
         )
-        getMatchesWithChannels(sorted, channels, channelMappings)
+        getMatchesWithChannels(sorted, channels, channelMappings, programmes)
     }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
@@ -565,15 +577,14 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
 
     val liveMatchesWithChannels: StateFlow<List<MatchWithChannels>> = combine(
         rawLiveFixtures,
-        allChannels,
-        mappings
-    ) { liveList, channels, channelMappings ->
+        broadcastContextFlow
+    ) { liveList, (channels, channelMappings, programmes) ->
         val sorted = liveList.sortedWith(
             compareByDescending<FootballMatch> { it.involvesSaudiClub }
                 .thenBy { it.competitionCategory.priorityRank }
                 .thenBy { it.kickoffEpochSeconds }
         )
-        getMatchesWithChannels(sorted, channels, channelMappings)
+        getMatchesWithChannels(sorted, channels, channelMappings, programmes)
     }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
@@ -638,11 +649,10 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
 
     val continuousFixtures: StateFlow<List<MatchWithChannels>> = combine(
         continuousRawMatches,
-        allChannels,
-        mappings,
+        broadcastContextFlow,
         _searchQuery,
         _liveOnlyFilter
-    ) { matches, channels, channelMappings, query, liveOnly ->
+    ) { matches, (channels, channelMappings, programmes), query, liveOnly ->
         val trimmed = query.trim().lowercase()
         val filtered = matches.filter { m ->
             val livePass = !liveOnly || m.isLive
@@ -652,7 +662,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
                 m.competitionName.lowercase().contains(trimmed)
             livePass && queryPass
         }
-        getMatchesWithChannels(filtered, channels, channelMappings)
+        getMatchesWithChannels(filtered, channels, channelMappings, programmes)
     }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
@@ -678,6 +688,10 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
     init {
         LiveRefreshWorker.schedulePeriodicRefresh(application)
         viewModelScope.launch {
+            iptvRepository.syncImportedPriorityChannels(validateStreams = false)
+            iptvRepository.syncExtendedLiveChannels(validateStreams = false)
+        }
+        viewModelScope.launch {
             footballRepository.refreshFixturesForDate(MatchDateFilter.TODAY, forceRefresh = false)
             footballRepository.refreshLiveFixtures(forceRefresh = false)
             com.example.widget.BeyondAppWidgetProvider.requestUpdate(getApplication())
@@ -687,7 +701,8 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             kotlinx.coroutines.delay(900L)
             iptvRepository.ensurePublicIptvSourceIfNeeded(forceRestore = false)
-            epgRepository.refreshIfStale()
+            epgRepository.refreshForBackgroundMatching()
+            iptvRepository.validateSportsAndHighlightedSources(force = false, maxToProbe = 30)
             if (iptvRepository.isSupabaseHybridActive()) {
                 refreshRemoteDirectory(reset = true)
             }
@@ -1337,6 +1352,11 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
         _inspectedChannel.value = null
         val mirrorChannel = channel.copy(
             streamUrl = source.streamUrl,
+            audioStreamUrl = if (source.streamUrl == channel.streamUrl) {
+                source.audioStreamUrl ?: channel.audioStreamUrl
+            } else {
+                source.audioStreamUrl
+            },
             userAgent = source.userAgent ?: channel.userAgent,
             referer = source.referer ?: channel.referer,
             sourceRepo = source.sourceRepo
@@ -1423,9 +1443,9 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val report = epgRepository.syncNow()
                 _statusMessage.value = if (report.error != null) {
-                    "EPG sync: ${report.error}"
+                    "Broadcast matcher sync: ${report.error}"
                 } else {
-                    "Loaded ${report.programmeCount} TV guide programmes (${report.sourceUsed})"
+                    "Synced ${report.programmeCount} background broadcast listings"
                 }
             } finally {
                 _isProviderBusy.value = false
@@ -1441,7 +1461,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
                 footballRepository.refreshLiveFixtures(forceRefresh = true)
                 footballRepository.refreshUpcomingTwoMonths(forceRefresh = true)
                 iptvRepository.refreshAllEnabledProviders()
-                epgRepository.refreshIfStale()
+                epgRepository.refreshForBackgroundMatching()
                 if (iptvRepository.isSupabaseHybridActive()) {
                     refreshRemoteDirectory(reset = true)
                 }

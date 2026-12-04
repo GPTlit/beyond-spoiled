@@ -33,6 +33,7 @@ data class LiveChannelEntity(
     val originalName: String? = null,
     val logoUrl: String? = null,
     val streamUrl: String,
+    val audioStreamUrl: String? = null,
     val category: String = "General",
     val countryCode: String? = null,
     val countryName: String? = null,
@@ -196,6 +197,7 @@ data class ChannelSourceEntity(
     val canonicalChannelId: String,
     val channelName: String,
     val streamUrl: String,
+    val audioStreamUrl: String? = null,
     val sourceRepo: String,
     val sourceType: String, // HLS, DASH, TS, OFFICIAL_LINK, UNSUPPORTED
     val userAgent: String? = null,
