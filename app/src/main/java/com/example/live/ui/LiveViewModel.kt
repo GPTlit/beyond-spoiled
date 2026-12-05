@@ -287,6 +287,9 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
     val isLoadingUpcoming: StateFlow<Boolean> = footballRepository.isLoadingUpcoming
     val fixtureError: StateFlow<String?> = footballRepository.errorMessage
 
+    val isSupabaseConnected: Boolean
+        get() = iptvRepository.isSupabaseHybridActive()
+
     val totalChannelCount: StateFlow<Int> = combine(
         allChannels,
         iptvRepository.directoryStats,

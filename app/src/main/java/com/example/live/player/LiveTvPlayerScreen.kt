@@ -133,6 +133,8 @@ import com.example.live.data.database.ChannelSourceEntity
 import com.example.live.data.models.LiveChannel
 import com.example.live.data.models.LivePlaybackPreferences
 import com.example.performance.LocalAdaptiveRuntimeConfig
+import com.example.remote.BeyondRemoteCoordinator
+import com.example.remote.TvRemoteAction
 import com.example.ui.components.BeyondWaveLoader
 import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.SurfaceCard
@@ -578,6 +580,56 @@ fun LiveTvPlayerScreen(
         val curIdx = allChannels.indexOfFirst { it.id == channel.id }.takeIf { it >= 0 } ?: 0
         val nextIdx = (curIdx + delta + allChannels.size) % allChannels.size
         onSelectChannel(allChannels[nextIdx])
+    }
+
+    var remotePlaybackSpeed by remember { mutableStateOf(1.0f) }
+
+    LaunchedEffect(channel.name, isPlaying, remotePlaybackSpeed) {
+        val currentState = BeyondRemoteCoordinator.currentTvState.value
+        BeyondRemoteCoordinator.publishTvState(
+            context = context,
+            activeSection = currentState.activeSection,
+            activeSubTab = currentState.activeSubTab,
+            isSearchOpen = false,
+            searchQuery = currentState.searchQuery,
+            isPlayingVideo = true,
+            isVideoPaused = !isPlaying,
+            playbackSpeed = remotePlaybackSpeed,
+            mediaTitle = channel.name,
+            signedInAccountName = currentState.signedInAccountName
+        )
+    }
+
+    LaunchedEffect(Unit) {
+        BeyondRemoteCoordinator.tvActions.collect { action ->
+            if (isPlayerReleased.get()) return@collect
+            when (action) {
+                TvRemoteAction.MediaPlayPause -> {
+                    runCatching {
+                        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                    }
+                    showControls = true
+                }
+                is TvRemoteAction.MediaSetSpeed -> {
+                    val speed = action.speed.coerceIn(0.5f, 3.0f)
+                    remotePlaybackSpeed = speed
+                    runCatching { exoPlayer.setPlaybackSpeed(speed) }
+                }
+                is TvRemoteAction.MediaSeekDelta -> {
+                    runCatching {
+                        val pos = (exoPlayer.currentPosition + action.deltaMs).coerceAtLeast(0L)
+                        exoPlayer.seekTo(pos)
+                    }
+                }
+                is TvRemoteAction.TouchTap -> {
+                    showControls = !showControls
+                }
+                TvRemoteAction.NavigateBack -> {
+                    onBack()
+                }
+                else -> Unit
+            }
+        }
     }
 
     Box(

@@ -13,6 +13,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -20,9 +21,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -30,13 +35,23 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.download.RealDownloadManager
 import com.example.data.model.MediaItem
+import com.example.live.domain.models.LiveSectionTab
 import com.example.live.player.LiveTvPlayerScreen
 import com.example.live.ui.LiveViewModel
 import com.example.live.ui.components.ClubOverviewSheet
@@ -46,12 +61,18 @@ import com.example.live.ui.screens.LiveHubScreen
 import com.example.live.ui.screens.LiveSettingsScreen
 import com.example.live.ui.screens.MatchDetailScreen
 import com.example.performance.LocalAdaptiveRuntimeConfig
+import com.example.remote.BeyondRemoteCoordinator
+import com.example.remote.RemoteSection
+import com.example.remote.TvRemoteAction
+import com.example.remote.TvTouchpadInputBridge
+import com.example.remote.TvTouchpadInputBridge.Companion.findHostActivity
 import com.example.social.SocialUiState
 import com.example.ui.addons.AddonsScreen
 import com.example.ui.anime.AnimeMangaScreen
 import com.example.ui.anime.MangaChapterReaderOverlay
 import com.example.ui.anime.MangaDetailOverlay
 import com.example.ui.anime.MangaViewModel
+import com.example.ui.bluetooth.BluetoothAudioDialog
 import com.example.ui.details.MediaDetailScreen
 import com.example.ui.downloads.DownloadsScreen
 import com.example.ui.home.BeyondHomeScreen
@@ -62,8 +83,14 @@ import com.example.ui.navigation.BeyondTvNavigationRail
 import com.example.ui.navigation.Screen
 import com.example.ui.player.VideoPlayerScreen
 import com.example.ui.profile.ProfileScreen
+import com.example.ui.remote.RemoteQrScannerScreen
+import com.example.ui.remote.SmartRemoteScreen
+import com.example.ui.remote.TvPairingQrDialog
+import com.example.ui.remote.TvQrOverlayMode
+import com.example.ui.remote.TvRemoteCursorOverlay
 import com.example.ui.search.UniversalSearchScreen
 import com.example.ui.tv.isTvOrWideRailLayout
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private val PrimaryTabScreens = listOf(
@@ -83,6 +110,12 @@ data class WidgetMovieLaunchRequest(
     val nonce: Int
 )
 
+private enum class PhoneRemoteOverlayPhase {
+    NONE,
+    QR_SCANNER,
+    CONNECTED_REMOTE
+}
+
 @Composable
 fun BeyondApp(
     viewModel: HomeViewModel = viewModel(),
@@ -94,9 +127,16 @@ fun BeyondApp(
     widgetMovieLaunchRequest: WidgetMovieLaunchRequest? = null
 ) {
     val context = LocalContext.current
+    val hostActivity = remember(context) { context.findHostActivity() }
     val coroutineScope = rememberCoroutineScope()
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { PrimaryTabScreens.size })
     var isSearchOpen by remember { mutableStateOf(false) }
+    var tvSearchQuery by remember { mutableStateOf("") }
+    var phoneRemotePhase by remember { mutableStateOf(PhoneRemoteOverlayPhase.NONE) }
+    var tvQrOverlayMode by remember { mutableStateOf<TvQrOverlayMode?>(null) }
+    var isBluetoothAudioOpen by remember { mutableStateOf(false) }
+    val touchpadBridge = remember { TvTouchpadInputBridge() }
+    val tvCursorState by touchpadBridge.cursorState.collectAsState()
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -178,6 +218,7 @@ fun BeyondApp(
 
     val activeMangaChapterId by mangaViewModel.activeChapterId.collectAsState()
     val selectedMangaSummary by mangaViewModel.selectedSummary.collectAsState()
+    val activeMangaTab by mangaViewModel.selectedCatalogTab.collectAsState()
 
     val activeLiveChannel by liveViewModel.activeLiveChannel.collectAsState()
     val isLiveSettingsOpen by liveViewModel.isLiveSettingsOpen.collectAsState()
@@ -186,6 +227,239 @@ fun BeyondApp(
     val clubOverview by liveViewModel.clubOverview.collectAsState()
     val activePlayerProfile by liveViewModel.activePlayerProfile.collectAsState()
     val liveStatusMessage by liveViewModel.statusMessage.collectAsState()
+    val activeLiveTab by liveViewModel.selectedTab.collectAsState()
+
+    val osdFeedback by BeyondRemoteCoordinator.osdFeedback.collectAsState()
+    var visibleOsdText by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(osdFeedback?.nonce) {
+        val fb = osdFeedback ?: return@LaunchedEffect
+        visibleOsdText = fb.text
+        delay(1_600L)
+        if (BeyondRemoteCoordinator.osdFeedback.value?.nonce == fb.nonce) {
+            visibleOsdText = null
+        }
+    }
+
+    LaunchedEffect(tvCursorState.visible, tvCursorState.lastInteractionMs) {
+        if (tvCursorState.visible) {
+            delay(8_500L)
+            touchpadBridge.hideCursorIfIdle()
+        }
+    }
+
+    LaunchedEffect(runtimeConfig.isAndroidTv) {
+        BeyondRemoteCoordinator.ensureInitialized(context)
+        BeyondRemoteCoordinator.onTvUserSignedIn = { firebaseUser ->
+            viewModel.onUserAuthenticatedFromRemoteQr(firebaseUser)
+        }
+        if (runtimeConfig.isAndroidTv) {
+            BeyondRemoteCoordinator.ensureTvServerRunning(context)
+        }
+    }
+
+    val latestActivePlayerMedia by rememberUpdatedState(activePlayerMedia)
+    val latestActiveLiveChannel by rememberUpdatedState(activeLiveChannel)
+    val latestIsProfileOpen by rememberUpdatedState(isProfileOpen)
+    val latestIsAddonsOpen by rememberUpdatedState(isAddonsOpen)
+    val latestSelectedMedia by rememberUpdatedState(selectedMedia)
+    val latestActiveMangaChapterId by rememberUpdatedState(activeMangaChapterId)
+    val latestSelectedMangaSummary by rememberUpdatedState(selectedMangaSummary)
+    val latestIsLiveSettingsOpen by rememberUpdatedState(isLiveSettingsOpen)
+    val latestSelectedMatchDetail by rememberUpdatedState(selectedMatchDetail)
+    val latestCompetitionOverview by rememberUpdatedState(competitionOverview)
+    val latestClubOverview by rememberUpdatedState(clubOverview)
+
+    LaunchedEffect(Unit) {
+        BeyondRemoteCoordinator.tvActions.collect { action ->
+            val playingMedia = latestActivePlayerMedia != null || latestActiveLiveChannel != null
+            when (action) {
+                TvRemoteAction.NavigateHome -> {
+                    tvQrOverlayMode = null
+                    isSearchOpen = false
+                    liveViewModel.dismissLivePlayer()
+                    viewModel.dismissPlayer()
+                    viewModel.dismissProfile()
+                    viewModel.dismissAddons()
+                    viewModel.dismissDetail()
+                    mangaViewModel.dismissReader()
+                    mangaViewModel.dismissDetail()
+                    liveViewModel.dismissMatchDetail()
+                    liveViewModel.dismissCompetitionOverview()
+                    liveViewModel.dismissClubOverview()
+                    liveViewModel.dismissSettings()
+                    pagerState.scrollToPage(0)
+                }
+
+                is TvRemoteAction.NavigateSection -> {
+                    tvQrOverlayMode = null
+                    isSearchOpen = false
+                    liveViewModel.dismissLivePlayer()
+                    viewModel.dismissPlayer()
+                    if (action.section == RemoteSection.PROFILE) {
+                        viewModel.dismissAddons()
+                        viewModel.dismissDetail()
+                        viewModel.openProfile()
+                    } else {
+                        viewModel.dismissProfile()
+                        viewModel.dismissAddons()
+                        viewModel.dismissDetail()
+                        mangaViewModel.dismissReader()
+                        mangaViewModel.dismissDetail()
+                        liveViewModel.dismissMatchDetail()
+                        liveViewModel.dismissCompetitionOverview()
+                        liveViewModel.dismissClubOverview()
+                        liveViewModel.dismissSettings()
+                        val targetScreen = when (action.section) {
+                            RemoteSection.HOME -> Screen.Home
+                            RemoteSection.MOVIES -> Screen.Movies
+                            RemoteSection.LIVE -> Screen.Live
+                            RemoteSection.ANIME -> Screen.Anime
+                            RemoteSection.DOWNLOADS -> Screen.Downloads
+                            RemoteSection.PROFILE -> Screen.Home
+                        }
+                        val idx = PrimaryTabScreens.indexOf(targetScreen)
+                        if (idx >= 0) {
+                            pagerState.scrollToPage(idx)
+                        }
+                    }
+                }
+
+                is TvRemoteAction.SelectContextOption -> {
+                    when (action.section) {
+                        RemoteSection.ANIME -> {
+                            pagerState.scrollToPage(PrimaryTabScreens.indexOf(Screen.Anime))
+                            mangaViewModel.selectCatalogTab(if (action.optionId == "MANGA") 1 else 0)
+                        }
+                        RemoteSection.LIVE -> {
+                            pagerState.scrollToPage(PrimaryTabScreens.indexOf(Screen.Live))
+                            when (action.optionId) {
+                                "ALL_CHANNELS" -> liveViewModel.selectTab(LiveSectionTab.ALL_CHANNELS)
+                                "LIVE_MATCHES" -> {
+                                    liveViewModel.selectTab(LiveSectionTab.LIVE_MATCHES)
+                                    liveViewModel.applyChannelFilters(
+                                        category = "All",
+                                        region = "All Regions",
+                                        language = "All Languages",
+                                        liveOnly = true
+                                    )
+                                }
+                                else -> {
+                                    liveViewModel.selectTab(LiveSectionTab.LIVE_MATCHES)
+                                    liveViewModel.resetChannelFilters()
+                                }
+                            }
+                        }
+                        RemoteSection.HOME -> {
+                            pagerState.scrollToPage(0)
+                            isSearchOpen = action.optionId == "SEARCH"
+                        }
+                        RemoteSection.PROFILE -> {
+                            viewModel.openProfile()
+                            tvQrOverlayMode = if (action.optionId == "QR_SIGN_IN") {
+                                TvQrOverlayMode.SIGN_IN_WITH_PHONE
+                            } else {
+                                null
+                            }
+                        }
+                        else -> Unit
+                    }
+                }
+
+                is TvRemoteAction.UpdateSearchQuery -> {
+                    tvSearchQuery = action.query
+                    if (action.query.isNotBlank() || action.submit) {
+                        liveViewModel.dismissLivePlayer()
+                        viewModel.dismissPlayer()
+                        viewModel.dismissProfile()
+                        isSearchOpen = true
+                    }
+                }
+
+                TvRemoteAction.NavigateBack -> {
+                    if (!playingMedia) {
+                        when {
+                            tvQrOverlayMode != null -> tvQrOverlayMode = null
+                            latestActiveMangaChapterId != null -> mangaViewModel.dismissReader()
+                            latestSelectedMangaSummary != null -> mangaViewModel.dismissDetail()
+                            latestIsLiveSettingsOpen -> liveViewModel.dismissSettings()
+                            latestClubOverview != null -> liveViewModel.dismissClubOverview()
+                            latestCompetitionOverview != null -> liveViewModel.dismissCompetitionOverview()
+                            latestSelectedMatchDetail != null -> liveViewModel.dismissMatchDetail()
+                            latestIsAddonsOpen -> viewModel.dismissAddons()
+                            latestIsProfileOpen -> viewModel.dismissProfile()
+                            latestSelectedMedia != null -> viewModel.dismissDetail()
+                            isSearchOpen -> isSearchOpen = false
+                            pagerState.currentPage != 0 -> pagerState.scrollToPage(0)
+                        }
+                    }
+                }
+
+                is TvRemoteAction.TouchMove -> {
+                    touchpadBridge.onTouchMove(hostActivity, action.dx, action.dy)
+                }
+
+                is TvRemoteAction.TouchTap -> {
+                    touchpadBridge.onTouchTap(hostActivity)
+                }
+
+                is TvRemoteAction.TwoFingerScroll -> {
+                    touchpadBridge.onTwoFingerScroll(hostActivity, action.dx, action.dy, action.phase)
+                }
+
+                else -> Unit
+            }
+        }
+    }
+
+    // Sync current TV UI navigation state back to connected Phone remotes whenever non-video state changes
+    LaunchedEffect(
+        pagerState.currentPage,
+        isProfileOpen,
+        isSearchOpen,
+        tvSearchQuery,
+        activeMangaTab,
+        activeLiveTab,
+        activePlayerMedia,
+        activeLiveChannel,
+        tvQrOverlayMode,
+        currentUser?.displayName,
+        currentUser?.email
+    ) {
+        if (activePlayerMedia == null && activeLiveChannel == null) {
+            val section = when {
+                isProfileOpen -> RemoteSection.PROFILE
+                else -> when (PrimaryTabScreens.getOrElse(pagerState.currentPage) { Screen.Home }) {
+                    Screen.Home -> RemoteSection.HOME
+                    Screen.Movies -> RemoteSection.MOVIES
+                    Screen.Live -> RemoteSection.LIVE
+                    Screen.Anime -> RemoteSection.ANIME
+                    Screen.Downloads -> RemoteSection.DOWNLOADS
+                    else -> RemoteSection.HOME
+                }
+            }
+            val subTab = when (section) {
+                RemoteSection.ANIME -> if (activeMangaTab == 1) "MANGA" else "ANIME"
+                RemoteSection.LIVE -> activeLiveTab.name
+                RemoteSection.PROFILE -> if (tvQrOverlayMode == TvQrOverlayMode.SIGN_IN_WITH_PHONE) "QR_SIGN_IN" else "ACCOUNT"
+                RemoteSection.HOME -> if (isSearchOpen) "SEARCH" else "FOR_YOU"
+                else -> ""
+            }
+            val accountLabel = currentUser?.displayName?.takeIf { it.isNotBlank() } ?: currentUser?.email
+            BeyondRemoteCoordinator.publishTvState(
+                context = context,
+                activeSection = section,
+                activeSubTab = subTab,
+                isSearchOpen = isSearchOpen,
+                searchQuery = tvSearchQuery,
+                isPlayingVideo = false,
+                isVideoPaused = false,
+                playbackSpeed = 1.0f,
+                mediaTitle = "",
+                signedInAccountName = accountLabel
+            )
+        }
+    }
 
     LaunchedEffect(favoriteCompetitions, currentUser?.uid) {
         if (currentUser != null) {
@@ -209,84 +483,114 @@ fun BeyondApp(
         }
     }
 
-    val activePlayer = activePlayerProfile
-    if (activePlayer != null) {
-        val activePlayerPortrait by liveViewModel.activePlayerPortrait.collectAsState()
-        PlayerProfileDialog(
-            player = activePlayer,
-            resolvedPortrait = activePlayerPortrait,
-            onDismiss = { liveViewModel.dismissPlayerProfile() }
-        )
-    }
-
-    val hasFullPageOverlay = activePlayerMedia != null ||
-        activeLiveChannel != null ||
-        activeMangaChapterId != null ||
-        selectedMangaSummary != null ||
-        isLiveSettingsOpen ||
-        clubOverview != null ||
-        competitionOverview != null ||
-        selectedMatchDetail != null ||
-        activePlayerProfile != null ||
-        isAddonsOpen ||
-        isProfileOpen ||
-        selectedMedia != null
-
-    if (!hasFullPageOverlay && isSearchOpen) {
-        BackHandler { isSearchOpen = false }
-    } else if (!hasFullPageOverlay && pagerState.currentPage != 0) {
-        BackHandler {
-            coroutineScope.launch { pagerState.animateScrollToPage(0) }
-        }
-    }
-
-    val liveChannel = activeLiveChannel
-    if (liveChannel != null) {
-        val pickerChannels by liveViewModel.pickerChannels.collectAsState()
-        val livePlaybackPrefs by liveViewModel.playbackPreferences.collectAsState()
-        val alternateSources by liveViewModel.activeChannelAlternateSources.collectAsState()
-        LiveTvPlayerScreen(
-            channel = liveChannel,
-            allChannels = pickerChannels,
-            preferences = livePlaybackPrefs,
-            isInPipMode = isInPipMode,
-            alternateSources = alternateSources,
-            onReportSourceSuccess = { url -> liveViewModel.reportSourceSuccess(url) },
-            onReportSourceFailure = { ch, url, reason ->
-                liveViewModel.reportSourceFailure(ch, url, reason)
-            },
-            onSelectChannel = { next -> liveViewModel.playLiveChannel(next) },
-            onToggleFavorite = { ch -> liveViewModel.toggleFavorite(ch) },
-            onSearchChannels = { q -> liveViewModel.searchLiveChannels(q) },
-            onBack = { liveViewModel.dismissLivePlayer() }
-        )
-        return
-    }
-
-    val playerMedia = activePlayerMedia
-    if (playerMedia != null) {
-        val bookmarkedIds by viewModel.bookmarkedIds.collectAsState()
-        val activeEpisodes by viewModel.activeEpisodes.collectAsState()
-        val activeEpisodeIndex by viewModel.activeEpisodeIndex.collectAsState()
-        VideoPlayerScreen(
-            item = playerMedia,
-            isBookmarked = bookmarkedIds.contains(playerMedia.id),
-            hasPreviousEpisode = activeEpisodes.isNotEmpty() && activeEpisodeIndex > 0,
-            hasNextEpisode = activeEpisodes.isNotEmpty() && activeEpisodeIndex in 0 until (activeEpisodes.size - 1),
-            onPreviousEpisode = { viewModel.playPreviousEpisode() },
-            onNextEpisode = { viewModel.playNextEpisode() },
-            onToggleBookmark = { viewModel.toggleBookmark(it) },
-            onFetchStreams = { media -> viewModel.fetchStreams(media) },
-            onFetchSubtitles = { media -> viewModel.fetchSubtitles(media) },
-            onBack = { viewModel.dismissPlayer() },
-            onUpdateProgress = { pos, dur ->
-                viewModel.updateWatchProgress(playerMedia, pos, dur)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onSizeChanged { size ->
+                touchpadBridge.setViewportSize(size.width, size.height)
             }
-        )
-        return
-    }
+    ) {
+        val activeQrMode = tvQrOverlayMode
+        val activePlayer = activePlayerProfile
+        val liveChannel = activeLiveChannel
+        val playerMedia = activePlayerMedia
+        val club = clubOverview
+        val compOverview = competitionOverview
+        val matchDetail = selectedMatchDetail
+        val detailMedia = selectedMedia
+        val mangaSummary = selectedMangaSummary
 
-    if (isLiveSettingsOpen) {
+        val hasFullPageOverlay = activePlayerMedia != null ||
+            activeLiveChannel != null ||
+            activeMangaChapterId != null ||
+            selectedMangaSummary != null ||
+            isLiveSettingsOpen ||
+            clubOverview != null ||
+            competitionOverview != null ||
+            selectedMatchDetail != null ||
+            activePlayerProfile != null ||
+            isAddonsOpen ||
+            isProfileOpen ||
+            selectedMedia != null ||
+            isBluetoothAudioOpen
+
+        if (!hasFullPageOverlay && isSearchOpen) {
+            BackHandler { isSearchOpen = false }
+        } else if (!hasFullPageOverlay && pagerState.currentPage != 0) {
+            BackHandler {
+                coroutineScope.launch { pagerState.animateScrollToPage(0) }
+            }
+        }
+
+        // Phone Smart Remote flow: ALWAYS opens Camera QR Scanner first, then auto-transitions to SmartRemoteScreen
+        if (phoneRemotePhase == PhoneRemoteOverlayPhase.QR_SCANNER) {
+            RemoteQrScannerScreen(
+                currentUser = currentUser,
+                onConnectedToRemote = {
+                    phoneRemotePhase = PhoneRemoteOverlayPhase.CONNECTED_REMOTE
+                },
+                onSignInOnPhoneFirst = {
+                    phoneRemotePhase = PhoneRemoteOverlayPhase.NONE
+                    viewModel.openProfile()
+                },
+                onClose = {
+                    phoneRemotePhase = PhoneRemoteOverlayPhase.NONE
+                }
+            )
+        } else if (phoneRemotePhase == PhoneRemoteOverlayPhase.CONNECTED_REMOTE) {
+            SmartRemoteScreen(
+                onSwitchTvViaQr = {
+                    phoneRemotePhase = PhoneRemoteOverlayPhase.QR_SCANNER
+                },
+                onClose = {
+                    phoneRemotePhase = PhoneRemoteOverlayPhase.NONE
+                }
+            )
+        } else if (activeQrMode != null) {
+            TvPairingQrDialog(
+                initialMode = activeQrMode,
+                signedInUserEmail = currentUser?.email ?: currentUser?.displayName,
+                onDismiss = { tvQrOverlayMode = null }
+            )
+        } else if (liveChannel != null) {
+            val pickerChannels by liveViewModel.pickerChannels.collectAsState()
+            val livePlaybackPrefs by liveViewModel.playbackPreferences.collectAsState()
+            val alternateSources by liveViewModel.activeChannelAlternateSources.collectAsState()
+            LiveTvPlayerScreen(
+                channel = liveChannel,
+                allChannels = pickerChannels,
+                preferences = livePlaybackPrefs,
+                isInPipMode = isInPipMode,
+                alternateSources = alternateSources,
+                onReportSourceSuccess = { url -> liveViewModel.reportSourceSuccess(url) },
+                onReportSourceFailure = { ch, url, reason ->
+                    liveViewModel.reportSourceFailure(ch, url, reason)
+                },
+                onSelectChannel = { next -> liveViewModel.playLiveChannel(next) },
+                onToggleFavorite = { ch -> liveViewModel.toggleFavorite(ch) },
+                onSearchChannels = { q -> liveViewModel.searchLiveChannels(q) },
+                onBack = { liveViewModel.dismissLivePlayer() }
+            )
+        } else if (playerMedia != null) {
+            val bookmarkedIds by viewModel.bookmarkedIds.collectAsState()
+            val activeEpisodes by viewModel.activeEpisodes.collectAsState()
+            val activeEpisodeIndex by viewModel.activeEpisodeIndex.collectAsState()
+            VideoPlayerScreen(
+                item = playerMedia,
+                isBookmarked = bookmarkedIds.contains(playerMedia.id),
+                hasPreviousEpisode = activeEpisodes.isNotEmpty() && activeEpisodeIndex > 0,
+                hasNextEpisode = activeEpisodes.isNotEmpty() && activeEpisodeIndex in 0 until (activeEpisodes.size - 1),
+                onPreviousEpisode = { viewModel.playPreviousEpisode() },
+                onNextEpisode = { viewModel.playNextEpisode() },
+                onToggleBookmark = { viewModel.toggleBookmark(it) },
+                onFetchStreams = { media -> viewModel.fetchStreams(media) },
+                onFetchSubtitles = { media -> viewModel.fetchSubtitles(media) },
+                onBack = { viewModel.dismissPlayer() },
+                onUpdateProgress = { pos, dur ->
+                    viewModel.updateWatchProgress(playerMedia, pos, dur)
+                }
+            )
+        } else if (isLiveSettingsOpen) {
         val liveProviders by liveViewModel.providers.collectAsState()
         val pickerChannels by liveViewModel.pickerChannels.collectAsState()
         val liveMappings by liveViewModel.mappings.collectAsState()
@@ -304,6 +608,7 @@ fun BeyondApp(
             favoriteCompetitions = favoriteCompetitions,
             footballFreshnessInfo = footballFreshnessInfo,
             repoDiagnostics = repoDiagnostics,
+            isSupabaseConnected = liveViewModel.isSupabaseConnected,
             onToggleFavoriteCompetition = { liveViewModel.toggleFavoriteCompetition(it) },
             onSyncFootballDataNow = { liveViewModel.syncFootballDataNow() },
             onValidateStreamsNow = { liveViewModel.validateStreamsNow() },
@@ -332,11 +637,7 @@ fun BeyondApp(
             onRestorePublicIptv = { liveViewModel.restorePublicIptvSource() },
             onBack = { liveViewModel.dismissSettings() }
         )
-        return
-    }
-
-    val club = clubOverview
-    if (club != null) {
+        } else if (club != null) {
         val isLoadingClub by liveViewModel.isLoadingClub.collectAsState()
         ClubOverviewSheet(
             bundle = club,
@@ -349,11 +650,7 @@ fun BeyondApp(
             },
             onBack = { liveViewModel.dismissClubOverview() }
         )
-        return
-    }
-
-    val compOverview = competitionOverview
-    if (compOverview != null) {
+        } else if (compOverview != null) {
         val isLoadingCompetition by liveViewModel.isLoadingCompetition.collectAsState()
         CompetitionOverviewSheet(
             bundle = compOverview,
@@ -373,11 +670,7 @@ fun BeyondApp(
             },
             onBack = { liveViewModel.dismissCompetitionOverview() }
         )
-        return
-    }
-
-    val matchDetail = selectedMatchDetail
-    if (matchDetail != null) {
+        } else if (matchDetail != null) {
         val pickerChannels by liveViewModel.pickerChannels.collectAsState()
         val matchDetailBundle by liveViewModel.matchDetailBundle.collectAsState()
         val isLoadingMatchDetail by liveViewModel.isLoadingMatchDetail.collectAsState()
@@ -413,18 +706,12 @@ fun BeyondApp(
             },
             onSearchChannels = { q -> liveViewModel.searchLiveChannels(q) }
         )
-        return
-    }
-
-    if (isAddonsOpen) {
+        } else if (isAddonsOpen) {
         AddonsScreen(
             addonManager = viewModel.repository.addonManager,
             onBack = { viewModel.dismissAddons() }
         )
-        return
-    }
-
-    if (isProfileOpen) {
+        } else if (isProfileOpen) {
         val bookmarks by viewModel.bookmarks.collectAsState()
         val ownProfileState by viewModel.ownProfileState.collectAsState()
         val ownLibraryState by viewModel.ownLibraryState.collectAsState()
@@ -494,13 +781,15 @@ fun BeyondApp(
                 viewModel.playLocalMediaEntry(entry)
             },
             onRemoveLocalMedia = { id -> viewModel.removeLocalMediaEntry(id) },
-            onToggleFavoriteCompetition = { comp -> liveViewModel.toggleFavoriteCompetition(comp) }
+            onToggleFavoriteCompetition = { comp -> liveViewModel.toggleFavoriteCompetition(comp) },
+            onOpenTvRemote = if (!runtimeConfig.isAndroidTv) {
+                { phoneRemotePhase = PhoneRemoteOverlayPhase.QR_SCANNER }
+            } else null,
+            onOpenPairPhoneQr = { tvQrOverlayMode = TvQrOverlayMode.PAIR_REMOTE },
+            onOpenSignInQr = { tvQrOverlayMode = TvQrOverlayMode.SIGN_IN_WITH_PHONE },
+            onOpenBluetoothAudio = { isBluetoothAudioOpen = true }
         )
-        return
-    }
-
-    val detailMedia = selectedMedia
-    if (detailMedia != null) {
+        } else if (detailMedia != null) {
         val detailShelves by viewModel.detailShelves.collectAsState()
         val bookmarkedIds by viewModel.bookmarkedIds.collectAsState()
         val ownLibraryState by viewModel.ownLibraryState.collectAsState()
@@ -549,10 +838,7 @@ fun BeyondApp(
                 viewModel.saveRatingAndComment(media, rating, comment)
             }
         )
-        return
-    }
-
-    if (activeMangaChapterId != null) {
+        } else if (activeMangaChapterId != null) {
         val readerState by mangaViewModel.readerState.collectAsState()
         val readingMode by mangaViewModel.readingMode.collectAsState()
         MangaChapterReaderOverlay(
@@ -565,11 +851,7 @@ fun BeyondApp(
             onRetry = { mangaViewModel.retryActiveChapter() },
             onBack = { mangaViewModel.dismissReader() }
         )
-        return
-    }
-
-    val mangaSummary = selectedMangaSummary
-    if (mangaSummary != null) {
+        } else if (mangaSummary != null) {
         val mangaDetailState by mangaViewModel.detailState.collectAsState()
         val lastReadChapterId by mangaViewModel.lastReadChapterId.collectAsState()
         MangaDetailOverlay(
@@ -580,10 +862,8 @@ fun BeyondApp(
             onRetry = { mangaViewModel.retryMangaDetail() },
             onChapterClick = { ch -> mangaViewModel.openChapter(ch) }
         )
-        return
-    }
-
-    BoxWithConstraints(
+        } else {
+        BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
@@ -703,9 +983,12 @@ fun BeyondApp(
                         onSearchLiveChannels = { query -> liveViewModel.searchLiveChannels(query, limit = 30) },
                         onSearchPlayers = { query -> liveViewModel.searchPlayers(query) },
                         onPlayerClick = { playerResult -> liveViewModel.openPlayerProfileFromSearch(playerResult) },
+                        externalQuery = tvSearchQuery,
+                        onQueryChanged = { next -> tvSearchQuery = next },
                         modifier = Modifier.fillMaxSize()
                     )
                 }
+
             }
         }
 
@@ -714,7 +997,9 @@ fun BeyondApp(
                 BeyondTvNavigationRail(
                     currentRoute = currentRoute,
                     onNavigate = ::navigateToScreen,
-                    onOpenProfile = { viewModel.openProfile() }
+                    onOpenProfile = { viewModel.openProfile() },
+                    onOpenPairPhone = { tvQrOverlayMode = TvQrOverlayMode.PAIR_REMOTE },
+                    onOpenBluetoothAudio = { isBluetoothAudioOpen = true }
                 )
                 pagerContent(
                     Modifier
@@ -735,6 +1020,51 @@ fun BeyondApp(
                     pagerPosition = if (isSearchOpen) null else (pagerState.currentPage + pagerState.currentPageOffsetFraction)
                 )
             }
+        }
+        }
+        }
+
+        if (activePlayer != null) {
+            val activePlayerPortrait by liveViewModel.activePlayerPortrait.collectAsState()
+            PlayerProfileDialog(
+                player = activePlayer,
+                resolvedPortrait = activePlayerPortrait,
+                onDismiss = { liveViewModel.dismissPlayerProfile() }
+            )
+        }
+
+        if (isBluetoothAudioOpen) {
+            BluetoothAudioDialog(
+                onDismiss = { isBluetoothAudioOpen = false }
+            )
+        }
+
+        // Subtle monochrome OSD feedback pill visible across all screens and players
+        val rootOsdText = visibleOsdText
+        if (!rootOsdText.isNullOrBlank()) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(top = 12.dp, end = 16.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color(0xE6000000))
+                    .border(1.dp, Color(0xFF424242), RoundedCornerShape(999.dp))
+                    .padding(horizontal = 14.dp, vertical = 7.dp)
+                    .testTag("tv_remote_root_osd_pill")
+            ) {
+                Text(
+                    text = rootOsdText,
+                    color = Color.White,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        // Visible TV on-screen pointer cursor overlay driven by 1-finger touchpad moves
+        if (tvCursorState.visible && phoneRemotePhase == PhoneRemoteOverlayPhase.NONE && !isInPipMode) {
+            TvRemoteCursorOverlay(cursorState = tvCursorState)
         }
     }
 }

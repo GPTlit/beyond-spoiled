@@ -23,9 +23,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material3.HorizontalDivider
@@ -61,6 +65,8 @@ fun BeyondTvNavigationRail(
     currentRoute: String,
     onNavigate: (Screen) -> Unit,
     onOpenProfile: () -> Unit,
+    onOpenPairPhone: (() -> Unit)? = null,
+    onOpenBluetoothAudio: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
@@ -78,7 +84,8 @@ fun BeyondTvNavigationRail(
                 .fillMaxHeight()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(vertical = 20.dp, horizontal = 8.dp),
+                .verticalScroll(rememberScrollState())
+                .padding(vertical = 16.dp, horizontal = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
@@ -139,13 +146,36 @@ fun BeyondTvNavigationRail(
                 )
             }
 
-            TvRailVectorItem(
-                icon = Icons.Default.Person,
-                label = strings.profileTitle,
-                isSelected = false,
-                onClick = onOpenProfile,
-                testTag = "tv_nav_profile"
-            )
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (onOpenBluetoothAudio != null) {
+                    TvRailVectorItem(
+                        icon = Icons.Default.Headphones,
+                        label = "Audio",
+                        isSelected = false,
+                        onClick = onOpenBluetoothAudio,
+                        testTag = "tv_bluetooth_button"
+                    )
+                }
+                if (onOpenPairPhone != null) {
+                    TvRailVectorItem(
+                        icon = Icons.Default.QrCode2,
+                        label = "Pair",
+                        isSelected = false,
+                        onClick = onOpenPairPhone,
+                        testTag = "tv_pair_phone_button"
+                    )
+                }
+                TvRailVectorItem(
+                    icon = Icons.Default.Person,
+                    label = strings.profileTitle,
+                    isSelected = false,
+                    onClick = onOpenProfile,
+                    testTag = "tv_nav_profile"
+                )
+            }
         }
 
         VerticalDivider(

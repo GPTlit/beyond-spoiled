@@ -158,6 +158,65 @@ object LiveChannelDirectoryFilter {
         return matches.asSequence().take(searchLimit).map { it.second }.toList()
     }
 
+    fun countMatchingChannels(
+        allChannels: List<LiveChannel>,
+        selectedCategory: String,
+        searchQuery: String,
+        selectedRegion: String = "All Regions",
+        selectedLanguage: String = "All Languages"
+    ): Int {
+        if (allChannels.isEmpty()) return 0
+        val q = searchQuery.trim().lowercase(Locale.US)
+        val allowNonPlayableByDefault = selectedCategory.equals("Unavailable", ignoreCase = true) ||
+            selectedCategory.equals("Favorites", ignoreCase = true) ||
+            selectedCategory.equals("Recent", ignoreCase = true)
+
+        if (q.isEmpty()) {
+            if (selectedCategory.equals("Recent", ignoreCase = true)) {
+                return allChannels.count {
+                    it.lastWatchedAtMs > 0L && matchesRegion(it, selectedRegion) && matchesLanguage(it, selectedLanguage)
+                }
+            }
+            if (selectedCategory.equals("Favorites", ignoreCase = true)) {
+                return allChannels.count {
+                    it.isFavorite && matchesRegion(it, selectedRegion) && matchesLanguage(it, selectedLanguage)
+                }
+            }
+            var count = 0
+            for (ch in allChannels) {
+                if (!matchesCategory(ch, selectedCategory)) continue
+                if (!matchesRegion(ch, selectedRegion)) continue
+                if (!matchesLanguage(ch, selectedLanguage)) continue
+                if (!allowNonPlayableByDefault && ch.playbackStatus == ArabicSportsCatalog.STATUS_UNSUPPORTED) continue
+                count++
+            }
+            return count
+        }
+
+        val spacedQ = " $q"
+        var count = 0
+        for (ch in allChannels) {
+            if (!matchesCategory(ch, selectedCategory)) continue
+            if (!matchesRegion(ch, selectedRegion)) continue
+            if (!matchesLanguage(ch, selectedLanguage)) continue
+            if (!allowNonPlayableByDefault && ch.playbackStatus == ArabicSportsCatalog.STATUS_UNSUPPORTED) continue
+
+            val nameLower = ch.name.lowercase(Locale.US)
+            val origLower = ch.originalName?.lowercase(Locale.US).orEmpty()
+            val countryLower = ch.countryName?.lowercase(Locale.US).orEmpty()
+            val langLower = ch.languageName?.lowercase(Locale.US).orEmpty()
+
+            val matched = nameLower.contains(q) || origLower.contains(q) ||
+                nameLower.contains(spacedQ) || origLower.contains(spacedQ) ||
+                ch.category.lowercase(Locale.US).contains(q) ||
+                countryLower.contains(q) ||
+                langLower.contains(q) ||
+                ch.sourceRepo.lowercase(Locale.US).contains(q)
+            if (matched) count++
+        }
+        return count
+    }
+
     fun searchAllChannels(
         allChannels: List<LiveChannel>,
         query: String,
@@ -198,6 +257,9 @@ object LiveChannelDirectoryFilter {
         val extendedRank = ArabicSportsCatalog.extendedPriorityOrderRank(ch)
         if (extendedRank != Int.MAX_VALUE) {
             return -200 + extendedRank
+        }
+        if (com.example.live.data.api.ImportedPriorityChannelsProvider.isExtraAssetChannel(ch)) {
+            return -150
         }
         if (ch.isFavorite) return -100
         if (ch.lastWatchedAtMs > 0L) return -50

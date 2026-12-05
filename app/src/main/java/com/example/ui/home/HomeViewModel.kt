@@ -919,6 +919,18 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun onUserAuthenticatedFromRemoteQr(signedInUser: FirebaseUser) {
+        _currentUser.value = signedInUser
+        launchSafely {
+            socialRepository.ensureUserBootstrapped(
+                user = signedInUser,
+                favoriteCompetitions = emptySet(),
+                themeMode = themeMode.value,
+                appLanguage = appLanguage.value
+            )
+        }
+    }
+
     fun signOut() {
         viewModelScope.launch {
             googleAuthManager.signOut()

@@ -160,6 +160,50 @@ class GoogleAuthManager(
         }
     }
 
+    suspend fun acquireFreshGoogleIdToken(): String? {
+        val activityContext = context.findActivity() ?: context
+        val serverClientId = resolveWebClientId() ?: return null
+
+        // First try authorized account auto-select silently
+        val silentToken = runCatching {
+            val googleIdOption = GetGoogleIdOption.Builder()
+                .setFilterByAuthorizedAccounts(true)
+                .setServerClientId(serverClientId)
+                .setAutoSelectEnabled(true)
+                .build()
+            val request = GetCredentialRequest.Builder()
+                .addCredentialOption(googleIdOption)
+                .build()
+            val response = credentialManager.getCredential(activityContext, request)
+            val cred = response.credential
+            if (cred is CustomCredential &&
+                cred.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+            ) {
+                GoogleIdTokenCredential.createFrom(cred.data).idToken
+            } else {
+                null
+            }
+        }.getOrNull()
+        if (!silentToken.isNullOrBlank()) return silentToken
+
+        // Fallback to explicit Google account picker if user needs to confirm account
+        return runCatching {
+            val option = GetSignInWithGoogleOption.Builder(serverClientId).build()
+            val request = GetCredentialRequest.Builder()
+                .addCredentialOption(option)
+                .build()
+            val response = credentialManager.getCredential(activityContext, request)
+            val cred = response.credential
+            if (cred is CustomCredential &&
+                cred.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+            ) {
+                GoogleIdTokenCredential.createFrom(cred.data).idToken
+            } else {
+                null
+            }
+        }.getOrNull()
+    }
+
     suspend fun signOut() {
         withContext(NonCancellable) {
             try {

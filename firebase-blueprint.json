@@ -182,12 +182,45 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "LinkedTvDevice": {
+      "title": "LinkedTvDevice",
+      "description": "Authorized Android TV device linked to the signed-in user's Beyond account via QR sign-in approval.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the account owner."
+        },
+        "tvId": {
+          "type": "string",
+          "description": "Stable Beyond TV device identifier."
+        },
+        "tvName": {
+          "type": "string",
+          "description": "Human-readable TV device name."
+        },
+        "approvedViaQr": {
+          "type": "boolean",
+          "description": "True when authorized via single-use QR sign-in."
+        },
+        "lastApprovedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp written with FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["ownerId", "tvId", "tvName", "approvedViaQr", "lastApprovedAt"]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserPrivateAccount" },
       "description": "Private owner-only account settings and email isolation."
+    },
+    "/users/{userId}/linked_tvs/{deviceId}": {
+      "schema": { "$ref": "#/entities/LinkedTvDevice" },
+      "description": "Owner-only authorized Android TV devices linked via QR sign-in."
     },
     "/public_profiles/{userId}": {
       "schema": { "$ref": "#/entities/PublicProfile" },

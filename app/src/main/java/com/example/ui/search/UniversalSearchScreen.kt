@@ -66,9 +66,16 @@ fun UniversalSearchScreen(
     onSearchLiveChannels: (suspend (String) -> List<com.example.live.data.models.LiveChannel>)? = null,
     onSearchPlayers: (suspend (String) -> List<PlayerSearchResult>)? = null,
     onPlayerClick: ((PlayerSearchResult) -> Unit)? = null,
+    externalQuery: String? = null,
+    onQueryChanged: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    var query by remember(initialQuery) { mutableStateOf(initialQuery) }
+    var query by remember(initialQuery) { mutableStateOf(externalQuery ?: initialQuery) }
+    androidx.compose.runtime.LaunchedEffect(externalQuery) {
+        if (externalQuery != null && externalQuery != query) {
+            query = externalQuery
+        }
+    }
     var onlineResults by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var playerResults by remember { mutableStateOf<List<PlayerSearchResult>>(emptyList()) }
     var asyncChannelResults by remember { mutableStateOf<List<com.example.live.data.models.LiveChannel>>(emptyList()) }
@@ -207,7 +214,10 @@ fun UniversalSearchScreen(
         // Search Input
         OutlinedTextField(
             value = query,
-            onValueChange = { query = it },
+            onValueChange = {
+                query = it
+                onQueryChanged?.invoke(it)
+            },
             placeholder = {
                 Text(
                     "Movies, anime, live TV, footballers...",
@@ -223,7 +233,10 @@ fun UniversalSearchScreen(
             },
             trailingIcon = {
                 if (query.isNotEmpty()) {
-                    IconButton(onClick = { query = "" }) {
+                    IconButton(onClick = {
+                        query = ""
+                        onQueryChanged?.invoke("")
+                    }) {
                         Icon(
                             imageVector = Icons.Default.Close,
                             contentDescription = "Clear",

@@ -42,6 +42,7 @@ credentials = "1.5.0"
 googleid = "1.1.1"
 media3 = "1.4.1"
 workRuntime = "2.10.0"
+zxingCore = "3.5.3"
 
 
 [libraries]
@@ -106,6 +107,7 @@ libtorrent4j-android-arm64 = { group = "org.libtorrent4j", name = "libtorrent4j-
 libtorrent4j-android-arm = { group = "org.libtorrent4j", name = "libtorrent4j-android-arm", version = "2.1.0-39" }
 libtorrent4j-android-x8664 = { group = "org.libtorrent4j", name = "libtorrent4j-android-x86_64", version = "2.1.0-39" }
 libtorrent4j-android-x86 = { group = "org.libtorrent4j", name = "libtorrent4j-android-x86", version = "2.1.0-39" }
+zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxingCore" }
 
 
 [plugins]

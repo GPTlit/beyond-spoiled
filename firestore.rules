@@ -39,6 +39,14 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function isValidLinkedTvDevice(data, userId, deviceId) {
+      return data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId &&
+             data.tvId is string && data.tvId == deviceId && data.tvId.size() >= 1 && data.tvId.size() <= 128 &&
+             data.tvName is string && data.tvName.size() >= 1 && data.tvName.size() <= 80 &&
+             data.approvedViaQr is bool &&
+             data.lastApprovedAt is timestamp && data.lastApprovedAt <= request.time;
+    }
+
     function isValidPublicProfile(data) {
       return data.userId is string && data.userId == request.auth.uid && data.userId.size() <= 128 &&
              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
@@ -93,6 +101,29 @@ service cloud.firestore {
                        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'themeMode', 'appLanguage', 'updatedAt']);
 
       allow delete: if isValidId(userId) && isOwner(userId);
+
+      match /linked_tvs/{deviceId} {
+        allow get: if isValidId(userId) && isValidId(deviceId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && request.query.limit <= 30;
+
+        allow create: if isValidId(userId) &&
+                         isValidId(deviceId) &&
+                         isOwner(userId) &&
+                         incoming().keys().hasAll(['ownerId', 'tvId', 'tvName', 'approvedViaQr', 'lastApprovedAt']) &&
+                         incoming().keys().hasOnly(['ownerId', 'tvId', 'tvName', 'approvedViaQr', 'lastApprovedAt']) &&
+                         isValidLinkedTvDevice(incoming(), userId, deviceId);
+
+        allow update: if isValidId(userId) &&
+                         isValidId(deviceId) &&
+                         isOwner(userId) &&
+                         incoming().keys().hasAll(['ownerId', 'tvId', 'tvName', 'approvedViaQr', 'lastApprovedAt']) &&
+                         incoming().keys().hasOnly(['ownerId', 'tvId', 'tvName', 'approvedViaQr', 'lastApprovedAt']) &&
+                         incoming().ownerId == existing().ownerId &&
+                         incoming().tvId == existing().tvId &&
+                         isValidLinkedTvDevice(incoming(), userId, deviceId);
+
+        allow delete: if isValidId(userId) && isValidId(deviceId) && isOwner(userId);
+      }
     }
 
     // 2. Public Profiles (Searchable non-PII profile + library subcollection)

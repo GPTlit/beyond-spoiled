@@ -77,6 +77,7 @@ class IptvRepository(
     companion object {
         private const val DEPRECATED_GIST_PROVIDER_ID = "prov_featured_bein_gist"
         private const val MAX_LOCAL_PRIORITY_CHANNELS = 450
+        private const val LOCAL_CATALOG_VERSION = 2
     }
 
     private val _directoryStats = MutableStateFlow<SupabaseDirectoryStats?>(null)
@@ -332,13 +333,10 @@ class IptvRepository(
                 }
                 val res = publicIptvOrgProvider.fetchPublicChannels()
                 if (res.isSuccess) {
-                    val priorityOnly = ArabicSportsCatalog.filterForLocalPriorityCatalog(
-                        channels = res.getOrDefault(emptyList()),
-                        maxLocalChannels = MAX_LOCAL_PRIORITY_CHANNELS
-                    )
-                    saveParsedChannelsPreservingUserState(provider, priorityOnly, favoriteIds, historyMap)
-                    syncSourcesForChannels(GitHubIptvDiscoveryService.REPO_IPTV_ORG, priorityOnly)
-                    Result.success(priorityOnly.size)
+                    val allPublic = res.getOrDefault(emptyList())
+                    saveParsedChannelsPreservingUserState(provider, allPublic, favoriteIds, historyMap)
+                    syncSourcesForChannels(GitHubIptvDiscoveryService.REPO_IPTV_ORG, allPublic.take(1_500))
+                    Result.success(allPublic.size)
                 } else {
                     val msg = res.exceptionOrNull()?.message ?: "Public IPTV sync failed"
                     providerDao.upsertProvider(provider.copy(lastError = msg))
@@ -484,23 +482,20 @@ class IptvRepository(
 
         val existing = providerDao.getProvider(GitHubIptvDiscoveryService.ARABIC_SPORTS_PROVIDER_ID)
         val diagCount = diagnosticDao.getDiagnosticsSnapshot().size
+        val catalogVersion = credentialVault.getLocalCatalogVersion()
         val stale = existing == null ||
             diagCount < 6 ||
+            catalogVersion < LOCAL_CATALOG_VERSION ||
             (System.currentTimeMillis() - existing.lastRefreshedMs) > 6 * 60 * 60_000L
         if (!forceRefresh && existing != null && existing.channelCount > 0 && !stale) {
             return@withContext Result.success(existing.channelCount)
         }
 
         val bundle = githubDiscoveryService.discoverAll()
-        val boundedChannels = ArabicSportsCatalog.filterForLocalPriorityCatalog(
-            channels = bundle.liveChannels,
-            maxLocalChannels = MAX_LOCAL_PRIORITY_CHANNELS
-        )
-        val keptUrls = boundedChannels.mapTo(HashSet(boundedChannels.size)) { it.streamUrl }
-        val boundedSources = bundle.sources.filter { keptUrls.contains(it.streamUrl) }
+        val allDiscoveredChannels = bundle.liveChannels
 
         if (bundle.unifiedChannels.isNotEmpty()) {
-            bundle.unifiedChannels.take(MAX_LOCAL_PRIORITY_CHANNELS).chunked(250).forEach { chunk ->
+            bundle.unifiedChannels.chunked(250).forEach { chunk ->
                 unifiedChannelDao.upsertUnifiedChannels(chunk)
             }
         }
@@ -508,8 +503,8 @@ class IptvRepository(
             diagnosticDao.upsertDiagnostics(bundle.repoDiagnostics)
         }
         val existingSources = channelSourceDao.getAllSourcesSnapshot().associateBy { it.streamUrl }
-        if (boundedSources.isNotEmpty()) {
-            val merged = boundedSources.map { fresh ->
+        if (bundle.sources.isNotEmpty()) {
+            val merged = bundle.sources.map { fresh ->
                 val prev = existingSources[fresh.streamUrl]
                 if (prev != null) {
                     fresh.copy(
@@ -527,7 +522,7 @@ class IptvRepository(
             }
         }
 
-        val healthPreservedChannels = boundedChannels.map { ch ->
+        val healthPreservedChannels = allDiscoveredChannels.map { ch ->
             val prevSrc = existingSources[ch.streamUrl]
             if (prevSrc != null &&
                 prevSrc.validationStatus != StreamValidationService.STATUS_UNVERIFIED &&
@@ -551,6 +546,9 @@ class IptvRepository(
         val favoriteIds = channelDao.getFavoriteChannelsSnapshot().map { it.id }.toSet()
         val historyMap = channelDao.getWatchedHistorySnapshot().associate { it.id to it.lastWatchedAtMs }
         saveParsedChannelsPreservingUserState(providerEntity, healthPreservedChannels, favoriteIds, historyMap)
+        if (healthPreservedChannels.isNotEmpty()) {
+            credentialVault.setLocalCatalogVersion(LOCAL_CATALOG_VERSION)
+        }
         Result.success(healthPreservedChannels.size)
     }
 
@@ -684,8 +682,22 @@ class IptvRepository(
         if (supabaseClient.isConfigured()) {
             return@withContext syncSupabasePriorityChannels(forceRefresh = forceRestore)
         }
-        // Unconfigured fallback: keep only priority channels locally instead of pulling 25,000 rows onto the device
-        syncCuratedArabicAndSportsRepos(forceRefresh = forceRestore)
+        val curatedResult = syncCuratedArabicAndSportsRepos(forceRefresh = forceRestore)
+        if (forceRestore) {
+            val pubId = PublicIptvOrgProvider.PUBLIC_PROVIDER_ID
+            val existingPub = providerDao.getProvider(pubId) ?: LiveProviderEntity(
+                id = pubId,
+                name = PublicIptvOrgProvider.PUBLIC_PROVIDER_NAME,
+                type = ProviderType.PUBLIC_API.name,
+                url = "https://iptv-org.github.io/iptv/index.m3u",
+                isEnabled = true
+            ).also { providerDao.upsertProvider(it) }
+            if (existingPub.isEnabled) {
+                val pubRes = refreshProvider(pubId)
+                if (pubRes.isSuccess) return@withContext pubRes
+            }
+        }
+        curatedResult
     }
 
     suspend fun validateSportsAndHighlightedSources(

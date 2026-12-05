@@ -534,7 +534,7 @@ fun LiveHubScreen(
                     if (totalChannelCount > displayedChannels.size || searchQuery.isNotBlank()) {
                         item(key = "live_channels_scope_hint") {
                             val hintText = if (searchQuery.isBlank()) {
-                                "Featured ${displayedChannels.size} of $totalChannelCount channels · Long-press for info & mirrors"
+                                "Showing ${displayedChannels.size} of $totalChannelCount channels · Search finds all $totalChannelCount"
                             } else {
                                 "Showing ${displayedChannels.size} matches across $totalChannelCount channels"
                             }
@@ -552,7 +552,8 @@ fun LiveHubScreen(
                     }
                     items(
                         items = channelRows,
-                        key = { pair -> pair.joinToString("_") { it.id } }
+                        key = { pair -> pair.joinToString("_") { it.id } },
+                        contentType = { "channel_row" }
                     ) { pair ->
                         Row(
                             modifier = Modifier

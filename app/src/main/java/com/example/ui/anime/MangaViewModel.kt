@@ -58,6 +58,9 @@ class MangaViewModel @JvmOverloads constructor(
     private val _totalPages = MutableStateFlow(1)
     val totalPages: StateFlow<Int> = _totalPages.asStateFlow()
 
+    private val _selectedCatalogTab = MutableStateFlow(0)
+    val selectedCatalogTab: StateFlow<Int> = _selectedCatalogTab.asStateFlow()
+
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
@@ -93,6 +96,10 @@ class MangaViewModel @JvmOverloads constructor(
     private var listJob: Job? = null
     private var detailJob: Job? = null
     private var readerJob: Job? = null
+
+    fun selectCatalogTab(tabIndex: Int) {
+        _selectedCatalogTab.value = tabIndex.coerceIn(0, 1)
+    }
 
     fun ensureCatalogLoaded() {
         if (_mangaList.value.isEmpty() && !_isLoadingList.value) {

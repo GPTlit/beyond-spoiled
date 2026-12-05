@@ -119,6 +119,7 @@ fun LiveSettingsScreen(
     favoriteCompetitions: Set<CompetitionCategory> = emptySet(),
     onToggleFavoriteCompetition: (CompetitionCategory) -> Unit = {},
     repoDiagnostics: List<com.example.live.data.models.RepoSyncDiagnostic> = emptyList(),
+    isSupabaseConnected: Boolean = false,
     onSearchChannels: (suspend (String) -> List<LiveChannel>)? = null,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
@@ -308,6 +309,44 @@ fun LiveSettingsScreen(
                     onClick = onSyncFootballDataNow,
                     testTag = "settings_football_source_card"
                 )
+                Spacer(modifier = Modifier.height(10.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(SurfaceCard)
+                        .padding(14.dp)
+                        .testTag("settings_supabase_status_card"),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Cloud Directory (Supabase)",
+                            color = TextPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (isSupabaseConnected) "CONNECTED" else "NOT SET",
+                            color = if (isSupabaseConnected) Color(0xFF4ADE80) else Color(0xFFB4B4BC),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Text(
+                        text = if (isSupabaseConnected) {
+                            "Hybrid cloud channel directory & cached match snapshots are active."
+                        } else {
+                            "Supabase integration is ready in code, but SUPABASE_URL and SUPABASE_ANON_KEY are not configured in this workspace's Secrets. Local channels and fixtures work directly without it."
+                        },
+                        color = TextSecondary,
+                        fontSize = 12.sp
+                    )
+                }
             }
 
             // Section 2: Add IPTV Sources, Matching & Stream Health

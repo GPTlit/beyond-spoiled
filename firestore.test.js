@@ -220,3 +220,43 @@ test("Public library items validate ratings, comments, immutables, and discovera
     aliceDb.collection("public_profiles").doc(ALICE_UID).collection("library").get()
   );
 });
+
+test("Linked TV devices subcollection enforces owner-only access and schema validation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = new Date(Date.now() - 1000);
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("linked_tvs").doc("tv_living_room_1").set({
+      ownerId: ALICE_UID,
+      tvId: "tv_living_room_1",
+      tvName: "Living Room Android TV",
+      approvedViaQr: true,
+      lastApprovedAt: now,
+    })
+  );
+
+  // Another user cannot read or tamper with Alice's linked TVs
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("linked_tvs").doc("tv_living_room_1").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("linked_tvs").doc("tv_living_room_1").delete()
+  );
+
+  // Oversized / ghost fields fail
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("linked_tvs").doc("tv_living_room_1").update({
+      ownerId: ALICE_UID,
+      tvId: "tv_living_room_1",
+      tvName: "Living Room TV",
+      approvedViaQr: true,
+      lastApprovedAt: new Date(Date.now() - 500),
+      extraSecret: "nope",
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("linked_tvs").limit(10).get()
+  );
+});

@@ -135,6 +135,9 @@ import com.example.data.torrent.LocalTorrentStreamEngine
 import com.example.data.torrent.TorrentStreamStatus
 import com.example.performance.DevicePerformanceMonitor
 import com.example.performance.LocalAdaptiveRuntimeConfig
+import com.example.remote.BeyondRemoteCoordinator
+import com.example.remote.RemoteSection
+import com.example.remote.TvRemoteAction
 import com.example.ui.components.BeyondWaveLoader
 import com.example.ui.tv.tvFocusable
 import kotlinx.coroutines.delay
@@ -864,6 +867,60 @@ fun VideoPlayerScreen(
     LaunchedEffect(controlsVisible, isLocked, activeMenu) {
         if (!controlsVisible && !isLocked && activeMenu == PlayerMenuType.NONE) {
             runCatching { rootFocusRequester.requestFocus() }
+        }
+    }
+
+    LaunchedEffect(isPlaying, playbackSpeed, canonicalTitle) {
+        val currentState = BeyondRemoteCoordinator.currentTvState.value
+        BeyondRemoteCoordinator.publishTvState(
+            context = context,
+            activeSection = currentState.activeSection,
+            activeSubTab = currentState.activeSubTab,
+            isSearchOpen = false,
+            searchQuery = currentState.searchQuery,
+            isPlayingVideo = true,
+            isVideoPaused = !isPlaying,
+            playbackSpeed = playbackSpeed,
+            mediaTitle = canonicalTitle,
+            signedInAccountName = currentState.signedInAccountName
+        )
+    }
+
+    LaunchedEffect(exoPlayer) {
+        BeyondRemoteCoordinator.tvActions.collect { action ->
+            if (isPlayerReleasedRef.get()) return@collect
+            when (action) {
+                TvRemoteAction.MediaPlayPause -> {
+                    runCatching {
+                        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                    }
+                    controlsVisible = true
+                }
+                is TvRemoteAction.MediaSeekDelta -> {
+                    seekByDelta(action.deltaMs)
+                    val deltaSec = (action.deltaMs / 1000L).toInt()
+                    val isForward = action.deltaMs >= 0L
+                    doubleTapDeltaSec = if (doubleTapFeedbackSideRight == isForward) {
+                        doubleTapDeltaSec + deltaSec
+                    } else {
+                        deltaSec
+                    }
+                    doubleTapFeedbackSideRight = isForward
+                    doubleTapNonce++
+                }
+                is TvRemoteAction.MediaSetSpeed -> {
+                    val speed = action.speed.coerceIn(0.5f, 3.0f)
+                    playbackSpeed = speed
+                    runCatching { exoPlayer.setPlaybackSpeed(speed) }
+                }
+                is TvRemoteAction.TouchTap -> {
+                    controlsVisible = !controlsVisible
+                }
+                TvRemoteAction.NavigateBack -> {
+                    onBack()
+                }
+                else -> Unit
+            }
         }
     }
 

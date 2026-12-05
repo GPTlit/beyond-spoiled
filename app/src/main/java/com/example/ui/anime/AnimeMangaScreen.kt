@@ -94,7 +94,7 @@ fun AnimeMangaScreen(
     modifier: Modifier = Modifier,
     mangaViewModel: MangaViewModel = viewModel()
 ) {
-    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    val selectedTab by mangaViewModel.selectedCatalogTab.collectAsState()
     val colorScheme = MaterialTheme.colorScheme
     val runtimeConfig = LocalAdaptiveRuntimeConfig.current
     val sidePadding = if (runtimeConfig.isAndroidTv) 28.dp else 16.dp
@@ -143,7 +143,7 @@ fun AnimeMangaScreen(
                         .clip(RoundedCornerShape(9.dp))
                         .background(if (isSelected) colorScheme.primary else Color.Transparent)
                         .tvFocusable(shape = RoundedCornerShape(9.dp))
-                        .clickable { selectedTab = idx }
+                        .clickable { mangaViewModel.selectCatalogTab(idx) }
                         .padding(vertical = 10.dp)
                         .testTag(if (idx == 0) "anime_catalog_tab" else "manga_tab"),
                     contentAlignment = Alignment.Center

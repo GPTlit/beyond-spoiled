@@ -47,11 +47,14 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Gavel
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PersonSearch
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PrivacyTip
+import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.SettingsRemote
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material.icons.filled.Widgets
@@ -154,7 +157,11 @@ fun ProfileScreen(
     onImportLocalMedia: (List<Uri>) -> Unit = {},
     onPlayLocalMedia: (LocalMediaEntry) -> Unit = {},
     onRemoveLocalMedia: (String) -> Unit = {},
-    onToggleFavoriteCompetition: (CompetitionCategory) -> Unit = {}
+    onToggleFavoriteCompetition: (CompetitionCategory) -> Unit = {},
+    onOpenTvRemote: (() -> Unit)? = null,
+    onOpenPairPhoneQr: (() -> Unit)? = null,
+    onOpenSignInQr: (() -> Unit)? = null,
+    onOpenBluetoothAudio: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val strings = LocalAppStrings.current
@@ -380,6 +387,76 @@ fun ProfileScreen(
                                 text = strings.signInWithGoogle,
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 14.5.sp
+                            )
+                        }
+
+                        if (onOpenSignInQr != null) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            OutlinedButton(
+                                onClick = onOpenSignInQr,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("tv_auth_qr_button")
+                            ) {
+                                Icon(Icons.Default.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Sign in with Phone QR",
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 14.sp
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 1b. TV Remote (Phone) & AirPods / Bluetooth Audio (TV & Mobile)
+            if (onOpenTvRemote != null || onOpenBluetoothAudio != null || onOpenPairPhoneQr != null) {
+                item(key = "profile_tv_remote_and_audio") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(colorScheme.surface)
+                            .border(1.dp, colorScheme.outlineVariant, RoundedCornerShape(16.dp))
+                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                    ) {
+                        SectionLabel(text = "TV REMOTE & BLUETOOTH AUDIO")
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        if (onOpenTvRemote != null) {
+                            ProfileActionRow(
+                                icon = Icons.Default.SettingsRemote,
+                                title = "TV Remote",
+                                subtitle = "Scan TV QR code to control Beyond TV with cursor & 2-finger scroll",
+                                onClick = {
+                                    onBack()
+                                    onOpenTvRemote()
+                                },
+                                modifier = Modifier.testTag("profile_tv_remote_button")
+                            )
+                        }
+
+                        if (onOpenBluetoothAudio != null) {
+                            ProfileActionRow(
+                                icon = Icons.Default.Headphones,
+                                title = "AirPods & Bluetooth Audio",
+                                subtitle = "Scan, pair & connect AirPods or Bluetooth headphones to this TV",
+                                onClick = onOpenBluetoothAudio,
+                                modifier = Modifier.testTag("profile_bluetooth_audio_button")
+                            )
+                        }
+
+                        if (onOpenPairPhoneQr != null) {
+                            ProfileActionRow(
+                                icon = Icons.Default.QrCode2,
+                                title = "Pair Phone Remote (QR)",
+                                subtitle = "Show pairing QR code & manage authorized phones",
+                                onClick = onOpenPairPhoneQr,
+                                modifier = Modifier.testTag("profile_pair_phone_button")
                             )
                         }
                     }

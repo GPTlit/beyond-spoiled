@@ -666,18 +666,23 @@ object MatchChannelMatcher {
         searchTarget: String
     ): Int {
         val isBein = searchTarget.contains("bein") || searchTarget.contains("بي ان") || searchTarget.contains("بي إن")
+        val isBeinNews = isBein && (searchTarget.contains("news") || searchTarget.contains("اخبار") || searchTarget.contains("إخبار"))
+        val isBeinMax = isBein && searchTarget.contains("max")
         val isThmanyah = searchTarget.contains("thmanyah") || searchTarget.contains("thamanya") || searchTarget.contains("ثمانية") || searchTarget.contains("ثمانيه")
         val isSsc = searchTarget.contains("ssc") || searchTarget.contains("ksa sport") || searchTarget.contains("riyadiya")
         val isSuperSport = searchTarget.contains("supersport") || searchTarget.contains("super sport")
         val isEspnAfrica = searchTarget.contains("espn") && searchTarget.contains("africa")
+        val isMajorBeinComp = category == CompetitionCategory.PREMIER_LEAGUE ||
+            category == CompetitionCategory.LA_LIGA ||
+            category == CompetitionCategory.CHAMPIONS_LEAGUE ||
+            category == CompetitionCategory.EUROPA_LEAGUE
 
         return when {
             category == CompetitionCategory.SAUDI_PRO_LEAGUE && isThmanyah -> 85
             category == CompetitionCategory.SAUDI_PRO_LEAGUE && isSsc -> 75
-            (category == CompetitionCategory.PREMIER_LEAGUE ||
-                category == CompetitionCategory.LA_LIGA ||
-                category == CompetitionCategory.CHAMPIONS_LEAGUE ||
-                category == CompetitionCategory.EUROPA_LEAGUE) && isBein -> 85
+            isMajorBeinComp && isBein && !isBeinNews && !isBeinMax -> 95
+            isMajorBeinComp && isBeinMax -> 80
+            isMajorBeinComp && isBeinNews -> 30
             isAfricanCompetition && isSuperSport -> 95
             isAfricanCompetition && isEspnAfrica -> 90
             else -> 0

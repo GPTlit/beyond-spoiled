@@ -28,6 +28,10 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 import java.util.zip.GZIPOutputStream
 
 @RunWith(RobolectricTestRunner::class)
@@ -234,16 +238,23 @@ class MultiRepoIptvIntegrationTest {
             </MPD>
         """.trimIndent()
 
+        val nowMs = System.currentTimeMillis()
+        val utcFmt = SimpleDateFormat("yyyyMMddHHmmss '+0000'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+        val startStr = utcFmt.format(Date(nowMs - 30 * 60_000L))
+        val stopStr = utcFmt.format(Date(nowMs + 90 * 60_000L))
+
         val epgXml = """
             <?xml version="1.0" encoding="UTF-8"?>
             <tv>
               <channel id="beINSPORTS1.qa"><display-name>beIN SPORTS 1</display-name></channel>
               <channel id="GenericSport1"><display-name>Sport Channel 1</display-name></channel>
-              <programme start="20261202180000 +0000" stop="20261202200000 +0000" channel="beINSPORTS1.qa">
+              <programme start="$startStr" stop="$stopStr" channel="beINSPORTS1.qa">
                 <title>Champions League: Arsenal vs Bayern</title>
                 <desc>UEFA Champions League live coverage</desc>
               </programme>
-              <programme start="20261202180000 +0000" stop="20261202200000 +0000" channel="GenericSport1">
+              <programme start="$startStr" stop="$stopStr" channel="GenericSport1">
                 <title>Daily Fitness Show</title>
                 <desc>Studio talk</desc>
               </programme>
@@ -301,7 +312,6 @@ class MultiRepoIptvIntegrationTest {
             assertEquals(2, report.programmeCount)
             assertEquals("Local Gzip EPG", report.sourceUsed)
 
-            val nowMs = XmltvEpgParser.parseXmltvTimestamp("20261202183000 +0000")
             val bein = LiveChannel(
                 id = "c_bein",
                 providerId = "p",

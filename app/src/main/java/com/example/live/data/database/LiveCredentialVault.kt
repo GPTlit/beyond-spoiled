@@ -8,6 +8,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -88,6 +89,7 @@ class LiveCredentialVault(private val context: Context) {
         private val KEY_PUBLIC_IPTV_DISMISSED = booleanPreferencesKey("public_iptv_dismissed")
         private val KEY_LAST_EPG_SYNC_MS = longPreferencesKey("last_epg_sync_ms")
         private val KEY_FAVORITE_COMPETITIONS = stringPreferencesKey("favorite_competitions_csv")
+        private val KEY_LOCAL_CATALOG_VERSION = intPreferencesKey("local_catalog_sync_version")
 
         private fun xtreamCredKey(providerId: String) = stringPreferencesKey("enc_xtream_$providerId")
         private fun headerSecretKey(providerId: String) = stringPreferencesKey("enc_headers_$providerId")
@@ -297,6 +299,16 @@ class LiveCredentialVault(private val context: Context) {
     suspend fun setLastEpgSyncMs(timestampMs: Long) {
         context.liveVaultDataStore.edit { prefs ->
             prefs[KEY_LAST_EPG_SYNC_MS] = timestampMs
+        }
+    }
+
+    suspend fun getLocalCatalogVersion(): Int {
+        return context.liveVaultDataStore.data.first()[KEY_LOCAL_CATALOG_VERSION] ?: 0
+    }
+
+    suspend fun setLocalCatalogVersion(version: Int) {
+        context.liveVaultDataStore.edit { prefs ->
+            prefs[KEY_LOCAL_CATALOG_VERSION] = version
         }
     }
 

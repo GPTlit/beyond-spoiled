@@ -56,6 +56,10 @@ import org.robolectric.annotation.Config
 import java.io.ByteArrayInputStream
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w411dp-h891dp")
@@ -153,6 +157,18 @@ class PriorityChannelsEpgMatchingTest {
 
     @Test
     fun `xmltv parser merges multiple feeds handles aliases and preserves cache when feeds fail`() = runBlocking {
+        val nowMs = System.currentTimeMillis()
+        val plus3Fmt = SimpleDateFormat("yyyyMMddHHmmss '+0300'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("GMT+03:00")
+        }
+        val zFmt = SimpleDateFormat("yyyyMMddHHmmss'Z'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+        val feed1Start = plus3Fmt.format(Date(nowMs + 30 * 60_000L))
+        val feed1Stop = plus3Fmt.format(Date(nowMs + 150 * 60_000L))
+        val feed2Start = zFmt.format(Date(nowMs + 60 * 60_000L))
+        val feed2Stop = zFmt.format(Date(nowMs + 180 * 60_000L))
+
         val feed1Xml = """
             <?xml version="1.0" encoding="UTF-8"?>
             <tv>
@@ -160,7 +176,7 @@ class PriorityChannelsEpgMatchingTest {
                 <display-name>beIN SPORTS 1 HD</display-name>
                 <display-name>beIN Sports 1</display-name>
               </channel>
-              <programme start="20261203194500 +0300" stop="20261203220000 +0300" channel="bein1.qa">
+              <programme start="$feed1Start" stop="$feed1Stop" channel="bein1.qa">
                 <title>ريال مدريد ضد برشلونة</title>
                 <sub-title>الدوري الإسباني</sub-title>
                 <category>Sports</category>
@@ -174,7 +190,7 @@ class PriorityChannelsEpgMatchingTest {
                 <display-name>Thamanya 1</display-name>
                 <display-name>ثمانية 1</display-name>
               </channel>
-              <programme start="20261203170000Z" stop="20261203190000Z" channel="thmanyah1.sa">
+              <programme start="$feed2Start" stop="$feed2Stop" channel="thmanyah1.sa">
                 <title>Real Madrid vs Barcelona (Replay)</title>
               </programme>
             </tv>

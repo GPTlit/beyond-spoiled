@@ -202,6 +202,9 @@ object ImportedPriorityChannelsProvider {
     private val specByCanonicalId: Map<String, ImportedPriorityChannelSpec> =
         prioritySpecs.associateBy { it.canonicalId }
 
+    private val prioritySpecIds: Set<String> =
+        prioritySpecs.map { it.id }.toSet()
+
     fun loadChannels(context: Context? = null): List<LiveChannel> {
         val parsedFromAsset = if (context != null) {
             runCatching {
@@ -212,9 +215,24 @@ object ImportedPriorityChannelsProvider {
         } else {
             emptyList()
         }
+        return buildChannelsFromParsed(parsedFromAsset)
+    }
 
-        val parsedByUrl = parsedFromAsset.associateBy { it.streamUrl }
-        return prioritySpecs.map { spec ->
+    internal fun loadChannelsFromStream(stream: java.io.InputStream?): List<LiveChannel> {
+        val parsed = if (stream != null) {
+            runCatching {
+                stream.use { M3uParser.parse(it, PROVIDER_ID, sourceRepo = SOURCE_REPO) }
+            }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+        return buildChannelsFromParsed(parsed)
+    }
+
+    private fun buildChannelsFromParsed(parsedFromAsset: List<LiveChannel>): List<LiveChannel> {
+
+        val parsedByUrl = parsedFromAsset.associateBy { it.streamUrl.trim() }
+        val coreChannels = prioritySpecs.map { spec ->
             val parsed = parsedByUrl[spec.streamUrl]
             val (_, initialStatus) = ArabicSportsCatalog.classifyStreamUrl(spec.streamUrl)
             LiveChannel(
@@ -238,11 +256,49 @@ object ImportedPriorityChannelsProvider {
                 isFootball = true
             )
         }
+
+        // Preserve any extra/custom channels the user adds to assets/beyond-discovered-channels.m3u
+        val seenUrls = prioritySpecs.mapTo(HashSet(parsedFromAsset.size + prioritySpecs.size)) { it.streamUrl.trim() }
+        val extraChannels = parsedFromAsset.mapNotNull { parsed ->
+            val cleanUrl = parsed.streamUrl.trim()
+            if (cleanUrl.isBlank() || !seenUrls.add(cleanUrl)) return@mapNotNull null
+            val (streamFormat, initialStatus) = ArabicSportsCatalog.classifyStreamUrl(cleanUrl)
+            val inferredCategory = ArabicSportsCatalog.inferChannelCategory(
+                name = parsed.name,
+                rawCategory = parsed.category,
+                isSports = parsed.isSports,
+                isFootball = parsed.isFootball
+            )
+            parsed.copy(
+                id = stableAssetChannelId(cleanUrl),
+                providerId = PROVIDER_ID,
+                streamUrl = cleanUrl,
+                category = inferredCategory,
+                countryName = parsed.countryName ?: ArabicSportsCatalog.countryDisplayName(parsed.countryCode),
+                languageName = parsed.languageName ?: ArabicSportsCatalog.languageDisplayName(parsed.languageCode),
+                streamFormat = streamFormat,
+                sourceRepo = SOURCE_REPO,
+                playbackStatus = initialStatus
+            )
+        }
+
+        return coreChannels + extraChannels
+    }
+
+    private fun stableAssetChannelId(streamUrl: String): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(streamUrl.toByteArray(Charsets.UTF_8))
+        val hex = digest.take(8).joinToString("") { "%02x".format(it) }
+        return "ch_asset_$hex"
+    }
+
+    fun isExtraAssetChannel(channel: LiveChannel): Boolean {
+        return channel.providerId == PROVIDER_ID && channel.id.startsWith("ch_asset_")
     }
 
     fun rankFor(channel: LiveChannel): Int {
         specByStreamUrl[channel.streamUrl]?.let { return it.rank }
-        if (channel.providerId == PROVIDER_ID) {
+        if (channel.providerId == PROVIDER_ID && channel.id in prioritySpecIds) {
             val key = ArabicSportsCatalog.normalizeChannelKey(channel.name, channel.tvgId)
             specByCanonicalId[key]?.let { return it.rank }
         }
@@ -250,7 +306,7 @@ object ImportedPriorityChannelsProvider {
     }
 
     fun isImportedPriorityChannel(channel: LiveChannel): Boolean {
-        return channel.providerId == PROVIDER_ID || specByStreamUrl.containsKey(channel.streamUrl)
+        return channel.id in prioritySpecIds || specByStreamUrl.containsKey(channel.streamUrl)
     }
 
     fun isKnownPriorityUrl(url: String): Boolean {
@@ -259,7 +315,7 @@ object ImportedPriorityChannelsProvider {
 
     fun canonicalRankIfMatchesImportedNameOrUrl(channel: LiveChannel): Int {
         specByStreamUrl[channel.streamUrl]?.let { return it.rank }
-        if (channel.providerId == PROVIDER_ID) {
+        if (channel.providerId == PROVIDER_ID && channel.id in prioritySpecIds) {
             val key = ArabicSportsCatalog.normalizeChannelKey(channel.name, channel.tvgId)
             specByCanonicalId[key]?.let { return it.rank }
         }
