@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.live.data.api.ArabicSportsCatalog
 import com.example.live.data.api.LivescoreFootballProvider
 import com.example.live.data.api.SupabaseRestClient
+import com.example.live.data.database.EpgProgrammeEntity
 import com.example.live.data.database.LiveCredentialVault
 import com.example.live.data.database.LiveDatabase
 import com.example.live.data.database.SupabaseConfig
@@ -177,7 +178,25 @@ class SupabaseHybridArchitectureTest {
             status = MatchStatus.LIVE,
             statusShort = "LIVE"
         )
-        val eplMatched = MatchChannelMatcher.matchChannelsForFixture(eplMatch, allChannels, emptyList())
+        val eplEpg = listOf(
+            EpgProgrammeEntity(
+                id = "epg_epl_bein1",
+                channelEpgId = "beINSPORTS1.qa",
+                channelDisplayName = "beIN SPORTS 1 HD",
+                title = "Premier League: Arsenal vs Liverpool",
+                category = "Sports",
+                startEpochMs = eplMatch.kickoffEpochSeconds * 1000L,
+                endEpochMs = (eplMatch.kickoffEpochSeconds + 7200L) * 1000L,
+                isFootballMatch = true
+            )
+        )
+        val eplMatched = MatchChannelMatcher.matchChannelsForFixture(
+            match = eplMatch,
+            channels = allChannels,
+            mappings = emptyList(),
+            epgProgrammes = eplEpg,
+            nowMs = eplMatch.kickoffEpochSeconds * 1000L
+        )
         assertTrue(eplMatched.isNotEmpty())
         assertTrue(eplMatched.first().channel.name.contains("beIN SPORTS", ignoreCase = true))
 

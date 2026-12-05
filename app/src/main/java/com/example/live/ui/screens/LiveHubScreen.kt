@@ -3,6 +3,7 @@ package com.example.live.ui.screens
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -58,6 +60,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -76,9 +79,11 @@ import com.example.live.ui.LiveViewModel
 import com.example.live.ui.components.ChannelDetailsSheetDialog
 import com.example.live.ui.components.LiveChannelGridButton
 import com.example.live.ui.components.LiveEmptySetupCard
+import com.example.performance.LocalAdaptiveRuntimeConfig
 import com.example.prefs.LocalAppStrings
 import com.example.ui.components.BeyondInfinityLoader
 import com.example.ui.components.BeyondWaveLoader
+import com.example.ui.tv.tvFocusable
 
 private val FILTER_SPORT_OPTIONS = listOf("Arabic Sports", "International Sports", "Football", "Sports")
 private val FILTER_DEFAULT_FEATURES = listOf(
@@ -93,6 +98,8 @@ fun LiveHubScreen(
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
+    val runtimeConfig = LocalAdaptiveRuntimeConfig.current
+    val sidePadding = if (runtimeConfig.isAndroidTv) 28.dp else 16.dp
     val selectedTab by viewModel.selectedTab.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
     val selectedChannelCategory by viewModel.selectedChannelCategory.collectAsState()
@@ -136,6 +143,20 @@ fun LiveHubScreen(
     }
 
     val channelRows = remember(displayedChannels) { displayedChannels.chunked(2) }
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(listState, selectedTab, channelRows.size, hasMoreRemoteChannels, isLoadingMoreChannels) {
+        if (selectedTab != LiveSectionTab.ALL_CHANNELS || !hasMoreRemoteChannels || isLoadingMoreChannels) return@LaunchedEffect
+        snapshotFlow {
+            val layout = listState.layoutInfo
+            val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: 0
+            lastVisible to layout.totalItemsCount
+        }.collect { (lastVisible, totalItems) ->
+            if (totalItems > 4 && lastVisible >= totalItems - 6 && hasMoreRemoteChannels && !isLoadingMoreChannels) {
+                viewModel.loadMoreRemoteChannels()
+            }
+        }
+    }
 
     Box(
         modifier = modifier
@@ -145,6 +166,7 @@ fun LiveHubScreen(
             .testTag("live_hub_screen")
     ) {
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .testTag(
@@ -162,7 +184,7 @@ fun LiveHubScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                        .padding(horizontal = sidePadding, vertical = 10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -190,6 +212,7 @@ fun LiveHubScreen(
                                     .minimumInteractiveComponentSize()
                                     .clip(CircleShape)
                                     .background(MaterialTheme.colorScheme.surfaceVariant)
+                                    .tvFocusable(shape = CircleShape)
                                     .testTag("live_refresh_button")
                             ) {
                                 Icon(
@@ -209,7 +232,7 @@ fun LiveHubScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
+                        .padding(horizontal = sidePadding)
                         .clip(RoundedCornerShape(14.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant)
                         .padding(4.dp)
@@ -220,11 +243,16 @@ fun LiveHubScreen(
                         val isSelected = tab == selectedTab
                         val bgColor by animateColorAsState(
                             targetValue = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                            animationSpec = if (runtimeConfig.enableRichMotion) {
+                                spring(stiffness = Spring.StiffnessMediumLow)
+                            } else {
+                                snap()
+                            },
                             label = "liveStepBg_${tab.name}"
                         )
                         val popScale by animateFloatAsState(
-                            targetValue = if (isSelected) 1.02f else 1f,
+                            targetValue = if (isSelected && runtimeConfig.enableRichMotion) 1.02f else 1f,
+                            animationSpec = if (runtimeConfig.enableRichMotion) spring() else snap(),
                             label = "liveStepScale_${tab.name}"
                         )
                         val labelText = if (tab == LiveSectionTab.ALL_CHANNELS && totalChannelCount > 0) {
@@ -242,6 +270,7 @@ fun LiveHubScreen(
                                 }
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(bgColor)
+                                .tvFocusable(shape = RoundedCornerShape(10.dp))
                                 .clickable { viewModel.selectTab(tab) }
                                 .testTag("live_tab_${tab.name.lowercase()}"),
                             contentAlignment = Alignment.Center
@@ -265,7 +294,7 @@ fun LiveHubScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(MaterialTheme.colorScheme.background)
-                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .padding(horizontal = sidePadding, vertical = 6.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -351,6 +380,7 @@ fun LiveHubScreen(
                                         else MaterialTheme.colorScheme.outlineVariant,
                                         shape = RoundedCornerShape(12.dp)
                                     )
+                                    .tvFocusable(shape = RoundedCornerShape(12.dp))
                                     .testTag("live_filter_button")
                             ) {
                                 Icon(
@@ -398,10 +428,82 @@ fun LiveHubScreen(
                         viewModel.openClubOverview(comp, id, name, logo)
                     }
                 )
+                if (searchQuery.isNotBlank() && (displayedChannels.isNotEmpty() || isLoadingMoreChannels)) {
+                    item(key = "live_matches_search_channels_header") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = sidePadding, vertical = 6.dp)
+                                .testTag("live_matches_search_channels_section"),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Matching Live Channels (${displayedChannels.size})",
+                                color = MaterialTheme.colorScheme.onBackground,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            if (isLoadingMoreChannels) {
+                                BeyondWaveLoader(
+                                    width = 48.dp,
+                                    height = 10.dp,
+                                    fontSizeSp = 9f
+                                )
+                            }
+                        }
+                    }
+                    items(
+                        items = channelRows,
+                        key = { pair -> "fixture_search_ch_${pair.joinToString("_") { it.id }}" }
+                    ) { pair ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = sidePadding),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            LiveChannelGridButton(
+                                channel = pair[0],
+                                onClick = { viewModel.playLiveChannel(pair[0]) },
+                                onToggleFavorite = { viewModel.toggleFavorite(pair[0]) },
+                                onLongClick = { viewModel.inspectChannel(pair[0]) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (pair.size > 1) {
+                                LiveChannelGridButton(
+                                    channel = pair[1],
+                                    onClick = { viewModel.playLiveChannel(pair[1]) },
+                                    onToggleFavorite = { viewModel.toggleFavorite(pair[1]) },
+                                    onLongClick = { viewModel.inspectChannel(pair[1]) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            } else {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
             } else {
                 if (displayedChannels.isEmpty()) {
                     item(key = "live_channels_empty") {
                         when {
+                            isLoadingMoreChannels || isProviderBusy -> {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 48.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    BeyondInfinityLoader(
+                                        subtitle = if (searchQuery.isNotBlank()) {
+                                            "Searching live channels…"
+                                        } else {
+                                            "Loading Live TV channels…"
+                                        }
+                                    )
+                                }
+                            }
                             searchQuery.isNotBlank() && totalChannelCount > 0 -> {
                                 LiveEmptySetupCard(
                                     title = "No Matching Channels",
@@ -417,16 +519,6 @@ fun LiveHubScreen(
                                     actionLabel = strings.filterReset,
                                     onActionClick = { viewModel.resetChannelFilters() }
                                 )
-                            }
-                            isProviderBusy -> {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 48.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    BeyondInfinityLoader(subtitle = "Loading Live TV channels…")
-                                }
                             }
                             else -> {
                                 LiveEmptySetupCard(
@@ -465,7 +557,7 @@ fun LiveHubScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp),
+                                .padding(horizontal = sidePadding),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             LiveChannelGridButton(
@@ -494,10 +586,11 @@ fun LiveHubScreen(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                                    .padding(horizontal = sidePadding, vertical = 6.dp)
                                     .height(48.dp)
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(MaterialTheme.colorScheme.surfaceVariant)
+                                    .tvFocusable(shape = RoundedCornerShape(12.dp))
                                     .clickable(enabled = !isLoadingMoreChannels) {
                                         viewModel.loadMoreRemoteChannels()
                                     }

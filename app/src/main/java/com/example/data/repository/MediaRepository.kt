@@ -275,6 +275,7 @@ class MediaRepository(
                 val activeCatalogAddons = addonManager.getActiveCatalogProviders()
                     .sortedBy { it.orderIndex }
 
+                val cfg = com.example.performance.DevicePerformanceMonitor.currentConfig()
                 val feedJobs = activeCatalogAddons.flatMap { addon ->
                     val catalogs = addon.manifest?.catalogs?.ifEmpty {
                         listOf(
@@ -286,7 +287,7 @@ class MediaRepository(
                         StremioCatalogDefinition("series", "top", "Trending Series")
                     )
 
-                    catalogs.take(3).map { catalog ->
+                    catalogs.take(cfg.startupCatalogPerAddonLimit).map { catalog ->
                         async {
                             val result = withTimeoutOrNull(7000L) {
                                 apiClient.fetchCatalog(

@@ -3,6 +3,8 @@ package com.example.data.torrent
 import android.content.Context
 import android.util.Log
 import com.example.BeyondApplication
+import com.example.performance.AdaptiveRuntimeConfig
+import com.example.performance.DevicePerformanceMonitor
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -45,6 +47,7 @@ import java.net.URLEncoder
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 sealed class TorrentStreamStatus {
     data object Idle : TorrentStreamStatus()
@@ -133,14 +136,15 @@ class LocalTorrentStreamEngine {
             sharedSession?.let { if (it.isRunning) return it }
             synchronized(sessionLock) {
                 sharedSession?.let { if (it.isRunning) return it }
+                val cfg = DevicePerformanceMonitor.currentConfig()
                 val settings = SettingsPack().apply {
                     isEnableDht = true
-                    setEnableLsd(true)
+                    setEnableLsd(cfg.torrentEnableLsd)
                     setBoolean(settings_pack.bool_types.enable_dht.swigValue(), true)
                     setBoolean(settings_pack.bool_types.announce_to_all_trackers.swigValue(), true)
                     setBoolean(settings_pack.bool_types.announce_to_all_tiers.swigValue(), true)
-                    setInteger(settings_pack.int_types.connections_limit.swigValue(), 200)
-                    setInteger(settings_pack.int_types.active_downloads.swigValue(), 8)
+                    setInteger(settings_pack.int_types.connections_limit.swigValue(), cfg.torrentConnectionsLimit)
+                    setInteger(settings_pack.int_types.active_downloads.swigValue(), cfg.torrentActiveDownloads)
                     setInteger(settings_pack.int_types.request_timeout.swigValue(), 8)
                     setInteger(settings_pack.int_types.peer_connect_timeout.swigValue(), 4)
                     setString(
@@ -152,6 +156,19 @@ class LocalTorrentStreamEngine {
                 sm.start(SessionParams(settings))
                 sharedSession = sm
                 return sm
+            }
+        }
+
+        fun applyThermalConfig(cfg: AdaptiveRuntimeConfig) {
+            val sm = sharedSession ?: return
+            if (!sm.isRunning) return
+            runCatching {
+                val pack = SettingsPack().apply {
+                    setEnableLsd(cfg.torrentEnableLsd)
+                    setInteger(settings_pack.int_types.connections_limit.swigValue(), cfg.torrentConnectionsLimit)
+                    setInteger(settings_pack.int_types.active_downloads.swigValue(), cfg.torrentActiveDownloads)
+                }
+                sm.applySettings(pack)
             }
         }
 
@@ -265,12 +282,19 @@ class LocalTorrentStreamEngine {
     private var streamJob: Job? = null
     private var prefetchJob: Job? = null
     private var serverThread: Thread? = null
-    private val clientExecutor = Executors.newFixedThreadPool(8)
+    private val streamGeneration = AtomicLong(0L)
+    private val clientExecutor = Executors.newCachedThreadPool { runnable ->
+        Thread(runnable, "BeyondTorrentHttpWorker").apply { isDaemon = true }
+    }
 
-    private inline fun <T> withValidHandle(handle: TorrentHandle, block: (TorrentHandle) -> T): T? {
-        if (isStopped) return null
+    private inline fun <T> withValidHandle(
+        handle: TorrentHandle,
+        expectedGen: Long = streamGeneration.get(),
+        block: (TorrentHandle) -> T
+    ): T? {
+        if (isStopped || streamGeneration.get() != expectedGen) return null
         return synchronized(handleLock) {
-            if (isStopped || activeHandle !== handle) return null
+            if (isStopped || streamGeneration.get() != expectedGen || activeHandle !== handle) return null
             runCatching {
                 if (handle.isValid) block(handle) else null
             }.getOrNull()
@@ -318,6 +342,7 @@ class LocalTorrentStreamEngine {
         }
 
         stop()
+        val myGen = streamGeneration.incrementAndGet()
         isStopped = false
         activeInfoHash = cleanHash
         activeBytePosition = 0L
@@ -327,6 +352,7 @@ class LocalTorrentStreamEngine {
 
         streamJob = scope.launch {
             try {
+                if (isStopped || streamGeneration.get() != myGen) return@launch
                 val saveDir = File(context.cacheDir, "beyond_torrent_cache/$cleanHash").apply {
                     mkdirs()
                 }
@@ -456,9 +482,10 @@ class LocalTorrentStreamEngine {
                     var lastPrefetchedPlayhead = -1
                     var lastBridgeTick = 0
                     val totalTargetPieces = (lastPiece - firstPiece + 1).coerceAtLeast(1)
+                    val pieceStep = ((totalTargetPieces + 399) / 400).coerceAtLeast(1)
 
-                    while (isActive && !isStopped) {
-                        val validSnapshot = withValidHandle(handle) { h ->
+                    while (isActive && !isStopped && streamGeneration.get() == myGen) {
+                        val validSnapshot = withValidHandle(handle, myGen) { h ->
                             val st = h.status()
                             _liveStats.value = TorrentLiveStats(
                                 peers = st.numPeers(),
@@ -466,10 +493,11 @@ class LocalTorrentStreamEngine {
                                 downloadedBytes = st.totalPayloadDownload()
                             )
 
-                            // Publish normalized cached segment ranges [0f..1f] for the skinny seek bar
+                            // Publish normalized cached segment ranges [0f..1f] using bounded sampling
                             val segments = ArrayList<CachedSegment>()
                             var runStart = -1
-                            for (p in firstPiece..lastPiece) {
+                            var p = firstPiece
+                            while (p <= lastPiece) {
                                 val has = h.havePiece(p)
                                 if (has && runStart < 0) {
                                     runStart = p
@@ -482,6 +510,7 @@ class LocalTorrentStreamEngine {
                                     )
                                     runStart = -1
                                 }
+                                p += pieceStep
                             }
                             if (runStart >= 0) {
                                 segments.add(
@@ -567,7 +596,8 @@ class LocalTorrentStreamEngine {
                             }
                         } catch (_: Exception) {
                         }
-                        delay(450L)
+                        val runtimeCfg = DevicePerformanceMonitor.currentConfig()
+                        delay(runtimeCfg.torrentPollIntervalMs)
                     }
                 }
 
@@ -786,6 +816,7 @@ class LocalTorrentStreamEngine {
     }
 
     fun stop() {
+        streamGeneration.incrementAndGet()
         isStopped = true
         activeInfoHash = null
         activeFileName = ""
@@ -795,28 +826,28 @@ class LocalTorrentStreamEngine {
         prefetchJob = null
         streamJob?.cancel()
         streamJob = null
-        try {
-            serverSocket?.close()
-        } catch (_: Throwable) {
-        }
+        val oldServer = serverSocket
         serverSocket = null
         serverThread = null
-        synchronized(handleLock) {
-            val handle = activeHandle
-            activeHandle = null
-            if (handle != null) {
-                try {
-                    if (handle.isValid) {
-                        synchronized(sessionLock) {
-                            sharedSession?.remove(handle)
-                        }
-                    }
-                } catch (_: Throwable) {
-                }
-            }
-        }
+        val oldHandle = activeHandle
+        activeHandle = null
         _liveStats.value = TorrentLiveStats()
         _cachedSegments.value = emptyList()
         _status.value = TorrentStreamStatus.Idle
+
+        if (oldServer != null || oldHandle != null) {
+            scope.launch(Dispatchers.IO) {
+                runCatching { oldServer?.close() }
+                if (oldHandle != null) {
+                    runCatching {
+                        if (oldHandle.isValid) {
+                            synchronized(sessionLock) {
+                                sharedSession?.remove(oldHandle)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

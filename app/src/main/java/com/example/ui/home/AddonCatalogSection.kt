@@ -1,5 +1,6 @@
 package com.example.ui.home
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -43,6 +44,8 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.data.model.MediaItem
 import com.example.data.stremio.model.AddonCatalogFeed
+import com.example.performance.LocalAdaptiveRuntimeConfig
+import com.example.ui.tv.tvFocusable
 
 @Composable
 fun HeroSpotlightBanner(
@@ -52,27 +55,38 @@ fun HeroSpotlightBanner(
     modifier: Modifier = Modifier
 ) {
     if (item == null) return
+    val runtimeConfig = LocalAdaptiveRuntimeConfig.current
+    val horizontalPad = if (runtimeConfig.isAndroidTv) 28.dp else 16.dp
+    val bannerHeight = if (runtimeConfig.isAndroidTv) 340.dp else 300.dp
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(300.dp)
-            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .height(bannerHeight)
+            .padding(horizontal = horizontalPad, vertical = 6.dp)
             .clip(RoundedCornerShape(18.dp))
             .background(Color(0xFF141416))
+            .tvFocusable(shape = RoundedCornerShape(18.dp), focusBorderColor = Color.White, focusScale = 1.01f)
             .clickable { onDetailsClick(item) }
             .testTag("hero_spotlight_banner")
     ) {
-        // High-res Backdrop / Poster (sized for container)
+        // High-res Backdrop / Poster (sized adaptively for tier & thermal headroom)
         val imageUrl = item.landscapeUrl ?: item.posterUrl
         if (imageUrl != null) {
             val ctx = LocalContext.current
-            val req = remember(imageUrl) {
+            val req = remember(
+                imageUrl,
+                runtimeConfig.heroDecodeWidth,
+                runtimeConfig.heroDecodeHeight,
+                runtimeConfig.useRgb565Images,
+                runtimeConfig.imageCrossfadeMs
+            ) {
                 ImageRequest.Builder(ctx)
                     .data(imageUrl)
-                    .size(960, 600)
-                    .allowHardware(true)
-                    .crossfade(120)
+                    .size(runtimeConfig.heroDecodeWidth, runtimeConfig.heroDecodeHeight)
+                    .bitmapConfig(if (runtimeConfig.useRgb565Images) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888)
+                    .allowHardware(!runtimeConfig.useRgb565Images)
+                    .crossfade(runtimeConfig.imageCrossfadeMs)
                     .build()
             }
             AsyncImage(
@@ -180,7 +194,9 @@ fun HeroSpotlightBanner(
                         contentColor = Color.Black
                     ),
                     shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.height(38.dp)
+                    modifier = Modifier
+                        .height(38.dp)
+                        .tvFocusable(shape = RoundedCornerShape(8.dp), focusBorderColor = MaterialTheme.colorScheme.primary)
                 ) {
                     Icon(imageVector = Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(4.dp))
@@ -194,7 +210,9 @@ fun HeroSpotlightBanner(
                         containerColor = Color(0xCC222228),
                         contentColor = Color.White
                     ),
-                    modifier = Modifier.height(38.dp)
+                    modifier = Modifier
+                        .height(38.dp)
+                        .tvFocusable(shape = RoundedCornerShape(8.dp), focusBorderColor = Color.White)
                 ) {
                     Text("Details", fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 }
@@ -269,28 +287,40 @@ fun RealMoviePosterCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val runtimeConfig = LocalAdaptiveRuntimeConfig.current
+    val cardWidth = if (runtimeConfig.isAndroidTv) 136.dp else 116.dp
+    val cardHeight = if (runtimeConfig.isAndroidTv) 202.dp else 172.dp
+
     Column(
         modifier = modifier
-            .width(116.dp)
+            .width(cardWidth)
+            .tvFocusable(shape = RoundedCornerShape(12.dp))
             .clickable { onClick() }
             .testTag("movie_card_${item.id}")
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(172.dp)
+                .height(cardHeight)
                 .clip(RoundedCornerShape(12.dp))
                 .background(MaterialTheme.colorScheme.surface)
         ) {
-            // Real Poster Image (downsampled to exact card dimensions)
+            // Real Poster Image (downsampled to exact tier-appropriate dimensions)
             if (item.posterUrl != null) {
                 val ctx = LocalContext.current
-                val req = remember(item.posterUrl) {
+                val req = remember(
+                    item.posterUrl,
+                    runtimeConfig.posterDecodeWidth,
+                    runtimeConfig.posterDecodeHeight,
+                    runtimeConfig.useRgb565Images,
+                    runtimeConfig.imageCrossfadeMs
+                ) {
                     ImageRequest.Builder(ctx)
                         .data(item.posterUrl)
-                        .size(280, 420)
-                        .allowHardware(true)
-                        .crossfade(120)
+                        .size(runtimeConfig.posterDecodeWidth, runtimeConfig.posterDecodeHeight)
+                        .bitmapConfig(if (runtimeConfig.useRgb565Images) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888)
+                        .allowHardware(!runtimeConfig.useRgb565Images)
+                        .crossfade(runtimeConfig.imageCrossfadeMs)
                         .build()
                 }
                 AsyncImage(

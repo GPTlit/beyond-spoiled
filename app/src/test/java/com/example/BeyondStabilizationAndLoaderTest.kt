@@ -87,7 +87,8 @@ class BeyondStabilizationAndLoaderTest {
             append("""<programme start="20200101100000 +0000" stop="20200101120000 +0000" channel="beINSPORTS1.qa"><title>Expired Classic</title></programme>""")
             for (i in 1..20) {
                 val hour = (i % 10).toString().padStart(2, '0')
-                append("""<programme start="20261204${hour}0000 +0000" stop="20261204${hour}5900 +0000" channel="beINSPORTS1.qa"><title>Match Programme $i vs Rival $i</title></programme>""")
+                val min = ((i / 10) * 15).toString().padStart(2, '0')
+                append("""<programme start="20261205${hour}${min}00 +0000" stop="20261205${hour}5900 +0000" channel="beINSPORTS1.qa"><title>Match Programme $i vs Rival $i</title></programme>""")
             }
             append("</tv>")
         }
@@ -116,6 +117,11 @@ class BeyondStabilizationAndLoaderTest {
                     break
                 }
                 sock.use { s ->
+                    val reader = s.getInputStream().bufferedReader()
+                    while (true) {
+                        val line = reader.readLine()
+                        if (line.isNullOrEmpty()) break
+                    }
                     val out = s.getOutputStream()
                     out.write(
                         ("HTTP/1.1 200 OK\r\n" +
@@ -166,7 +172,7 @@ class BeyondStabilizationAndLoaderTest {
         val closedPort = server.localPort
         server.close()
 
-        val allSources = db.channelSourceDao().getAllSourcesOnce()
+        val allSources = db.channelSourceDao().getAllSourcesSnapshot()
         assertTrue(allSources.size >= 24)
         allSources.forEach { src ->
             db.channelSourceDao().upsertSource(
@@ -177,7 +183,7 @@ class BeyondStabilizationAndLoaderTest {
         repo.validateSportsAndHighlightedSources(force = true, maxToProbe = 30)
 
         val updatedChannels = repo.activeChannels.first()
-        val updatedSources = db.channelSourceDao().getAllSourcesOnce()
+        val updatedSources = db.channelSourceDao().getAllSourcesSnapshot()
         assertTrue(updatedSources.none { it.validationStatus == ArabicSportsCatalog.STATUS_UNAVAILABLE })
         assertTrue(updatedChannels.none { it.playbackStatus == ArabicSportsCatalog.STATUS_UNAVAILABLE })
     }
@@ -223,12 +229,14 @@ class BeyondStabilizationAndLoaderTest {
         composeRule.onNodeWithTag("beyond_infinity_loader").assertIsDisplayed()
 
         // Lineups tab loading uses BeyondWaveLoader instead of "Lineup unavailable yet"
+        composeRule.onNodeWithTag("match_detail_list").performScrollToNode(hasTestTag("match_tabs_row"))
         composeRule.onNodeWithTag("match_tab_lineups").performClick()
         composeRule.onNodeWithText("Lineup unavailable yet", substring = true).assertDoesNotExist()
         composeRule.onNodeWithTag("match_detail_list").performScrollToNode(hasTestTag("beyond_infinity_loader"))
         composeRule.onAllNodesWithTag("beyond_infinity_loader").assertCountEquals(1)
 
         // Stats tab loading uses BeyondWaveLoader instead of "Match Stats Pending"
+        composeRule.onNodeWithTag("match_detail_list").performScrollToNode(hasTestTag("match_tabs_row"))
         composeRule.onNodeWithTag("match_tab_stats").performClick()
         composeRule.onNodeWithText("Match Stats Pending").assertDoesNotExist()
         composeRule.onNodeWithTag("match_detail_list").performScrollToNode(hasTestTag("beyond_infinity_loader"))
@@ -251,12 +259,13 @@ class BeyondStabilizationAndLoaderTest {
                         MatchPlayer(id = "dup_sub", name = "Eduardo Camavinga", jerseyNumber = "6", position = "CM")
                     ),
                     subbedInPlayers = listOf(
-                        MatchPlayer(id = "dup_in", name = "Arda Guler", jerseyNumber = "15", position = "AM", isSubbedIn = true),
-                        MatchPlayer(id = "dup_in", name = "Brahim Diaz", jerseyNumber = "21", position = "RW", isSubbedIn = true)
+                        MatchPlayer(id = "dup_in", name = "Arda Guler", jerseyNumber = "15", position = "AM", subbedIn = true),
+                        MatchPlayer(id = "dup_in", name = "Brahim Diaz", jerseyNumber = "21", position = "RW", subbedIn = true)
                     )
                 )
             )
         }
+        composeRule.onNodeWithTag("match_detail_list").performScrollToNode(hasTestTag("match_tabs_row"))
         composeRule.onNodeWithTag("match_tab_lineups").performClick()
         composeRule.onNodeWithTag("match_detail_list").performScrollToNode(hasText("Thibaut Courtois"))
         composeRule.onNodeWithText("Thibaut Courtois").assertIsDisplayed()
@@ -295,6 +304,11 @@ class BeyondStabilizationAndLoaderTest {
                 }
                 calls.incrementAndGet()
                 sock.use { s ->
+                    val reader = s.getInputStream().bufferedReader()
+                    while (true) {
+                        val line = reader.readLine()
+                        if (line.isNullOrEmpty()) break
+                    }
                     val out = s.getOutputStream()
                     out.write(
                         ("HTTP/1.1 200 OK\r\n" +

@@ -451,7 +451,7 @@ fun LiveSettingsScreen(
                     )
                 }
             } else {
-                items(providers, key = { it.id }) { provider ->
+                items(providers.distinctBy { it.id }, key = { it.id }) { provider ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -510,7 +510,7 @@ fun LiveSettingsScreen(
                 item {
                     SettingsSectionHeader("FAVORITE CHANNELS (${favoriteChannels.size})")
                 }
-                items(favoriteChannels, key = { "fav_set_${it.id}" }) { fav ->
+                items(favoriteChannels.distinctBy { it.id }, key = { "fav_set_${it.id}" }) { fav ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -547,7 +547,7 @@ fun LiveSettingsScreen(
             }
 
             if (mappings.isNotEmpty()) {
-                items(mappings, key = { it.id }) { mapping ->
+                items(mappings.distinctBy { it.id }, key = { it.id }) { mapping ->
                     val chName = channels.firstOrNull { it.id == mapping.channelId }?.name ?: mapping.channelId
                     val targetLabel = when {
                         !mapping.matchId.isNullOrBlank() -> "Match #${mapping.matchId}"

@@ -37,11 +37,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.graphics.Bitmap
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.data.model.MediaItem
+import com.example.performance.LocalAdaptiveRuntimeConfig
 import com.example.ui.theme.ProgressPlayed
 import com.example.ui.theme.ProgressRemaining
+import com.example.ui.tv.tvFocusable
 
 @Composable
 fun ContinueWatchingSection(
@@ -91,24 +94,36 @@ fun ContinueWatchingCard(
     onOverflowClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val runtimeConfig = LocalAdaptiveRuntimeConfig.current
+    val cardW = if (runtimeConfig.isAndroidTv) 264.dp else 234.dp
+    val cardH = if (runtimeConfig.isAndroidTv) 168.dp else 152.dp
+
     Box(
         modifier = modifier
-            .width(234.dp)
-            .height(152.dp)
+            .width(cardW)
+            .height(cardH)
             .clip(RoundedCornerShape(14.dp))
             .background(Color(0xFF161922))
+            .tvFocusable(shape = RoundedCornerShape(14.dp))
             .clickable { onClick() }
             .testTag("card_continue_${item.id}")
     ) {
         val artwork = item.landscapeUrl ?: item.posterUrl
         if (!artwork.isNullOrBlank()) {
             val ctx = LocalContext.current
-            val req = remember(artwork) {
+            val req = remember(
+                artwork,
+                runtimeConfig.continueCardWidth,
+                runtimeConfig.continueCardHeight,
+                runtimeConfig.useRgb565Images,
+                runtimeConfig.imageCrossfadeMs
+            ) {
                 ImageRequest.Builder(ctx)
                     .data(artwork)
-                    .size(520, 340)
-                    .allowHardware(true)
-                    .crossfade(120)
+                    .size(runtimeConfig.continueCardWidth, runtimeConfig.continueCardHeight)
+                    .bitmapConfig(if (runtimeConfig.useRgb565Images) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888)
+                    .allowHardware(!runtimeConfig.useRgb565Images)
+                    .crossfade(runtimeConfig.imageCrossfadeMs)
                     .build()
             }
             AsyncImage(

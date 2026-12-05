@@ -1,6 +1,7 @@
 package com.example.ui.anime
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -75,8 +76,10 @@ import coil.compose.SubcomposeAsyncImage
 import com.example.data.manga.MangaSummary
 import com.example.data.model.MediaItem
 import com.example.data.model.MediaType
+import com.example.performance.LocalAdaptiveRuntimeConfig
 import com.example.ui.components.BeyondWaveLoader
 import com.example.ui.home.RealMoviePosterCard
+import com.example.ui.tv.tvFocusable
 
 private data class AnimeShelf(
     val id: String,
@@ -93,6 +96,8 @@ fun AnimeMangaScreen(
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     val colorScheme = MaterialTheme.colorScheme
+    val runtimeConfig = LocalAdaptiveRuntimeConfig.current
+    val sidePadding = if (runtimeConfig.isAndroidTv) 28.dp else 16.dp
 
     val shelves = remember(animeList) { buildAnimeShelves(animeList) }
 
@@ -108,13 +113,13 @@ fun AnimeMangaScreen(
             color = colorScheme.onBackground,
             fontSize = 28.sp,
             fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 10.dp)
+            modifier = Modifier.padding(start = sidePadding, top = 12.dp, bottom = 10.dp)
         )
 
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp)
+                .padding(horizontal = sidePadding)
                 .clip(RoundedCornerShape(12.dp))
                 .background(colorScheme.surfaceVariant)
                 .padding(4.dp),
@@ -122,7 +127,11 @@ fun AnimeMangaScreen(
         ) {
             listOf("Anime Catalog", "Manga").forEachIndexed { idx, label ->
                 val isSelected = selectedTab == idx
-                val scale by animateFloatAsState(if (isSelected) 1.02f else 1f, label = "anime_tab")
+                val scale by animateFloatAsState(
+                    targetValue = if (isSelected && runtimeConfig.enableRichMotion) 1.02f else 1f,
+                    animationSpec = if (runtimeConfig.enableRichMotion) androidx.compose.animation.core.spring() else snap(),
+                    label = "anime_tab"
+                )
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -133,6 +142,7 @@ fun AnimeMangaScreen(
                         }
                         .clip(RoundedCornerShape(9.dp))
                         .background(if (isSelected) colorScheme.primary else Color.Transparent)
+                        .tvFocusable(shape = RoundedCornerShape(9.dp))
                         .clickable { selectedTab = idx }
                         .padding(vertical = 10.dp)
                         .testTag(if (idx == 0) "anime_catalog_tab" else "manga_tab"),
@@ -195,7 +205,7 @@ fun AnimeMangaScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                                    .padding(horizontal = sidePadding, vertical = 4.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -224,7 +234,7 @@ fun AnimeMangaScreen(
                             Spacer(modifier = Modifier.height(8.dp))
 
                             LazyRow(
-                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                contentPadding = PaddingValues(horizontal = sidePadding),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 modifier = Modifier.testTag("anime_shelf_${shelf.id}")
                             ) {
@@ -255,6 +265,8 @@ fun MangaCatalogSection(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val focusManager = LocalFocusManager.current
+    val runtimeConfig = LocalAdaptiveRuntimeConfig.current
+    val sidePadding = if (runtimeConfig.isAndroidTv) 28.dp else 16.dp
 
     val mangaList by mangaViewModel.mangaList.collectAsState()
     val metaData by mangaViewModel.metaData.collectAsState()
@@ -282,7 +294,7 @@ fun MangaCatalogSection(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = sidePadding),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -297,6 +309,7 @@ fun MangaCatalogSection(
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
                     .background(colorScheme.surfaceVariant)
+                    .tvFocusable(shape = RoundedCornerShape(8.dp))
                     .clickable { showEndpointDialog = true }
                     .padding(horizontal = 10.dp, vertical = 5.dp)
                     .testTag("manga_api_settings_button"),
@@ -353,7 +366,7 @@ fun MangaCatalogSection(
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp)
+                .padding(horizontal = sidePadding)
                 .testTag("manga_search_field")
         )
 
@@ -361,7 +374,7 @@ fun MangaCatalogSection(
 
         // Quick Sort + Category/Manhwa Chips
         LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp),
+            contentPadding = PaddingValues(horizontal = sidePadding),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.testTag("manga_filter_row")
         ) {
@@ -435,13 +448,18 @@ fun MangaCatalogSection(
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Button(
                                 onClick = { mangaViewModel.refreshCatalog() },
-                                modifier = Modifier.testTag("manga_retry_button")
+                                modifier = Modifier
+                                    .tvFocusable(shape = RoundedCornerShape(10.dp))
+                                    .testTag("manga_retry_button")
                             ) {
                                 Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("Retry")
                             }
-                            OutlinedButton(onClick = { showEndpointDialog = true }) {
+                            OutlinedButton(
+                                onClick = { showEndpointDialog = true },
+                                modifier = Modifier.tvFocusable(shape = RoundedCornerShape(10.dp))
+                            ) {
                                 Text("API Server")
                             }
                         }
@@ -483,9 +501,9 @@ fun MangaCatalogSection(
 
             else -> {
                 LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 108.dp),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 28.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    columns = GridCells.Adaptive(minSize = if (runtimeConfig.isAndroidTv) 136.dp else 108.dp),
+                    contentPadding = PaddingValues(start = sidePadding, end = sidePadding, bottom = 28.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (runtimeConfig.isAndroidTv) 14.dp else 10.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                     modifier = Modifier
                         .fillMaxSize()
@@ -518,7 +536,9 @@ fun MangaCatalogSection(
                                 } else {
                                     OutlinedButton(
                                         onClick = { mangaViewModel.loadNextPage() },
-                                        modifier = Modifier.testTag("manga_load_more_button")
+                                        modifier = Modifier
+                                            .tvFocusable(shape = RoundedCornerShape(10.dp))
+                                            .testTag("manga_load_more_button")
                                     ) {
                                         Text("Load Page ${currentPage + 1} of $totalPages")
                                     }
@@ -589,6 +609,7 @@ private fun MangaFilterChip(
             .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(16.dp))
             .background(if (selected) colorScheme.primary else colorScheme.surfaceVariant)
+            .tvFocusable(shape = RoundedCornerShape(16.dp))
             .clickable { onClick() }
             .padding(horizontal = 12.dp, vertical = 7.dp),
         contentAlignment = Alignment.Center
@@ -609,10 +630,12 @@ private fun MangaCoverCard(
 ) {
     val context = LocalContext.current
     val colorScheme = MaterialTheme.colorScheme
+    val runtimeConfig = LocalAdaptiveRuntimeConfig.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
+            .tvFocusable(shape = RoundedCornerShape(10.dp))
             .clickable { onClick() }
             .testTag("manga_card_${manga.id}")
     ) {
@@ -624,8 +647,26 @@ private fun MangaCoverCard(
                 .background(colorScheme.surfaceVariant)
         ) {
             if (manga.imageUrl.isNotBlank()) {
+                val coverRequest = remember(
+                    manga.imageUrl,
+                    runtimeConfig.posterDecodeWidth,
+                    runtimeConfig.posterDecodeHeight,
+                    runtimeConfig.useRgb565Images,
+                    runtimeConfig.imageCrossfadeMs
+                ) {
+                    mangaImageRequest(context, manga.imageUrl)
+                        .newBuilder()
+                        .size(runtimeConfig.posterDecodeWidth, runtimeConfig.posterDecodeHeight)
+                        .bitmapConfig(
+                            if (runtimeConfig.useRgb565Images) android.graphics.Bitmap.Config.RGB_565
+                            else android.graphics.Bitmap.Config.ARGB_8888
+                        )
+                        .allowHardware(!runtimeConfig.useRgb565Images)
+                        .crossfade(runtimeConfig.imageCrossfadeMs)
+                        .build()
+                }
                 SubcomposeAsyncImage(
-                    model = mangaImageRequest(context, manga.imageUrl),
+                    model = coverRequest,
                     contentDescription = manga.title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),

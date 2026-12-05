@@ -112,6 +112,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
@@ -119,6 +120,11 @@ import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
+import android.view.KeyEvent as AndroidKeyEvent
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import com.example.data.model.MediaItem
 import com.example.data.stremio.StreamDetector
 import com.example.data.stremio.StreamFilterMode
@@ -127,9 +133,13 @@ import com.example.data.stremio.model.StremioSubtitle
 import com.example.data.torrent.CachedSegment
 import com.example.data.torrent.LocalTorrentStreamEngine
 import com.example.data.torrent.TorrentStreamStatus
+import com.example.performance.DevicePerformanceMonitor
+import com.example.performance.LocalAdaptiveRuntimeConfig
 import com.example.ui.components.BeyondWaveLoader
+import com.example.ui.tv.tvFocusable
 import kotlinx.coroutines.delay
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
 
 @OptIn(UnstableApi::class)
@@ -161,7 +171,9 @@ fun VideoPlayerScreen(
     val context = LocalContext.current
     val view = LocalView.current
     val density = LocalDensity.current
+    val runtimeConfig = LocalAdaptiveRuntimeConfig.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val rootFocusRequester = remember { FocusRequester() }
     val activity = remember(context) { context.findActivity() }
     val audioManager = remember(context) {
         context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -302,6 +314,17 @@ fun VideoPlayerScreen(
         }
     }
 
+    LaunchedEffect(
+        isTorrentStream,
+        runtimeConfig.torrentConnectionsLimit,
+        runtimeConfig.torrentActiveDownloads,
+        runtimeConfig.torrentEnableLsd
+    ) {
+        if (isTorrentStream) {
+            LocalTorrentStreamEngine.applyThermalConfig(runtimeConfig)
+        }
+    }
+
     // True full-screen immersive mode + keep screen on during video playback
     var systemBarsRevealedNonce by remember { mutableIntStateOf(0) }
     DisposableEffect(activity, view) {
@@ -400,6 +423,7 @@ fun VideoPlayerScreen(
     var gestureHideNonce by remember { mutableIntStateOf(0) }
 
     var isPlayerReleased by remember { mutableStateOf(false) }
+    val isPlayerReleasedRef = remember { AtomicBoolean(false) }
 
     val httpDataSourceFactory = remember {
         DefaultHttpDataSource.Factory()
@@ -409,23 +433,44 @@ fun VideoPlayerScreen(
             .setReadTimeoutMs(15_000)
     }
 
-    // Single reused ExoPlayer with memory-bounded LoadControl (32 MB byte cap prevents OOM/LMK kill)
+    // Single reused ExoPlayer with tier- and thermal-bounded LoadControl to avoid OOM/LMK/overheating
     val exoPlayer = remember {
+        val initialCfg = DevicePerformanceMonitor.currentConfig()
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                15_000, // minBufferMs
-                45_000, // maxBufferMs
+                initialCfg.vodMinBufferMs,
+                initialCfg.vodMaxBufferMs,
                 500,    // bufferForPlaybackMs (immediate playback as first frames arrive)
                 1_500   // bufferForPlaybackAfterRebufferMs
             )
-            .setTargetBufferBytes(32 * 1024 * 1024)
-            .setBackBuffer(30_000, false)
+            .setTargetBufferBytes(initialCfg.vodTargetBufferBytes)
+            .setBackBuffer(initialCfg.vodBackBufferMs, false)
             .setPrioritizeTimeOverSizeThresholds(false)
             .build()
 
-        ExoPlayer.Builder(context)
+        val renderersFactory = DefaultRenderersFactory(context).setEnableDecoderFallback(true)
+        ExoPlayer.Builder(context, renderersFactory)
             .setLoadControl(loadControl)
             .build()
+    }
+
+    LaunchedEffect(exoPlayer, runtimeConfig.maxVideoHeightPx, selectedQualityTier) {
+        if (isPlayerReleasedRef.get() || isPlayerReleased) return@LaunchedEffect
+        val userMaxH = selectedQualityTier.maxHeight
+        val effectiveMaxH = when {
+            userMaxH != null && runtimeConfig.maxVideoHeightPx < Int.MAX_VALUE -> minOf(userMaxH, runtimeConfig.maxVideoHeightPx)
+            userMaxH != null -> userMaxH
+            else -> runtimeConfig.maxVideoHeightPx
+        }
+        runCatching {
+            val builder = exoPlayer.trackSelectionParameters.buildUpon()
+            if (effectiveMaxH < Int.MAX_VALUE) {
+                builder.setMaxVideoSize(Int.MAX_VALUE, effectiveMaxH)
+            } else {
+                builder.clearVideoSizeConstraints()
+            }
+            exoPlayer.trackSelectionParameters = builder.build()
+        }
     }
 
     var activeMediaSourceFactory by remember { mutableStateOf<DefaultMediaSourceFactory?>(null) }
@@ -439,11 +484,13 @@ fun VideoPlayerScreen(
     val latestCurrentPositionMs by rememberUpdatedState(currentPositionMs)
 
     LaunchedEffect(item.id, candidateIndex, resolvedStreamUri, forceHlsMime, activeHeaders) {
-        if (isPlayerReleased) return@LaunchedEffect
+        if (isPlayerReleasedRef.get() || isPlayerReleased) return@LaunchedEffect
         if (resolvedStreamUri.isBlank()) {
             runCatching {
-                exoPlayer.stop()
-                exoPlayer.clearMediaItems()
+                if (!isPlayerReleasedRef.get()) {
+                    exoPlayer.stop()
+                    exoPlayer.clearMediaItems()
+                }
             }
             return@LaunchedEffect
         }
@@ -516,15 +563,18 @@ fun VideoPlayerScreen(
         }
 
         val mediaSource = mediaSourceFactory.createMediaSource(mediaBuilder.build())
-        val startPos = resumePositionMs
-        if (startPos > 0L) {
-            exoPlayer.setMediaSource(mediaSource, startPos)
-        } else {
-            exoPlayer.setMediaSource(mediaSource)
+        if (isPlayerReleasedRef.get() || isPlayerReleased) return@LaunchedEffect
+        runCatching {
+            val startPos = resumePositionMs
+            if (startPos > 0L) {
+                exoPlayer.setMediaSource(mediaSource, startPos)
+            } else {
+                exoPlayer.setMediaSource(mediaSource)
+            }
+            exoPlayer.setPlaybackSpeed(playbackSpeed)
+            exoPlayer.prepare()
+            exoPlayer.playWhenReady = true
         }
-        exoPlayer.setPlaybackSpeed(playbackSpeed)
-        exoPlayer.prepare()
-        exoPlayer.playWhenReady = true
     }
 
     // Progress-aware startup stall guard
@@ -579,7 +629,7 @@ fun VideoPlayerScreen(
     // Lifecycle awareness: release single ExoPlayer ONLY on exit while saving watch progress cleanly
     DisposableEffect(lifecycleOwner, exoPlayer) {
         fun releasePlayerSafely() {
-            if (!isPlayerReleased) {
+            if (isPlayerReleasedRef.compareAndSet(false, true)) {
                 isPlayerReleased = true
                 runCatching {
                     val currentPos = exoPlayer.currentPosition
@@ -587,15 +637,16 @@ fun VideoPlayerScreen(
                     if (duration > 0) {
                         latestOnUpdateProgress?.invoke(currentPos, duration)
                     }
-                    exoPlayer.release()
                 }
+                runCatching { exoPlayer.stop() }
+                runCatching { exoPlayer.release() }
             }
         }
 
         val lifecycleObserver = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_STOP -> {
-                    if (!isPlayerReleased) {
+                    if (!isPlayerReleasedRef.get()) {
                         runCatching {
                             val currentPos = exoPlayer.currentPosition
                             val duration = exoPlayer.duration
@@ -644,10 +695,13 @@ fun VideoPlayerScreen(
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW && !isPlayerReleased) {
-                    exoPlayer.seekToDefaultPosition()
-                    exoPlayer.prepare()
-                    exoPlayer.playWhenReady = true
+                if (isPlayerReleasedRef.get()) return
+                if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+                    runCatching {
+                        exoPlayer.seekToDefaultPosition()
+                        exoPlayer.prepare()
+                        exoPlayer.playWhenReady = true
+                    }
                     return
                 }
                 val curUri = latestResolvedStreamUri
@@ -660,15 +714,17 @@ fun VideoPlayerScreen(
                 } else if (latestHasMoreCandidates) {
                     torrentEngine.stop()
                     candidateIndex++
-                } else if (transientRetryCount < 2 && curUri.isNotBlank() && !isPlayerReleased) {
+                } else if (transientRetryCount < 2 && curUri.isNotBlank() && !isPlayerReleasedRef.get()) {
                     transientRetryCount++
                     isBuffering = true
-                    val resumeAt = latestCurrentPositionMs.coerceAtLeast(0L)
-                    if (resumeAt > 0L) {
-                        exoPlayer.seekTo(resumeAt)
+                    runCatching {
+                        val resumeAt = latestCurrentPositionMs.coerceAtLeast(0L)
+                        if (resumeAt > 0L) {
+                            exoPlayer.seekTo(resumeAt)
+                        }
+                        exoPlayer.prepare()
+                        exoPlayer.playWhenReady = true
                     }
-                    exoPlayer.prepare()
-                    exoPlayer.playWhenReady = true
                 } else {
                     isBuffering = false
                     playerErrorMessage = error.localizedMessage ?: "Unable to play this stream."
@@ -719,7 +775,7 @@ fun VideoPlayerScreen(
                     }
                 }
             }
-            delay(500L)
+            delay(runtimeConfig.playerPollIntervalMs)
         }
     }
 
@@ -790,22 +846,134 @@ fun VideoPlayerScreen(
     }
 
     fun seekByDelta(deltaMs: Long) {
-        val maxPos = if (durationMs > 0L) durationMs else Long.MAX_VALUE
-        val target = (exoPlayer.currentPosition + deltaMs).coerceIn(0L, maxPos)
-        exoPlayer.seekTo(target)
-        currentPositionMs = target
-        resumePositionMs = target
-        if (isTorrentStream && durationMs > 0L) {
-            torrentEngine.updatePlayheadFraction(target.toFloat() / durationMs.toFloat())
+        if (isPlayerReleasedRef.get()) return
+        runCatching {
+            val maxPos = if (durationMs > 0L) durationMs else Long.MAX_VALUE
+            val target = (exoPlayer.currentPosition + deltaMs).coerceIn(0L, maxPos)
+            exoPlayer.seekTo(target)
+            currentPositionMs = target
+            resumePositionMs = target
+            if (isTorrentStream && durationMs > 0L) {
+                torrentEngine.updatePlayheadFraction(target.toFloat() / durationMs.toFloat())
+            }
         }
     }
 
     val edgeGuardPx = with(density) { 28.dp.toPx() }
 
+    LaunchedEffect(controlsVisible, isLocked, activeMenu) {
+        if (!controlsVisible && !isLocked && activeMenu == PlayerMenuType.NONE) {
+            runCatching { rootFocusRequester.requestFocus() }
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
+            .focusRequester(rootFocusRequester)
+            .focusable()
+            .onPreviewKeyEvent { event ->
+                val native = event.nativeKeyEvent
+                if (native.action != AndroidKeyEvent.ACTION_DOWN) return@onPreviewKeyEvent false
+                when (native.keyCode) {
+                    AndroidKeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                        if (!isLocked && resolvedStreamUri.isNotBlank() && !isPlayerReleasedRef.get()) {
+                            runCatching {
+                                if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                            }
+                            controlsVisible = true
+                            return@onPreviewKeyEvent true
+                        }
+                        false
+                    }
+                    AndroidKeyEvent.KEYCODE_MEDIA_PLAY -> {
+                        if (!isLocked && resolvedStreamUri.isNotBlank() && !isPlayerReleasedRef.get()) {
+                            runCatching { exoPlayer.play() }
+                            controlsVisible = true
+                            return@onPreviewKeyEvent true
+                        }
+                        false
+                    }
+                    AndroidKeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                        if (!isLocked && resolvedStreamUri.isNotBlank() && !isPlayerReleasedRef.get()) {
+                            runCatching { exoPlayer.pause() }
+                            controlsVisible = true
+                            return@onPreviewKeyEvent true
+                        }
+                        false
+                    }
+                    AndroidKeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                        if (!isLocked && resolvedStreamUri.isNotBlank()) {
+                            seekByDelta(10_000L)
+                            doubleTapDeltaSec = if (doubleTapFeedbackSideRight == true) doubleTapDeltaSec + 10 else 10
+                            doubleTapFeedbackSideRight = true
+                            doubleTapNonce++
+                            return@onPreviewKeyEvent true
+                        }
+                        false
+                    }
+                    AndroidKeyEvent.KEYCODE_MEDIA_REWIND -> {
+                        if (!isLocked && resolvedStreamUri.isNotBlank()) {
+                            seekByDelta(-10_000L)
+                            doubleTapDeltaSec = if (doubleTapFeedbackSideRight == false) doubleTapDeltaSec - 10 else -10
+                            doubleTapFeedbackSideRight = false
+                            doubleTapNonce++
+                            return@onPreviewKeyEvent true
+                        }
+                        false
+                    }
+                    AndroidKeyEvent.KEYCODE_DPAD_LEFT -> {
+                        if (!isLocked && activeMenu == PlayerMenuType.NONE && !controlsVisible && resolvedStreamUri.isNotBlank()) {
+                            seekByDelta(-10_000L)
+                            doubleTapDeltaSec = if (doubleTapFeedbackSideRight == false) doubleTapDeltaSec - 10 else -10
+                            doubleTapFeedbackSideRight = false
+                            doubleTapNonce++
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        if (!isLocked && activeMenu == PlayerMenuType.NONE && !controlsVisible && resolvedStreamUri.isNotBlank()) {
+                            seekByDelta(10_000L)
+                            doubleTapDeltaSec = if (doubleTapFeedbackSideRight == true) doubleTapDeltaSec + 10 else 10
+                            doubleTapFeedbackSideRight = true
+                            doubleTapNonce++
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    AndroidKeyEvent.KEYCODE_DPAD_CENTER,
+                    AndroidKeyEvent.KEYCODE_ENTER -> {
+                        if (!isLocked && activeMenu == PlayerMenuType.NONE && !controlsVisible && resolvedStreamUri.isNotBlank()) {
+                            if (!isPlayerReleasedRef.get()) {
+                                runCatching {
+                                    if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                                }
+                            }
+                            controlsVisible = true
+                            true
+                        } else if (isLocked) {
+                            showUnlockButton = true
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    AndroidKeyEvent.KEYCODE_DPAD_UP,
+                    AndroidKeyEvent.KEYCODE_DPAD_DOWN -> {
+                        if (!isLocked && activeMenu == PlayerMenuType.NONE && !controlsVisible && resolvedStreamUri.isNotBlank()) {
+                            controlsVisible = true
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    else -> false
+                }
+            }
             .onSizeChanged { playerBoxSize = it }
             .pointerInput(isLocked, resolvedStreamUri, durationMs, isTorrentStream) {
                 detectTapGestures(
@@ -916,11 +1084,13 @@ fun VideoPlayerScreen(
                     }
                 },
                 update = { viewRef ->
-                    if (viewRef.player !== exoPlayer) {
-                        viewRef.player = exoPlayer
+                    if (!isPlayerReleasedRef.get()) {
+                        if (viewRef.player !== exoPlayer) {
+                            viewRef.player = exoPlayer
+                        }
+                        viewRef.keepScreenOn = true
+                        viewRef.resizeMode = aspectOption.mode
                     }
-                    viewRef.keepScreenOn = true
-                    viewRef.resizeMode = aspectOption.mode
                     viewRef.subtitleView?.apply {
                         setApplyEmbeddedStyles(false)
                         setApplyEmbeddedFontSizes(false)
@@ -1069,10 +1239,12 @@ fun VideoPlayerScreen(
                             displayTitle = canonicalTitle,
                             hasFallbacks = hasMoreCandidates
                         )
-                    } else if (resolvedStreamUri.isNotBlank()) {
+                    } else if (resolvedStreamUri.isNotBlank() && !isPlayerReleasedRef.get()) {
                         isBuffering = true
-                        exoPlayer.prepare()
-                        exoPlayer.playWhenReady = true
+                        runCatching {
+                            exoPlayer.prepare()
+                            exoPlayer.playWhenReady = true
+                        }
                     }
                 },
                 modifier = Modifier.displayCutoutPadding()
@@ -1143,6 +1315,7 @@ fun VideoPlayerScreen(
                             onClick = onBack,
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
+                                .tvFocusable(shape = CircleShape)
                                 .testTag("player_back_button")
                         ) {
                             Icon(
@@ -1180,6 +1353,7 @@ fun VideoPlayerScreen(
                             },
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
+                                .tvFocusable(shape = CircleShape)
                                 .testTag("player_bookmark_button")
                         ) {
                             Icon(
@@ -1198,6 +1372,7 @@ fun VideoPlayerScreen(
                             },
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
+                                .tvFocusable(shape = CircleShape)
                                 .testTag("player_lock_button")
                         ) {
                             Icon(
@@ -1227,6 +1402,7 @@ fun VideoPlayerScreen(
                                 .size(48.dp)
                                 .clip(CircleShape)
                                 .background(Color(0x66000000))
+                                .tvFocusable(shape = CircleShape)
                                 .testTag("player_prev_episode")
                         ) {
                             Icon(
@@ -1244,6 +1420,7 @@ fun VideoPlayerScreen(
                             .size(52.dp)
                             .clip(CircleShape)
                             .background(Color(0x66000000))
+                            .tvFocusable(shape = CircleShape)
                             .testTag("player_rewind_10")
                     ) {
                         Icon(
@@ -1259,11 +1436,16 @@ fun VideoPlayerScreen(
                             .size(66.dp)
                             .clip(CircleShape)
                             .background(Color(0x99000000))
+                            .tvFocusable(shape = CircleShape)
                             .clickable {
-                                if (exoPlayer.isPlaying) {
-                                    exoPlayer.pause()
-                                } else {
-                                    exoPlayer.play()
+                                if (!isPlayerReleasedRef.get()) {
+                                    runCatching {
+                                        if (exoPlayer.isPlaying) {
+                                            exoPlayer.pause()
+                                        } else {
+                                            exoPlayer.play()
+                                        }
+                                    }
                                 }
                             }
                             .testTag("player_play_pause"),
@@ -1293,6 +1475,7 @@ fun VideoPlayerScreen(
                             .size(52.dp)
                             .clip(CircleShape)
                             .background(Color(0x66000000))
+                            .tvFocusable(shape = CircleShape)
                             .testTag("player_forward_10")
                     ) {
                         Icon(
@@ -1311,6 +1494,7 @@ fun VideoPlayerScreen(
                                 .size(48.dp)
                                 .clip(CircleShape)
                                 .background(Color(0x66000000))
+                                .tvFocusable(shape = CircleShape)
                                 .testTag("player_next_episode")
                         ) {
                             Icon(
@@ -1348,7 +1532,9 @@ fun VideoPlayerScreen(
                             scrubPositionMs = targetMs
                         },
                         onScrubFinish = { targetMs ->
-                            exoPlayer.seekTo(targetMs)
+                            if (!isPlayerReleasedRef.get()) {
+                                runCatching { exoPlayer.seekTo(targetMs) }
+                            }
                             currentPositionMs = targetMs
                             resumePositionMs = targetMs
                             isScrubbing = false
@@ -1424,6 +1610,7 @@ fun VideoPlayerScreen(
                                 },
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
+                                    .tvFocusable(shape = CircleShape)
                                     .testTag("player_fullscreen_button")
                             ) {
                                 Icon(
@@ -1461,20 +1648,28 @@ fun VideoPlayerScreen(
                     },
                     onDisableSubtitles = {
                         subtitlesEnabled = false
-                        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
-                            .buildUpon()
-                            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-                            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-                            .build()
+                        if (!isPlayerReleasedRef.get()) {
+                            runCatching {
+                                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                                    .buildUpon()
+                                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                                    .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                                    .build()
+                            }
+                        }
                         activeMenu = PlayerMenuType.NONE
                     },
                     onSelectSubtitleTrack = { group, trackIndex ->
                         subtitlesEnabled = true
-                        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
-                            .buildUpon()
-                            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, trackIndex))
-                            .build()
+                        if (!isPlayerReleasedRef.get()) {
+                            runCatching {
+                                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                                    .buildUpon()
+                                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                                    .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, trackIndex))
+                                    .build()
+                            }
+                        }
                         activeMenu = PlayerMenuType.NONE
                     },
                     onDismiss = { activeMenu = PlayerMenuType.NONE },
@@ -1483,49 +1678,51 @@ fun VideoPlayerScreen(
                     onSelectOnlineSubtitle = { chosenSub ->
                         selectedOnlineSubUrl = chosenSub.url
                         subtitlesEnabled = true
-                        if (resolvedStreamUri.isNotBlank()) {
-                            val reordered = (listOf(chosenSub) + activeSubtitles).distinctBy { it.url }.take(6)
-                            val subtitleConfigs = reordered.mapIndexed { idx, sub ->
-                                val mimeType = when {
-                                    sub.url.contains(".vtt", ignoreCase = true) -> MimeTypes.TEXT_VTT
-                                    sub.url.contains(".ass", ignoreCase = true) || sub.url.contains(".ssa", ignoreCase = true) -> MimeTypes.TEXT_SSA
-                                    else -> MimeTypes.APPLICATION_SUBRIP
+                        if (resolvedStreamUri.isNotBlank() && !isPlayerReleasedRef.get()) {
+                            runCatching {
+                                val reordered = (listOf(chosenSub) + activeSubtitles).distinctBy { it.url }.take(6)
+                                val subtitleConfigs = reordered.mapIndexed { idx, sub ->
+                                    val mimeType = when {
+                                        sub.url.contains(".vtt", ignoreCase = true) -> MimeTypes.TEXT_VTT
+                                        sub.url.contains(".ass", ignoreCase = true) || sub.url.contains(".ssa", ignoreCase = true) -> MimeTypes.TEXT_SSA
+                                        else -> MimeTypes.APPLICATION_SUBRIP
+                                    }
+                                    ExoMediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url))
+                                        .setMimeType(mimeType)
+                                        .setLanguage(sub.lang)
+                                        .setLabel(sub.label ?: sub.lang)
+                                        .apply { if (idx == 0) setSelectionFlags(C.SELECTION_FLAG_DEFAULT) }
+                                        .build()
                                 }
-                                ExoMediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url))
-                                    .setMimeType(mimeType)
-                                    .setLanguage(sub.lang)
-                                    .setLabel(sub.label ?: sub.lang)
-                                    .apply { if (idx == 0) setSelectionFlags(C.SELECTION_FLAG_DEFAULT) }
+                                val parsedUri = if (resolvedStreamUri.startsWith("/")) {
+                                    Uri.fromFile(File(resolvedStreamUri))
+                                } else {
+                                    Uri.parse(resolvedStreamUri)
+                                }
+                                val pos = exoPlayer.currentPosition.coerceAtLeast(currentPositionMs)
+                                val wasPlaying = exoPlayer.isPlaying || exoPlayer.playWhenReady
+                                val builder = ExoMediaItem.Builder()
+                                    .setUri(parsedUri)
+                                    .setSubtitleConfigurations(subtitleConfigs)
+                                if (forceHlsMime || resolvedStreamUri.contains(".m3u8", ignoreCase = true) || resolvedStreamUri.contains("/hls", ignoreCase = true)) {
+                                    builder.setMimeType(MimeTypes.APPLICATION_M3U8)
+                                } else if (resolvedStreamUri.contains(".mpd", ignoreCase = true)) {
+                                    builder.setMimeType(MimeTypes.APPLICATION_MPD)
+                                }
+                                val factory = activeMediaSourceFactory
+                                if (factory != null) {
+                                    exoPlayer.setMediaSource(factory.createMediaSource(builder.build()), pos)
+                                } else {
+                                    exoPlayer.setMediaItem(builder.build(), pos)
+                                }
+                                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                                    .buildUpon()
+                                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                                    .clearOverridesOfType(C.TRACK_TYPE_TEXT)
                                     .build()
+                                exoPlayer.prepare()
+                                exoPlayer.playWhenReady = wasPlaying
                             }
-                            val parsedUri = if (resolvedStreamUri.startsWith("/")) {
-                                Uri.fromFile(File(resolvedStreamUri))
-                            } else {
-                                Uri.parse(resolvedStreamUri)
-                            }
-                            val pos = exoPlayer.currentPosition.coerceAtLeast(currentPositionMs)
-                            val wasPlaying = exoPlayer.isPlaying || exoPlayer.playWhenReady
-                            val builder = ExoMediaItem.Builder()
-                                .setUri(parsedUri)
-                                .setSubtitleConfigurations(subtitleConfigs)
-                            if (forceHlsMime || resolvedStreamUri.contains(".m3u8", ignoreCase = true) || resolvedStreamUri.contains("/hls", ignoreCase = true)) {
-                                builder.setMimeType(MimeTypes.APPLICATION_M3U8)
-                            } else if (resolvedStreamUri.contains(".mpd", ignoreCase = true)) {
-                                builder.setMimeType(MimeTypes.APPLICATION_MPD)
-                            }
-                            val factory = activeMediaSourceFactory
-                            if (factory != null) {
-                                exoPlayer.setMediaSource(factory.createMediaSource(builder.build()), pos)
-                            } else {
-                                exoPlayer.setMediaItem(builder.build(), pos)
-                            }
-                            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
-                                .buildUpon()
-                                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-                                .build()
-                            exoPlayer.prepare()
-                            exoPlayer.playWhenReady = wasPlaying
                         }
                         activeMenu = PlayerMenuType.NONE
                     }
@@ -1536,7 +1733,9 @@ fun VideoPlayerScreen(
                     currentSpeed = playbackSpeed,
                     onSelectSpeed = { speed ->
                         playbackSpeed = speed
-                        exoPlayer.setPlaybackSpeed(speed)
+                        if (!isPlayerReleasedRef.get()) {
+                            runCatching { exoPlayer.setPlaybackSpeed(speed) }
+                        }
                         activeMenu = PlayerMenuType.NONE
                     },
                     onDismiss = { activeMenu = PlayerMenuType.NONE }
@@ -1554,21 +1753,31 @@ fun VideoPlayerScreen(
                         val hasAdaptiveTracks = videoGroups.sumOf { it.length } > 1
 
                         if (tier == StreamQualityTier.AUTO && hasAdaptiveTracks) {
-                            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
-                                .buildUpon()
-                                .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
-                                .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
-                                .build()
+                            if (!isPlayerReleasedRef.get()) {
+                                runCatching {
+                                    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                                        .buildUpon()
+                                        .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+                                        .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
+                                        .build()
+                                }
+                            }
                         } else if (targetHeight != null && hasAdaptiveTracks) {
-                            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
-                                .buildUpon()
-                                .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
-                                .setMaxVideoSize(Int.MAX_VALUE, targetHeight)
-                                .build()
+                            if (!isPlayerReleasedRef.get()) {
+                                runCatching {
+                                    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                                        .buildUpon()
+                                        .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+                                        .setMaxVideoSize(Int.MAX_VALUE, targetHeight)
+                                        .build()
+                                }
+                            }
                         } else {
                             val matchingCandidateIdx = findCandidateIndexForQuality(candidateStreams, tier)
                             if (matchingCandidateIdx != null && matchingCandidateIdx != candidateIndex) {
-                                resumePositionMs = exoPlayer.currentPosition.coerceAtLeast(currentPositionMs)
+                                resumePositionMs = if (!isPlayerReleasedRef.get()) {
+                                    runCatching { exoPlayer.currentPosition }.getOrDefault(currentPositionMs).coerceAtLeast(currentPositionMs)
+                                } else currentPositionMs
                                 hasReachedReady = false
                                 isBuffering = true
                                 torrentEngine.stop()
@@ -1578,18 +1787,26 @@ fun VideoPlayerScreen(
                         activeMenu = PlayerMenuType.NONE
                     },
                     onSelectAudioTrack = { group, trackIndex ->
-                        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
-                            .buildUpon()
-                            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, trackIndex))
-                            .build()
+                        if (!isPlayerReleasedRef.get()) {
+                            runCatching {
+                                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                                    .buildUpon()
+                                    .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, trackIndex))
+                                    .build()
+                            }
+                        }
                         activeMenu = PlayerMenuType.NONE
                     },
                     onSelectVideoTrack = { group, trackIndex ->
                         selectedQualityTier = StreamQualityTier.AUTO
-                        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
-                            .buildUpon()
-                            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, trackIndex))
-                            .build()
+                        if (!isPlayerReleasedRef.get()) {
+                            runCatching {
+                                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                                    .buildUpon()
+                                    .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, trackIndex))
+                                    .build()
+                            }
+                        }
                         activeMenu = PlayerMenuType.NONE
                     },
                     onDismiss = { activeMenu = PlayerMenuType.NONE }

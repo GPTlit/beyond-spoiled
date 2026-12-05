@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.model.MediaItem
 import com.example.data.model.MediaType
 import com.example.data.stremio.model.AddonCatalogFeed
+import com.example.performance.LocalAdaptiveRuntimeConfig
 import com.example.prefs.LocalAppStrings
 import com.example.ui.components.BeyondInfinityLoader
 import com.example.ui.home.RealMoviePosterCard
@@ -61,6 +62,8 @@ fun MoviesScreen(
     }
 
     val strings = LocalAppStrings.current
+    val runtimeConfig = LocalAdaptiveRuntimeConfig.current
+    val sidePadding = if (runtimeConfig.isAndroidTv) 28.dp else 16.dp
 
     Column(
         modifier = modifier
@@ -74,7 +77,7 @@ fun MoviesScreen(
             color = MaterialTheme.colorScheme.onBackground,
             fontSize = 28.sp,
             fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 10.dp)
+            modifier = Modifier.padding(start = sidePadding, top = 12.dp, bottom = 10.dp)
         )
 
         if (shelves.isEmpty()) {
@@ -97,7 +100,7 @@ fun MoviesScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                                .padding(horizontal = sidePadding, vertical = 4.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -126,7 +129,7 @@ fun MoviesScreen(
                         Spacer(modifier = Modifier.height(8.dp))
 
                         LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            contentPadding = PaddingValues(horizontal = sidePadding),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier.testTag("movies_shelf_${shelf.id}")
                         ) {

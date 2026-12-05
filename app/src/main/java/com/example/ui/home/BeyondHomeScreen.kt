@@ -43,11 +43,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import com.example.performance.LocalAdaptiveRuntimeConfig
 import com.example.prefs.LocalAppStrings
 import com.example.ui.cast.CastDialog
 import com.example.ui.components.BeyondInfinityLoader
 import com.example.ui.details.OverflowActionSheet
 import com.example.ui.navigation.Screen
+import com.example.ui.tv.tvFocusable
 import kotlinx.coroutines.delay
 
 @Composable
@@ -65,14 +70,19 @@ fun BeyondHomeScreen(
     val overflowMedia by viewModel.overflowMedia.collectAsState()
     val isCastDialogOpen by viewModel.isCastDialogOpen.collectAsState()
     val listState = rememberLazyListState()
+    val runtimeConfig = LocalAdaptiveRuntimeConfig.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val horizontalPad = if (runtimeConfig.isAndroidTv) 28.dp else 16.dp
 
     var heroIndex by remember { mutableIntStateOf(0) }
-    LaunchedEffect(heroItems) {
+    LaunchedEffect(heroItems, runtimeConfig.enableAutoHeroRotation, lifecycleOwner) {
         heroIndex = 0
-        if (heroItems.size > 1) {
-            while (true) {
-                delay(6500L)
-                heroIndex = (heroIndex + 1) % heroItems.size
+        if (runtimeConfig.enableAutoHeroRotation && heroItems.size > 1) {
+            lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (true) {
+                    delay(runtimeConfig.heroRotationIntervalMs)
+                    heroIndex = (heroIndex + 1) % heroItems.size
+                }
             }
         }
     }
@@ -88,7 +98,7 @@ fun BeyondHomeScreen(
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 28.dp)
+            contentPadding = PaddingValues(bottom = if (runtimeConfig.isAndroidTv) 36.dp else 28.dp)
         ) {
             item(key = "home_header", contentType = "header") {
                 BeyondHeader(
@@ -101,11 +111,12 @@ fun BeyondHomeScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .padding(horizontal = horizontalPad, vertical = 6.dp)
                         .minimumInteractiveComponentSize()
                         .height(48.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .background(MaterialTheme.colorScheme.surface)
+                        .tvFocusable(shape = RoundedCornerShape(14.dp), focusScale = 1.015f)
                         .clickable { onNavigate(Screen.Search) }
                         .padding(horizontal = 14.dp)
                         .testTag("home_search_bar"),
@@ -131,9 +142,17 @@ fun BeyondHomeScreen(
             if (activeHero != null) {
                 item(key = "hero_spotlight_slot", contentType = "hero") {
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        Crossfade(targetState = activeHero, label = "hero_rotate") { hero ->
+                        if (runtimeConfig.enableRichMotion) {
+                            Crossfade(targetState = activeHero, label = "hero_rotate") { hero ->
+                                HeroSpotlightBanner(
+                                    item = hero,
+                                    onPlayClick = { viewModel.quickPlayOrOpenDetails(it) },
+                                    onDetailsClick = { viewModel.onMediaClicked(it) }
+                                )
+                            }
+                        } else {
                             HeroSpotlightBanner(
-                                item = hero,
+                                item = activeHero,
                                 onPlayClick = { viewModel.quickPlayOrOpenDetails(it) },
                                 onDetailsClick = { viewModel.onMediaClicked(it) }
                             )
@@ -159,6 +178,7 @@ fun BeyondHomeScreen(
                                                 if (selected) MaterialTheme.colorScheme.onBackground
                                                 else MaterialTheme.colorScheme.outlineVariant
                                             )
+                                            .tvFocusable(shape = RoundedCornerShape(4.dp), borderWidth = 1.5.dp, focusScale = 1.15f)
                                             .clickable { heroIndex = idx }
                                     )
                                 }

@@ -1,5 +1,6 @@
 package com.example.live.data.api
 
+import com.example.BeyondApplication
 import com.example.live.data.database.EpgProgrammeEntity
 import com.example.live.data.database.LiveCredentialVault
 import com.example.live.data.database.SupabaseConfig
@@ -19,7 +20,6 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.concurrent.TimeUnit
 
 data class SupabaseChannelSearchResult(
     val channels: List<LiveChannelWithServerEpg>,
@@ -71,10 +71,7 @@ class SupabaseRestClient(
 
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
         private val defaultClient: OkHttpClient by lazy {
-            OkHttpClient.Builder()
-                .connectTimeout(10, TimeUnit.SECONDS)
-                .readTimeout(20, TimeUnit.SECONDS)
-                .build()
+            BeyondApplication.httpClient(connectTimeoutSec = 10L, readTimeoutSec = 20L)
         }
     }
 
@@ -154,6 +151,20 @@ class SupabaseRestClient(
 
             client.newCall(req).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
+                if (resp.code == 404) {
+                    return@withContext queryChannelsPostgrestTableFallback(
+                        cfg = cfg,
+                        query = query,
+                        category = category,
+                        region = region,
+                        language = language,
+                        onlyPriority = onlyPriority,
+                        excludePriority = excludePriority,
+                        limit = limit,
+                        offset = offset,
+                        providerId = providerId
+                    )
+                }
                 if (!resp.isSuccessful) {
                     return@withContext Result.failure(IllegalStateException("Supabase RPC HTTP ${resp.code}: $raw"))
                 }
@@ -176,6 +187,124 @@ class SupabaseRestClient(
         }
     }
 
+    private fun queryChannelsPostgrestTableFallback(
+        cfg: SupabaseConfig,
+        query: String,
+        category: String,
+        region: String,
+        language: String,
+        onlyPriority: Boolean,
+        excludePriority: Boolean,
+        limit: Int,
+        offset: Int,
+        providerId: String
+    ): Result<SupabaseChannelSearchResult> {
+        val baseParsed = "${cfg.baseUrl}/rest/v1/public_iptv_channels".toHttpUrlOrNull()
+            ?: return Result.failure(IllegalStateException("Invalid Supabase URL"))
+        val urlBuilder = baseParsed.newBuilder()
+            .addQueryParameter("select", "*")
+            .addQueryParameter("is_active", "eq.true")
+            .addQueryParameter("playback_status", "neq.UNSUPPORTED")
+            .addQueryParameter("order", "is_priority.desc,priority_rank.asc,name.asc")
+            .addQueryParameter("limit", limit.toString())
+            .addQueryParameter("offset", offset.toString())
+
+        if (onlyPriority) {
+            urlBuilder.addQueryParameter("is_priority", "eq.true")
+        } else if (excludePriority) {
+            urlBuilder.addQueryParameter("is_priority", "eq.false")
+        }
+
+        val orClauses = mutableListOf<String>()
+
+        val cat = category.trim()
+        when {
+            cat.equals("Arabic Sports", ignoreCase = true) -> {
+                urlBuilder.addQueryParameter("is_arabic", "eq.true")
+                orClauses.add("(is_sports.eq.true,is_football.eq.true)")
+            }
+            cat.equals("International Sports", ignoreCase = true) -> {
+                urlBuilder.addQueryParameter("is_arabic", "eq.false")
+                orClauses.add("(is_sports.eq.true,is_football.eq.true)")
+            }
+            cat.equals("Working", ignoreCase = true) -> {
+                urlBuilder.addQueryParameter("playback_status", "eq.WORKING")
+            }
+            cat.equals("Unavailable", ignoreCase = true) -> {
+                urlBuilder.addQueryParameter("playback_status", "eq.UNAVAILABLE")
+            }
+            cat.equals("Football", ignoreCase = true) -> {
+                urlBuilder.addQueryParameter("is_football", "eq.true")
+            }
+            cat.equals("Sports", ignoreCase = true) -> {
+                orClauses.add("(is_sports.eq.true,is_football.eq.true)")
+            }
+            cat.isNotBlank() && !cat.equals("All", ignoreCase = true) -> {
+                urlBuilder.addQueryParameter("category", "ilike.$cat")
+            }
+        }
+
+        val reg = region.trim()
+        if (reg.isNotBlank() && !reg.equals("All Regions", ignoreCase = true)) {
+            orClauses.add("(country_region.ilike.$reg,country_name.ilike.$reg)")
+        }
+
+        val lang = language.trim()
+        if (lang.isNotBlank() && !lang.equals("All Languages", ignoreCase = true)) {
+            if (lang.equals("Arabic", ignoreCase = true)) {
+                orClauses.add("(is_arabic.eq.true,language_code.ilike.ara)")
+            } else {
+                orClauses.add("(language_name.ilike.$lang,language_code.ilike.$lang)")
+            }
+        }
+
+        val q = query.trim()
+            .replace("*", "")
+            .replace(",", " ")
+            .replace("(", "")
+            .replace(")", "")
+            .replace(";", "")
+        if (q.isNotBlank()) {
+            orClauses.add(
+                "(name.ilike.*$q*,original_name.ilike.*$q*,category.ilike.*$q*,country_name.ilike.*$q*,tvg_id.ilike.*$q*)"
+            )
+        }
+
+        when {
+            orClauses.size == 1 -> urlBuilder.addQueryParameter("or", orClauses.first())
+            orClauses.size > 1 -> urlBuilder.addQueryParameter(
+                "and",
+                "(${orClauses.joinToString(",") { "or$it" }})"
+            )
+        }
+
+        val req = baseRequestBuilder(urlBuilder.build().toString(), cfg)
+            .header("Prefer", "count=exact")
+            .get()
+            .build()
+
+        client.newCall(req).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                return Result.failure(IllegalStateException("Supabase table HTTP ${resp.code}: $raw"))
+            }
+            val arr = JSONArray(raw.ifBlank { "[]" })
+            val items = ArrayList<LiveChannelWithServerEpg>(arr.length())
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                items.add(parseChannelRow(obj, providerId))
+            }
+            val parsedTotal = parseContentRangeTotal(resp.header("Content-Range")) ?: (offset + items.size)
+            return Result.success(SupabaseChannelSearchResult(channels = items, totalCount = parsedTotal))
+        }
+    }
+
+    private fun parseContentRangeTotal(header: String?): Int? {
+        if (header.isNullOrBlank()) return null
+        val totalPart = header.substringAfter('/', "").trim()
+        return totalPart.toIntOrNull()
+    }
+
     suspend fun fetchDirectoryStats(): Result<SupabaseDirectoryStats> = withContext(Dispatchers.IO) {
         val cfg = configProvider()
         if (!cfg.isConfigured) {
@@ -188,6 +317,27 @@ class SupabaseRestClient(
                 .build()
             client.newCall(req).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
+                if (resp.code == 404) {
+                    val countReq = baseRequestBuilder(
+                        "${cfg.baseUrl}/rest/v1/public_iptv_channels?select=id&is_active=eq.true&playback_status=neq.UNSUPPORTED&limit=1",
+                        cfg
+                    ).header("Prefer", "count=exact").get().build()
+                    client.newCall(countReq).execute().use { countResp ->
+                        if (!countResp.isSuccessful) {
+                            return@withContext Result.failure(IllegalStateException("Stats fallback HTTP ${countResp.code}"))
+                        }
+                        val total = parseContentRangeTotal(countResp.header("Content-Range")) ?: 0
+                        return@withContext Result.success(
+                            SupabaseDirectoryStats(
+                                totalActive = total,
+                                priorityCount = 0,
+                                remoteOverflowCount = total,
+                                workingCount = 0,
+                                lastUpdatedAt = null
+                            )
+                        )
+                    }
+                }
                 if (!resp.isSuccessful) {
                     return@withContext Result.failure(IllegalStateException("Stats HTTP ${resp.code}"))
                 }
@@ -221,7 +371,7 @@ class SupabaseRestClient(
                     ?: return@withContext Result.failure(IllegalStateException("No football meta row yet"))
                 Result.success(
                     FootballFreshnessInfo(
-                        sourceName = "${obj.optString("source_name", "livescoreFootball")} · Supabase Cache",
+                        sourceName = "Live Schedule",
                         sourceRepoUrl = obj.optString("source_repo_url", LivescoreFootballProvider.REPO_URL),
                         lastSuccessfulSyncAt = obj.optString("last_successful_sync_at").takeIf { it.isNotBlank() && it != "null" },
                         generatedAt = obj.optString("generated_at").takeIf { it.isNotBlank() && it != "null" },
@@ -574,10 +724,13 @@ class SupabaseRestClient(
     }
 
     private fun baseRequestBuilder(url: String, cfg: SupabaseConfig): Request.Builder {
-        return Request.Builder()
+        val builder = Request.Builder()
             .url(url)
-            .header("apikey", cfg.anonKey)
-            .header("Authorization", "Bearer ${cfg.anonKey}")
+            .header("apikey", cfg.cleanAnonKey)
             .header("Accept", "application/json")
+        if (cfg.isJwtKey) {
+            builder.header("Authorization", "Bearer ${cfg.cleanAnonKey}")
+        }
+        return builder
     }
 }

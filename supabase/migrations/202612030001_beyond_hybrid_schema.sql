@@ -355,12 +355,14 @@ AS $$
           )
           AND (
               p.q = ''
-              OR c.name ILIKE '%' || p.q || '%'
-              OR COALESCE(c.original_name, '') ILIKE '%' || p.q || '%'
-              OR c.category ILIKE '%' || p.q || '%'
-              OR COALESCE(c.country_name, '') ILIKE '%' || p.q || '%'
-              OR COALESCE(c.verified_competitions, '') ILIKE '%' || p.q || '%'
-              OR COALESCE(c.tvg_id, '') ILIKE '%' || p.q || '%'
+              OR (
+                  c.name || ' ' ||
+                  COALESCE(c.original_name, '') || ' ' ||
+                  c.category || ' ' ||
+                  COALESCE(c.country_name, '') || ' ' ||
+                  COALESCE(c.verified_competitions, '') || ' ' ||
+                  COALESCE(c.tvg_id, '')
+              ) ILIKE '%' || p.q || '%'
           )
     )
     SELECT

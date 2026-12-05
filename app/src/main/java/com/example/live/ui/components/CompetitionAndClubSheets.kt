@@ -239,7 +239,7 @@ fun CompetitionOverviewSheet(
                             EmptySectionNote("No upcoming matches cached for ${bundle.competitionName}. Open Upcoming tab to sync the full month schedule.")
                         }
                     } else {
-                        items(bundle.upcomingMatches, key = { it.id }) { m ->
+                        items(bundle.upcomingMatches.distinctBy { it.id }, key = { it.id }) { m ->
                             FootballMatchCard(
                                 item = MatchWithChannels(m, emptyList()),
                                 showDateBadge = true,
@@ -505,7 +505,7 @@ fun ClubOverviewSheet(
                                     modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
                                 )
                             }
-                            items(players, key = { "club_sq_${it.id}_${it.name}" }) { player ->
+                            items(players.distinctBy { "${it.id}_${it.name}" }, key = { "club_sq_${it.id}_${it.name}" }) { player ->
                                 LineupPlayerRow(
                                     player = player,
                                     accentColor = ScoreCenterColors.AccentBlue,
@@ -521,7 +521,7 @@ fun ClubOverviewSheet(
                             EmptySectionNote("No upcoming matches cached for ${bundle.teamName} in the 2-month calendar.")
                         }
                     } else {
-                        items(bundle.upcomingMatches, key = { it.id }) { m ->
+                        items(bundle.upcomingMatches.distinctBy { it.id }, key = { it.id }) { m ->
                             FootballMatchCard(
                                 item = MatchWithChannels(m, emptyList()),
                                 showDateBadge = true,

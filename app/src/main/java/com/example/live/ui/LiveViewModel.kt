@@ -289,13 +289,15 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
 
     val totalChannelCount: StateFlow<Int> = combine(
         allChannels,
-        iptvRepository.directoryStats
-    ) { local, stats ->
-        if (stats != null && stats.totalActive > 0) {
+        iptvRepository.directoryStats,
+        _remoteFilterTotalCount
+    ) { local, stats, remoteTotal ->
+        val statsTotal = if (stats != null && stats.totalActive > 0) {
             maxOf(local.size + stats.remoteOverflowCount, stats.totalActive)
         } else {
             local.size
         }
+        maxOf(statsTotal, remoteTotal)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
@@ -704,25 +706,34 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     init {
+        val startupCfg = com.example.performance.DevicePerformanceMonitor.currentConfig()
         runCatching { LiveRefreshWorker.schedulePeriodicRefresh(application) }
         launchSafely {
             iptvRepository.syncImportedPriorityChannels(validateStreams = false)
             iptvRepository.syncExtendedLiveChannels(validateStreams = false)
         }
         launchSafely {
+            if (iptvRepository.isSupabaseHybridActive()) {
+                refreshRemoteDirectory(reset = true)
+            }
+        }
+        launchSafely {
+            if (startupCfg.coolDownMode) {
+                delay(400L)
+            }
             footballRepository.refreshFixturesForDate(MatchDateFilter.TODAY, forceRefresh = false)
             footballRepository.refreshLiveFixtures(forceRefresh = false)
             runCatching { com.example.widget.BeyondAppWidgetProvider.requestUpdate(getApplication()) }
-            delay(900L)
+            delay(startupCfg.staggerStartupDelayMs)
             footballRepository.refreshUpcomingTwoMonths(forceRefresh = false)
         }
         launchSafely {
-            delay(900L)
+            delay(startupCfg.staggerStartupDelayMs)
             iptvRepository.ensurePublicIptvSourceIfNeeded(forceRestore = false)
             epgRepository.refreshForBackgroundMatching()
-            iptvRepository.validateSportsAndHighlightedSources(force = false, maxToProbe = 30)
-            if (iptvRepository.isSupabaseHybridActive()) {
-                refreshRemoteDirectory(reset = true)
+            val probeLimit = com.example.performance.DevicePerformanceMonitor.currentConfig().startupProbeLimit
+            if (probeLimit > 0) {
+                iptvRepository.validateSportsAndHighlightedSources(force = false, maxToProbe = probeLimit)
             }
         }
         launchSafely {
@@ -737,8 +748,11 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
             }
                 .distinctUntilChanged()
                 .collect {
-                    if (_selectedTab.value == LiveSectionTab.ALL_CHANNELS && iptvRepository.isSupabaseHybridActive()) {
-                        refreshRemoteDirectory(reset = true, debounceMs = if (_searchQuery.value.isNotBlank()) 220L else 0L)
+                    val hasActiveQuery = _searchQuery.value.isNotBlank()
+                    if (iptvRepository.isSupabaseHybridActive() &&
+                        (_selectedTab.value == LiveSectionTab.ALL_CHANNELS || hasActiveQuery)
+                    ) {
+                        refreshRemoteDirectory(reset = true, debounceMs = if (hasActiveQuery) 220L else 0L)
                     }
                 }
         }
@@ -776,7 +790,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         val requestOffset = if (reset) 0 else remoteDirectoryOffset
-        val pageSize = 40
+        val pageSize = 60
 
         remoteQueryJob = viewModelScope.launch(safeCoroutineHandler) {
             if (debounceMs > 0L) delay(debounceMs)
@@ -839,6 +853,13 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectTab(tab: LiveSectionTab) {
         _selectedTab.value = tab
+        if (tab == LiveSectionTab.ALL_CHANNELS &&
+            iptvRepository.isSupabaseHybridActive() &&
+            _remotePagedChannels.value.isEmpty() &&
+            !_isLoadingMoreChannels.value
+        ) {
+            refreshRemoteDirectory(reset = true)
+        }
     }
 
     fun updateSearchQuery(query: String) {
@@ -979,7 +1000,11 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
             _isLoadingMatchDetail.value = true
             _matchDetailError.value = null
             try {
-                val res = footballRepository.fetchMatchDetails(match)
+                val res = footballRepository.fetchMatchDetailsProgressive(match) { partial ->
+                    if (_selectedMatchId.value == match.id) {
+                        _matchDetailBundle.value = partial
+                    }
+                }
                 res.fold(
                     onSuccess = { bundle ->
                         if (_selectedMatchId.value == match.id) {
@@ -988,7 +1013,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     },
                     onFailure = { err ->
-                        if (_selectedMatchId.value == match.id) {
+                        if (_selectedMatchId.value == match.id && _matchDetailBundle.value == null) {
                             _matchDetailError.value = err.message ?: "Unable to load match lineups & stats"
                         }
                     }
@@ -996,7 +1021,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
-                if (_selectedMatchId.value == match.id) {
+                if (_selectedMatchId.value == match.id && _matchDetailBundle.value == null) {
                     _matchDetailError.value = t.message ?: "Unable to load match lineups & stats"
                 }
             } finally {
@@ -1319,7 +1344,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         val trimmed = query.trim()
-        if (!iptvRepository.isSupabaseHybridActive() || trimmed.length < 2) {
+        if (!iptvRepository.isSupabaseHybridActive() || trimmed.isEmpty()) {
             return localMatches
         }
         val remoteMatches = iptvRepository.fetchRemoteDirectoryPage(

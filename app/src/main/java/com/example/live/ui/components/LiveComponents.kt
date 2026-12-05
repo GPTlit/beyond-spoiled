@@ -58,6 +58,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.performance.LocalAdaptiveRuntimeConfig
+import com.example.ui.tv.tvFocusable
 import coil.compose.AsyncImage
 import com.example.live.data.api.ArabicSportsCatalog
 import com.example.live.data.database.ChannelSourceEntity
@@ -253,11 +255,25 @@ fun LiveChannelGridButton(
         ArabicSportsCatalog.buildChannelMonogram(channel.name)
     }
     val context = androidx.compose.ui.platform.LocalContext.current
-    val logoRequest = remember(channel.logoUrl, context) {
+    val runtimeConfig = LocalAdaptiveRuntimeConfig.current
+    val logoRequest = remember(
+        channel.logoUrl,
+        context,
+        runtimeConfig.useRgb565Images,
+        runtimeConfig.coolDownMode
+    ) {
         channel.logoUrl?.takeIf { it.isNotBlank() }?.let { url ->
             coil.request.ImageRequest.Builder(context)
                 .data(url)
-                .size(280, 180)
+                .size(
+                    if (runtimeConfig.coolDownMode) 180 else 280,
+                    if (runtimeConfig.coolDownMode) 120 else 180
+                )
+                .bitmapConfig(
+                    if (runtimeConfig.useRgb565Images) android.graphics.Bitmap.Config.RGB_565
+                    else android.graphics.Bitmap.Config.ARGB_8888
+                )
+                .allowHardware(!runtimeConfig.useRgb565Images)
                 .crossfade(false)
                 .build()
         }
@@ -276,16 +292,23 @@ fun LiveChannelGridButton(
             if (isHevcStream) "HEVC" else null
         ).joinToString(" · ")
     }
+    val cardHeight = when {
+        runtimeConfig.isAndroidTv && subtitleText.isNotBlank() -> 148.dp
+        runtimeConfig.isAndroidTv -> 138.dp
+        subtitleText.isNotBlank() -> 136.dp
+        else -> 126.dp
+    }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .height(if (subtitleText.isNotBlank()) 136.dp else 126.dp)
+            .height(cardHeight)
             .clip(RoundedCornerShape(14.dp))
             .background(
                 if (channel.isFavorite) MaterialTheme.colorScheme.surfaceVariant
                 else MaterialTheme.colorScheme.surface
             )
+            .tvFocusable(shape = RoundedCornerShape(14.dp))
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick
@@ -508,7 +531,7 @@ fun ChannelDetailsSheetDialog(
                             fontWeight = FontWeight.Bold
                         )
                     }
-                    items(playableMirrors.take(6), key = { it.sourceId }) { src ->
+                    items(playableMirrors.distinctBy { it.sourceId }.take(6), key = { it.sourceId }) { src ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -598,6 +621,7 @@ fun FootballMatchCard(
             .fillMaxWidth()
             .clip(cardShape)
             .background(if (match.isLive) Color(0xFF1D1D22) else ScoreCenterColors.CardBg)
+            .tvFocusable(shape = cardShape)
             .clickable(onClick = onMatchClick)
             .padding(14.dp)
             .testTag("match_card_${match.id}")
@@ -1314,7 +1338,7 @@ fun ChannelPickerMappingDialog(
                         modifier = Modifier.height(260.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        items(filtered, key = { it.id }) { ch ->
+                        items(filtered.distinctBy { it.id }, key = { it.id }) { ch ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()

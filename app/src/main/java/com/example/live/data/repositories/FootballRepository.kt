@@ -611,6 +611,16 @@ class FootballRepository(
     suspend fun fetchMatchDetails(
         match: FootballMatch,
         forceRefresh: Boolean = false
+    ): Result<MatchDetailBundle> = fetchMatchDetailsProgressive(
+        match = match,
+        forceRefresh = forceRefresh,
+        onPartialUpdate = {}
+    )
+
+    suspend fun fetchMatchDetailsProgressive(
+        match: FootballMatch,
+        forceRefresh: Boolean = false,
+        onPartialUpdate: suspend (MatchDetailBundle) -> Unit
     ): Result<MatchDetailBundle> {
         if (!forceRefresh) {
             val now = clockMs()
@@ -794,6 +804,10 @@ class FootballRepository(
                     null
                 }
 
+                if (primaryBundle != null && !secDeferred.isCompleted) {
+                    runCatching { onPartialUpdate(primaryBundle) }
+                }
+
                 val secondaryBundles = secDeferred.await()
                 val merged = FootballMatchEnricher.mergeMatchDetailBundles(
                     match = match,
@@ -817,7 +831,7 @@ class FootballRepository(
     }
 
     private suspend fun fetchSecondaryEnrichments(match: FootballMatch): List<MatchDetailBundle> {
-        return withTimeoutOrNull(3_500L) {
+        return withTimeoutOrNull(2_800L) {
             coroutineScope {
                 val fotMobDeferred = async(Dispatchers.IO) {
                     runCatching {

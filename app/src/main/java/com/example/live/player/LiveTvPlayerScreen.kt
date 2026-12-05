@@ -19,6 +19,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -75,8 +76,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -105,6 +109,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.dash.DashMediaSource
 import androidx.media3.exoplayer.hls.HlsMediaSource
@@ -117,7 +122,9 @@ import androidx.media3.ui.PlayerView
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.runtime.rememberCoroutineScope
 import android.media.MediaCodecList
+import android.view.KeyEvent as AndroidKeyEvent
 import coil.compose.AsyncImage
+import com.example.BeyondApplication
 import com.example.live.data.api.LiveStreamResolveResult
 import com.example.live.data.api.LiveStreamResolver
 import com.example.live.data.api.ResolvedLivePlayback
@@ -125,13 +132,16 @@ import com.example.live.data.api.StreamValidationService
 import com.example.live.data.database.ChannelSourceEntity
 import com.example.live.data.models.LiveChannel
 import com.example.live.data.models.LivePlaybackPreferences
+import com.example.performance.LocalAdaptiveRuntimeConfig
 import com.example.ui.components.BeyondWaveLoader
 import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.SurfaceCard
+import com.example.ui.tv.tvFocusable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
 
 @OptIn(UnstableApi::class)
 private enum class LiveAspectMode(val label: String, val resizeMode: Int) {
@@ -164,9 +174,11 @@ fun LiveTvPlayerScreen(
 ) {
     val context = LocalContext.current
     val view = LocalView.current
+    val runtimeConfig = LocalAdaptiveRuntimeConfig.current
     val activity = remember(context) { context.findActivity() }
     val lifecycleOwner = LocalLifecycleOwner.current
     val coroutineScope = rememberCoroutineScope()
+    val rootFocusRequester = remember { FocusRequester() }
 
     var activeStreamUrl by remember(channel.id, channel.streamUrl) { mutableStateOf(channel.streamUrl) }
     var activeAudioStreamUrl by remember(channel.id, channel.audioStreamUrl) { mutableStateOf(channel.audioStreamUrl) }
@@ -196,7 +208,12 @@ fun LiveTvPlayerScreen(
     val latestPreferences by rememberUpdatedState(preferences)
     val latestOnReportSourceSuccess by rememberUpdatedState(onReportSourceSuccess)
     val latestOnReportSourceFailure by rememberUpdatedState(onReportSourceFailure)
-    val streamResolver = remember { LiveStreamResolver() }
+    val streamResolver = remember {
+        LiveStreamResolver(
+            BeyondApplication.httpClient(connectTimeoutSec = 8L, readTimeoutSec = 12L)
+        )
+    }
+    val isPlayerReleased = remember { AtomicBoolean(false) }
 
     BackHandler {
         when {
@@ -242,16 +259,17 @@ fun LiveTvPlayerScreen(
         }
     }
 
-    // Single reused ExoPlayer instance with bounded live buffer thresholds to avoid OOM/codec exhaustion
+    // Single reused ExoPlayer instance with tier- and thermal-bounded live buffer thresholds
     val exoPlayer = remember {
+        val initialCfg = com.example.performance.DevicePerformanceMonitor.currentConfig()
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                12_000, // minBufferMs
-                30_000, // maxBufferMs
+                initialCfg.liveMinBufferMs,
+                initialCfg.liveMaxBufferMs,
                 1_500,  // bufferForPlaybackMs (fast channel zap)
                 3_000   // bufferForPlaybackAfterRebufferMs
             )
-            .setTargetBufferBytes(20 * 1024 * 1024)
+            .setTargetBufferBytes(initialCfg.liveTargetBufferBytes)
             .setBackBuffer(0, false)
             .setPrioritizeTimeOverSizeThresholds(false)
             .build()
@@ -261,15 +279,39 @@ fun LiveTvPlayerScreen(
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
 
-        ExoPlayer.Builder(context)
+        val renderersFactory = DefaultRenderersFactory(context).setEnableDecoderFallback(true)
+        ExoPlayer.Builder(context, renderersFactory)
             .setLoadControl(loadControl)
             .setAudioAttributes(audioAttributes, true)
             .build()
     }
 
+    // Dynamically adjust max video resolution under thermal pressure or low-budget tier
+    LaunchedEffect(exoPlayer, runtimeConfig.maxVideoHeightPx) {
+        if (isPlayerReleased.get()) return@LaunchedEffect
+        runCatching {
+            val builder = exoPlayer.trackSelectionParameters.buildUpon()
+            when {
+                runtimeConfig.maxVideoHeightPx <= 720 -> builder.setMaxVideoSize(1280, 720)
+                runtimeConfig.maxVideoHeightPx <= 1080 -> builder.setMaxVideoSize(1920, 1080)
+                runtimeConfig.maxVideoHeightPx < Int.MAX_VALUE -> builder.setMaxVideoSize(Int.MAX_VALUE, runtimeConfig.maxVideoHeightPx)
+                else -> builder.clearVideoSizeConstraints()
+            }
+            exoPlayer.trackSelectionParameters = builder.build()
+        }
+    }
+
+    // Ensure root Box receives D-pad events whenever HUD overlays close
+    LaunchedEffect(showControls, showChannelDrawer, showAudioDialog, showSubtitleDialog, showSourceDialog) {
+        if (!showControls && !showChannelDrawer && !showAudioDialog && !showSubtitleDialog && !showSourceDialog) {
+            runCatching { rootFocusRequester.requestFocus() }
+        }
+    }
+
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
+                if (isPlayerReleased.get()) return
                 isBuffering = playbackState == Player.STATE_BUFFERING
                 if (playbackState == Player.STATE_READY) {
                     playerError = null
@@ -310,12 +352,15 @@ fun LiveTvPlayerScreen(
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                if (isPlayerReleased.get()) return
                 if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
                     playerError = null
                     isBuffering = true
-                    exoPlayer.seekToDefaultPosition()
-                    exoPlayer.prepare()
-                    exoPlayer.playWhenReady = true
+                    runCatching {
+                        exoPlayer.seekToDefaultPosition()
+                        exoPlayer.prepare()
+                        exoPlayer.playWhenReady = true
+                    }
                     return
                 }
 
@@ -325,7 +370,9 @@ fun LiveTvPlayerScreen(
                 val prefs = latestPreferences
                 val curChannel = latestChannel
                 coroutineScope.launch {
+                    if (isPlayerReleased.get()) return@launch
                     val failover = latestOnReportSourceFailure?.invoke(curChannel, failedUrl, readableMsg)
+                    if (isPlayerReleased.get()) return@launch
                     if (failover != null &&
                         failover.streamUrl != failedUrl &&
                         !failedUrlsInSession.contains(failover.streamUrl)
@@ -348,35 +395,38 @@ fun LiveTvPlayerScreen(
             }
         }
         val lifecycleObserver = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP && !latestIsInPipMode) {
-                exoPlayer.playWhenReady = false
+            if (event == Lifecycle.Event.ON_STOP && !latestIsInPipMode && !isPlayerReleased.get()) {
+                runCatching { exoPlayer.playWhenReady = false }
             }
         }
         exoPlayer.addListener(listener)
         lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
         onDispose {
-            lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
-            exoPlayer.removeListener(listener)
-            runCatching { exoPlayer.stop() }
-            exoPlayer.release()
+            if (isPlayerReleased.compareAndSet(false, true)) {
+                lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+                runCatching { exoPlayer.removeListener(listener) }
+                runCatching { exoPlayer.stop() }
+                runCatching { exoPlayer.release() }
+            }
         }
     }
 
     // Resolve live URL & headers natively off main thread, then prepare inside single ExoPlayer
     LaunchedEffect(channel.id, activeStreamUrl, activeAudioStreamUrl, activeUserAgent, activeReferer, retryToken) {
+        if (isPlayerReleased.get()) return@LaunchedEffect
         val rawUrl = activeStreamUrl.trim()
         val rawAudioUrl = activeAudioStreamUrl?.trim()?.takeIf { it.isNotBlank() }
 
         if (rawUrl.startsWith("official://", ignoreCase = true) ||
             com.example.live.data.api.ArabicSportsCatalog.isBrowserOnlyHost(rawUrl)
         ) {
-            exoPlayer.stop()
+            runCatching { if (!isPlayerReleased.get()) exoPlayer.stop() }
             isBuffering = false
             playerError = "This source does not provide a direct in-app video stream."
             return@LaunchedEffect
         }
         if (rawUrl.contains("hevc", ignoreCase = true) && !isDeviceHevcSupported()) {
-            exoPlayer.stop()
+            runCatching { if (!isPlayerReleased.get()) exoPlayer.stop() }
             isBuffering = false
             playerError = "HEVC (H.265) video stream is not supported by this device decoder."
             return@LaunchedEffect
@@ -395,6 +445,7 @@ fun LiveTvPlayerScreen(
                 headers = channel.headers
             )
         }
+        if (isPlayerReleased.get()) return@LaunchedEffect
 
         when (resolved) {
             is ResolvedLivePlayback.Failed -> {
@@ -443,9 +494,13 @@ fun LiveTvPlayerScreen(
                 val videoSource = buildExplicitHlsSource(videoDsFactory, resolved.video.manifestUrl)
                 val audioSource = buildExplicitHlsSource(audioDsFactory, resolved.audio.manifestUrl)
                 val mergedSource: MediaSource = MergingMediaSource(true, true, videoSource, audioSource)
-                exoPlayer.setMediaSource(mergedSource, true)
-                exoPlayer.playWhenReady = true
-                exoPlayer.prepare()
+                if (!isPlayerReleased.get()) {
+                    runCatching {
+                        exoPlayer.setMediaSource(mergedSource, true)
+                        exoPlayer.playWhenReady = true
+                        exoPlayer.prepare()
+                    }
+                }
             }
             is ResolvedLivePlayback.Single -> {
                 val source = when (val primary = resolved.primary) {
@@ -491,10 +546,12 @@ fun LiveTvPlayerScreen(
                     is LiveStreamResolveResult.Unavailable,
                     is LiveStreamResolveResult.Unsupported -> null
                 }
-                if (source != null) {
-                    exoPlayer.setMediaSource(source, true)
-                    exoPlayer.playWhenReady = true
-                    exoPlayer.prepare()
+                if (source != null && !isPlayerReleased.get()) {
+                    runCatching {
+                        exoPlayer.setMediaSource(source, true)
+                        exoPlayer.playWhenReady = true
+                        exoPlayer.prepare()
+                    }
                 }
             }
         }
@@ -516,10 +573,75 @@ fun LiveTvPlayerScreen(
         }
     }
 
+    fun stepLiveChannel(delta: Int) {
+        if (allChannels.size <= 1) return
+        val curIdx = allChannels.indexOfFirst { it.id == channel.id }.takeIf { it >= 0 } ?: 0
+        val nextIdx = (curIdx + delta + allChannels.size) % allChannels.size
+        onSelectChannel(allChannels[nextIdx])
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
+            .focusRequester(rootFocusRequester)
+            .focusable()
+            .onPreviewKeyEvent { event ->
+                val native = event.nativeKeyEvent
+                if (native.action != AndroidKeyEvent.ACTION_DOWN) return@onPreviewKeyEvent false
+                when (native.keyCode) {
+                    AndroidKeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                        if (!isPlayerReleased.get()) {
+                            runCatching {
+                                if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                            }
+                        }
+                        showControls = true
+                        true
+                    }
+                    AndroidKeyEvent.KEYCODE_MEDIA_PLAY -> {
+                        if (!isPlayerReleased.get()) runCatching { exoPlayer.play() }
+                        showControls = true
+                        true
+                    }
+                    AndroidKeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                        if (!isPlayerReleased.get()) runCatching { exoPlayer.pause() }
+                        showControls = true
+                        true
+                    }
+                    AndroidKeyEvent.KEYCODE_CHANNEL_UP,
+                    AndroidKeyEvent.KEYCODE_PAGE_UP -> {
+                        stepLiveChannel(-1)
+                        true
+                    }
+                    AndroidKeyEvent.KEYCODE_CHANNEL_DOWN,
+                    AndroidKeyEvent.KEYCODE_PAGE_DOWN -> {
+                        stepLiveChannel(1)
+                        true
+                    }
+                    AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        if (!showControls && !showChannelDrawer && !showAudioDialog && !showSubtitleDialog && !showSourceDialog) {
+                            showChannelDrawer = true
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    AndroidKeyEvent.KEYCODE_DPAD_CENTER,
+                    AndroidKeyEvent.KEYCODE_ENTER,
+                    AndroidKeyEvent.KEYCODE_DPAD_LEFT,
+                    AndroidKeyEvent.KEYCODE_DPAD_UP,
+                    AndroidKeyEvent.KEYCODE_DPAD_DOWN -> {
+                        if (!showControls && !showChannelDrawer && !showAudioDialog && !showSubtitleDialog && !showSourceDialog) {
+                            showControls = true
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    else -> false
+                }
+            }
             .testTag("live_player_screen")
             .pointerInput(isInPipMode) {
                 if (!isInPipMode) {
@@ -542,11 +664,13 @@ fun LiveTvPlayerScreen(
                 }
             },
             update = { pv ->
-                if (pv.player !== exoPlayer) {
-                    pv.player = exoPlayer
+                if (!isPlayerReleased.get()) {
+                    if (pv.player !== exoPlayer) {
+                        pv.player = exoPlayer
+                    }
+                    pv.keepScreenOn = true
+                    pv.resizeMode = aspectMode.resizeMode
                 }
-                pv.keepScreenOn = true
-                pv.resizeMode = aspectMode.resizeMode
             },
             modifier = Modifier.fillMaxSize()
         )
@@ -620,6 +744,7 @@ fun LiveTvPlayerScreen(
                                 .minimumInteractiveComponentSize()
                                 .clip(CircleShape)
                                 .background(Color(0x66000000))
+                                .tvFocusable(shape = CircleShape)
                                 .testTag("live_player_back_button")
                         ) {
                             Icon(
@@ -672,7 +797,9 @@ fun LiveTvPlayerScreen(
                     ) {
                         IconButton(
                             onClick = { onToggleFavorite(channel) },
-                            modifier = Modifier.minimumInteractiveComponentSize()
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .tvFocusable(shape = CircleShape)
                         ) {
                             Icon(
                                 imageVector = if (channel.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
@@ -691,7 +818,9 @@ fun LiveTvPlayerScreen(
                                         activity.enterPictureInPictureMode(pipParams)
                                     }
                                 },
-                                modifier = Modifier.minimumInteractiveComponentSize()
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .tvFocusable(shape = CircleShape)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.PictureInPictureAlt,
@@ -705,6 +834,7 @@ fun LiveTvPlayerScreen(
                             onClick = { showChannelDrawer = true },
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
+                                .tvFocusable(shape = CircleShape)
                                 .testTag("live_player_channels_button")
                         ) {
                             Icon(
@@ -719,10 +849,14 @@ fun LiveTvPlayerScreen(
                 // Center Play / Pause button
                 IconButton(
                     onClick = {
-                        if (exoPlayer.isPlaying) {
-                            exoPlayer.pause()
-                        } else {
-                            exoPlayer.play()
+                        if (!isPlayerReleased.get()) {
+                            runCatching {
+                                if (exoPlayer.isPlaying) {
+                                    exoPlayer.pause()
+                                } else {
+                                    exoPlayer.play()
+                                }
+                            }
                         }
                     },
                     modifier = Modifier
@@ -730,6 +864,7 @@ fun LiveTvPlayerScreen(
                         .size(64.dp)
                         .clip(CircleShape)
                         .background(Color(0x88000000))
+                        .tvFocusable(shape = CircleShape)
                 ) {
                     Icon(
                         imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
@@ -802,6 +937,7 @@ fun LiveTvPlayerScreen(
                                 .minimumInteractiveComponentSize()
                                 .clip(CircleShape)
                                 .background(Color(0x66000000))
+                                .tvFocusable(shape = CircleShape)
                         ) {
                             Icon(
                                 imageVector = if (isLandscape) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
@@ -889,13 +1025,14 @@ fun LiveTvPlayerScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         contentPadding = PaddingValues(bottom = 16.dp)
                     ) {
-                        items(drawerChannels, key = { it.id }) { item ->
+                        items(drawerChannels.distinctBy { it.id }, key = { it.id }) { item ->
                             val isSelected = item.id == channel.id
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(if (isSelected) Color(0x3338BDF8) else SurfaceCard)
+                                    .tvFocusable(shape = RoundedCornerShape(10.dp))
                                     .clickable {
                                         showChannelDrawer = false
                                         onSelectChannel(item)
@@ -944,12 +1081,16 @@ fun LiveTvPlayerScreen(
                 title = "Audio Track",
                 tracks = audioTracks,
                 onSelect = { opt ->
-                    val group = exoPlayer.currentTracks.groups.getOrNull(opt.groupIndex)?.mediaTrackGroup
-                    if (group != null) {
-                        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
-                            .buildUpon()
-                            .setOverrideForType(TrackSelectionOverride(group, opt.trackIndex))
-                            .build()
+                    if (!isPlayerReleased.get()) {
+                        runCatching {
+                            val group = exoPlayer.currentTracks.groups.getOrNull(opt.groupIndex)?.mediaTrackGroup
+                            if (group != null) {
+                                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                                    .buildUpon()
+                                    .setOverrideForType(TrackSelectionOverride(group, opt.trackIndex))
+                                    .build()
+                            }
+                        }
                     }
                     showAudioDialog = false
                 },
@@ -964,20 +1105,28 @@ fun LiveTvPlayerScreen(
                 tracks = subtitleTracks,
                 allowDisable = true,
                 onDisable = {
-                    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
-                        .buildUpon()
-                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-                        .build()
+                    if (!isPlayerReleased.get()) {
+                        runCatching {
+                            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                                .buildUpon()
+                                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                                .build()
+                        }
+                    }
                     showSubtitleDialog = false
                 },
                 onSelect = { opt ->
-                    val group = exoPlayer.currentTracks.groups.getOrNull(opt.groupIndex)?.mediaTrackGroup
-                    if (group != null) {
-                        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
-                            .buildUpon()
-                            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                            .setOverrideForType(TrackSelectionOverride(group, opt.trackIndex))
-                            .build()
+                    if (!isPlayerReleased.get()) {
+                        runCatching {
+                            val group = exoPlayer.currentTracks.groups.getOrNull(opt.groupIndex)?.mediaTrackGroup
+                            if (group != null) {
+                                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                                    .buildUpon()
+                                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                                    .setOverrideForType(TrackSelectionOverride(group, opt.trackIndex))
+                                    .build()
+                            }
+                        }
                     }
                     showSubtitleDialog = false
                 },
@@ -1109,6 +1258,7 @@ private fun PlayerPillButton(
             .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(20.dp))
             .background(Color(0x771E1E22))
+            .tvFocusable(shape = RoundedCornerShape(20.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically

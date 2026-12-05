@@ -541,7 +541,11 @@ fun MatchDetailScreen(
                                 )
                             }
                         }
-                        if (isLoadingDetails && detailBundle == null) {
+                        if (isLoadingDetails && (
+                                detailBundle == null ||
+                                    (detailBundle.events.isEmpty() && detailBundle.stats.isEmpty() && detailBundle.homeLineup == null)
+                                )
+                        ) {
                             item {
                                 Box(
                                     modifier = Modifier

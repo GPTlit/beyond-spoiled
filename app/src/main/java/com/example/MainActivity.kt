@@ -23,6 +23,8 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.beyond.splash.BeyondSplashScreen
 import com.example.data.download.DownloadForegroundService
+import com.example.performance.DevicePerformanceMonitor
+import com.example.performance.LocalAdaptiveRuntimeConfig
 import com.example.prefs.LocalAppStrings
 import com.example.prefs.ThemeMode
 import com.example.prefs.stringsFor
@@ -40,6 +42,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        DevicePerformanceMonitor.init(this)
         extractRequestedRoute(intent)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.BLACK),
@@ -49,6 +52,7 @@ class MainActivity : ComponentActivity() {
             val homeViewModel: HomeViewModel = viewModel()
             val themeMode by homeViewModel.themeMode.collectAsState()
             val appLanguage by homeViewModel.appLanguage.collectAsState()
+            val runtimeConfig by DevicePerformanceMonitor.config.collectAsState()
 
             val systemDark = isSystemInDarkTheme()
             val useDark = when (themeMode) {
@@ -85,7 +89,8 @@ class MainActivity : ComponentActivity() {
 
             CompositionLocalProvider(
                 LocalAppStrings provides strings,
-                LocalLayoutDirection provides layoutDir
+                LocalLayoutDirection provides layoutDir,
+                LocalAdaptiveRuntimeConfig provides runtimeConfig
             ) {
                 BeyondSpoiledTheme(themeMode = themeMode) {
                     if (showSplash) {
@@ -102,6 +107,16 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        DevicePerformanceMonitor.refreshDynamicSignals(this)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        DevicePerformanceMonitor.refreshDynamicSignals(this)
     }
 
     override fun onNewIntent(intent: Intent) {

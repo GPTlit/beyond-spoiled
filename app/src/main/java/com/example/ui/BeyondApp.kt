@@ -14,7 +14,10 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.pager.HorizontalPager
@@ -42,6 +45,7 @@ import com.example.live.ui.components.PlayerProfileDialog
 import com.example.live.ui.screens.LiveHubScreen
 import com.example.live.ui.screens.LiveSettingsScreen
 import com.example.live.ui.screens.MatchDetailScreen
+import com.example.performance.LocalAdaptiveRuntimeConfig
 import com.example.social.SocialUiState
 import com.example.ui.addons.AddonsScreen
 import com.example.ui.anime.AnimeMangaScreen
@@ -54,10 +58,12 @@ import com.example.ui.home.BeyondHomeScreen
 import com.example.ui.home.HomeViewModel
 import com.example.ui.movies.MoviesScreen
 import com.example.ui.navigation.BeyondBottomNavigation
+import com.example.ui.navigation.BeyondTvNavigationRail
 import com.example.ui.navigation.Screen
 import com.example.ui.player.VideoPlayerScreen
 import com.example.ui.profile.ProfileScreen
 import com.example.ui.search.UniversalSearchScreen
+import com.example.ui.tv.isTvOrWideRailLayout
 import kotlinx.coroutines.launch
 
 private val PrimaryTabScreens = listOf(
@@ -135,6 +141,7 @@ fun BeyondApp(
         )
     }
 
+    val runtimeConfig = LocalAdaptiveRuntimeConfig.current
     val currentRoute = if (isSearchOpen) {
         Screen.Search.route
     } else {
@@ -150,7 +157,11 @@ fun BeyondApp(
         val idx = PrimaryTabScreens.indexOf(screen)
         if (idx >= 0) {
             coroutineScope.launch {
-                pagerState.animateScrollToPage(idx)
+                if (runtimeConfig.enableRichMotion && !runtimeConfig.isAndroidTv) {
+                    pagerState.animateScrollToPage(idx)
+                } else {
+                    pagerState.scrollToPage(idx)
+                }
             }
         }
     }
@@ -572,133 +583,158 @@ fun BeyondApp(
         return
     }
 
-    Column(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-        ) {
-            HorizontalPager(
-                state = pagerState,
-                beyondViewportPageCount = 0,
-                modifier = Modifier.fillMaxSize()
-            ) { pageIndex ->
-                when (PrimaryTabScreens[pageIndex]) {
-                    Screen.Home -> {
-                        BeyondHomeScreen(
-                            viewModel = viewModel,
-                            onNavigate = ::navigateToScreen
-                        )
-                    }
-                    Screen.Movies -> {
-                        val greatMovies by viewModel.greatMovies.collectAsState()
-                        val continueWatching by viewModel.continueWatching.collectAsState()
-                        val addonFeeds by viewModel.addonFeeds.collectAsState()
-                        MoviesScreen(
-                            movies = greatMovies,
-                            onMovieClick = { viewModel.onMediaClicked(it) },
-                            onGenreSelected = { genre -> viewModel.loadCatalogs("movie", genre) },
-                            continueWatching = continueWatching,
-                            addonFeeds = addonFeeds
-                        )
-                    }
-                    Screen.Live -> {
-                        LiveHubScreen(viewModel = liveViewModel)
-                    }
-                    Screen.Anime -> {
-                        val animeCatalog by viewModel.animeCatalog.collectAsState()
-                        AnimeMangaScreen(
-                            animeList = animeCatalog,
-                            onMediaClick = { viewModel.onMediaClicked(it) },
-                            mangaViewModel = mangaViewModel
-                        )
-                    }
-                    Screen.Downloads -> {
-                        val downloadedMedia by viewModel.downloadedMedia.collectAsState(initial = emptyList())
-                        val storageSummary by viewModel.storageSummary.collectAsState()
-                        val localMediaQueue by viewModel.localMediaQueue.collectAsState()
-                        DownloadsScreen(
-                            downloadItems = downloadedMedia,
-                            storageSummary = storageSummary,
-                            localMediaQueue = localMediaQueue,
-                            onImportLocalMedia = { uris -> viewModel.importLocalMediaUris(uris) },
-                            onPlayLocalMedia = { entry -> viewModel.playLocalMediaEntry(entry) },
-                            onRemoveLocalMedia = { id -> viewModel.removeLocalMediaEntry(id) },
-                            onPauseDownload = { id -> viewModel.pauseDownload(id) },
-                            onResumeDownload = { entity ->
-                                ensureNotificationPermissionIfNeeded()
-                                viewModel.resumeDownload(entity)
-                            },
-                            onPlayDownload = { entity ->
-                                viewModel.playMedia(
-                                    MediaItem(
-                                        id = entity.mediaId,
-                                        title = entity.title,
-                                        overview = "Downloaded offline media on phone storage (${RealDownloadManager.formatFileSize(entity.fileSizeBytes)})",
-                                        year = entity.year,
-                                        rating = "Offline",
-                                        category = entity.category,
-                                        posterUrl = entity.posterUrl,
-                                        landscapeUrl = entity.backdropUrl ?: entity.posterUrl,
-                                        streamUrl = entity.filePath,
-                                        localSubtitlePath = entity.subtitleLocalPath,
-                                        provider = "Phone Storage"
-                                    )
-                                )
-                            },
-                            onDeleteDownload = { id -> viewModel.deleteDownload(id) },
-                            onDeleteDownloads = { ids -> viewModel.deleteDownloads(ids) },
-                            onDownloadSubtitle = { entity ->
-                                viewModel.downloadSubtitleForOfflineItem(entity) { ok ->
-                                    Toast.makeText(
-                                        context,
-                                        if (ok) "Offline subtitle saved" else "No subtitle available right now",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }
-                            }
-                        )
-                    }
-                    else -> Unit
-                }
-            }
-
-            // Animated Search Overlay triggered from Homepage top shelf Search Bar
-            androidx.compose.animation.AnimatedVisibility(
-                visible = isSearchOpen,
-                enter = fadeIn() + slideInVertically { it / 10 },
-                exit = fadeOut() + slideOutVertically { it / 10 }
-            ) {
-                val continueWatching by viewModel.continueWatching.collectAsState()
-                val greatMovies by viewModel.greatMovies.collectAsState()
-                val topDownloads by viewModel.topDownloads.collectAsState()
-                val animeCatalog by viewModel.animeCatalog.collectAsState()
-                val addonFeeds by viewModel.addonFeeds.collectAsState()
-                val allMedia = remember(continueWatching, greatMovies, topDownloads, animeCatalog, addonFeeds) {
-                    (continueWatching + greatMovies + addonFeeds.flatMap { it.items } + topDownloads + animeCatalog)
-                        .distinctBy { it.id }
-                }
-                UniversalSearchScreen(
-                    allItems = allMedia,
-                    onItemClick = { viewModel.onMediaClicked(it) },
-                    onSearchOnline = { query -> viewModel.searchOnlineStremio(query) },
-                    onLiveChannelClick = { ch -> liveViewModel.playLiveChannel(ch) },
-                    onSearchLiveChannels = { query -> liveViewModel.searchLiveChannels(query, limit = 30) },
-                    onSearchPlayers = { query -> liveViewModel.searchPlayers(query) },
-                    onPlayerClick = { playerResult -> liveViewModel.openPlayerProfileFromSearch(playerResult) },
+        val useSideRail = isTvOrWideRailLayout(
+            isAndroidTv = runtimeConfig.isAndroidTv,
+            availableWidthDp = maxWidth.value
+        )
+        val pagerContent: @Composable (Modifier) -> Unit = { containerModifier ->
+            Box(modifier = containerModifier) {
+                HorizontalPager(
+                    state = pagerState,
+                    beyondViewportPageCount = 0,
+                    userScrollEnabled = !runtimeConfig.isAndroidTv,
                     modifier = Modifier.fillMaxSize()
-                )
+                ) { pageIndex ->
+                    when (PrimaryTabScreens[pageIndex]) {
+                        Screen.Home -> {
+                            BeyondHomeScreen(
+                                viewModel = viewModel,
+                                onNavigate = ::navigateToScreen
+                            )
+                        }
+                        Screen.Movies -> {
+                            val greatMovies by viewModel.greatMovies.collectAsState()
+                            val continueWatching by viewModel.continueWatching.collectAsState()
+                            val addonFeeds by viewModel.addonFeeds.collectAsState()
+                            MoviesScreen(
+                                movies = greatMovies,
+                                onMovieClick = { viewModel.onMediaClicked(it) },
+                                onGenreSelected = { genre -> viewModel.loadCatalogs("movie", genre) },
+                                continueWatching = continueWatching,
+                                addonFeeds = addonFeeds
+                            )
+                        }
+                        Screen.Live -> {
+                            LiveHubScreen(viewModel = liveViewModel)
+                        }
+                        Screen.Anime -> {
+                            val animeCatalog by viewModel.animeCatalog.collectAsState()
+                            AnimeMangaScreen(
+                                animeList = animeCatalog,
+                                onMediaClick = { viewModel.onMediaClicked(it) },
+                                mangaViewModel = mangaViewModel
+                            )
+                        }
+                        Screen.Downloads -> {
+                            val downloadedMedia by viewModel.downloadedMedia.collectAsState(initial = emptyList())
+                            val storageSummary by viewModel.storageSummary.collectAsState()
+                            val localMediaQueue by viewModel.localMediaQueue.collectAsState()
+                            DownloadsScreen(
+                                downloadItems = downloadedMedia,
+                                storageSummary = storageSummary,
+                                localMediaQueue = localMediaQueue,
+                                onImportLocalMedia = { uris -> viewModel.importLocalMediaUris(uris) },
+                                onPlayLocalMedia = { entry -> viewModel.playLocalMediaEntry(entry) },
+                                onRemoveLocalMedia = { id -> viewModel.removeLocalMediaEntry(id) },
+                                onPauseDownload = { id -> viewModel.pauseDownload(id) },
+                                onResumeDownload = { entity ->
+                                    ensureNotificationPermissionIfNeeded()
+                                    viewModel.resumeDownload(entity)
+                                },
+                                onPlayDownload = { entity ->
+                                    viewModel.playMedia(
+                                        MediaItem(
+                                            id = entity.mediaId,
+                                            title = entity.title,
+                                            overview = "Downloaded offline media on phone storage (${RealDownloadManager.formatFileSize(entity.fileSizeBytes)})",
+                                            year = entity.year,
+                                            rating = "Offline",
+                                            category = entity.category,
+                                            posterUrl = entity.posterUrl,
+                                            landscapeUrl = entity.backdropUrl ?: entity.posterUrl,
+                                            streamUrl = entity.filePath,
+                                            localSubtitlePath = entity.subtitleLocalPath,
+                                            provider = "Phone Storage"
+                                        )
+                                    )
+                                },
+                                onDeleteDownload = { id -> viewModel.deleteDownload(id) },
+                                onDeleteDownloads = { ids -> viewModel.deleteDownloads(ids) },
+                                onDownloadSubtitle = { entity ->
+                                    viewModel.downloadSubtitleForOfflineItem(entity) { ok ->
+                                        Toast.makeText(
+                                            context,
+                                            if (ok) "Offline subtitle saved" else "No subtitle available right now",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                }
+                            )
+                        }
+                        else -> Unit
+                    }
+                }
+
+                // Animated Search Overlay triggered from Homepage top shelf Search Bar or TV Rail
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = isSearchOpen,
+                    enter = fadeIn() + slideInVertically { it / 10 },
+                    exit = fadeOut() + slideOutVertically { it / 10 }
+                ) {
+                    val continueWatching by viewModel.continueWatching.collectAsState()
+                    val greatMovies by viewModel.greatMovies.collectAsState()
+                    val topDownloads by viewModel.topDownloads.collectAsState()
+                    val animeCatalog by viewModel.animeCatalog.collectAsState()
+                    val addonFeeds by viewModel.addonFeeds.collectAsState()
+                    val allMedia = remember(continueWatching, greatMovies, topDownloads, animeCatalog, addonFeeds) {
+                        (continueWatching + greatMovies + addonFeeds.flatMap { it.items } + topDownloads + animeCatalog)
+                            .distinctBy { it.id }
+                    }
+                    UniversalSearchScreen(
+                        allItems = allMedia,
+                        onItemClick = { viewModel.onMediaClicked(it) },
+                        onSearchOnline = { query -> viewModel.searchOnlineStremio(query) },
+                        onLiveChannelClick = { ch -> liveViewModel.playLiveChannel(ch) },
+                        onSearchLiveChannels = { query -> liveViewModel.searchLiveChannels(query, limit = 30) },
+                        onSearchPlayers = { query -> liveViewModel.searchPlayers(query) },
+                        onPlayerClick = { playerResult -> liveViewModel.openPlayerProfileFromSearch(playerResult) },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             }
         }
 
-        BeyondBottomNavigation(
-            currentRoute = currentRoute,
-            onNavigate = ::navigateToScreen,
-            pagerPosition = if (isSearchOpen) null else (pagerState.currentPage + pagerState.currentPageOffsetFraction)
-        )
+        if (useSideRail) {
+            Row(modifier = Modifier.fillMaxSize()) {
+                BeyondTvNavigationRail(
+                    currentRoute = currentRoute,
+                    onNavigate = ::navigateToScreen,
+                    onOpenProfile = { viewModel.openProfile() }
+                )
+                pagerContent(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                )
+            }
+        } else {
+            Column(modifier = Modifier.fillMaxSize()) {
+                pagerContent(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                )
+                BeyondBottomNavigation(
+                    currentRoute = currentRoute,
+                    onNavigate = ::navigateToScreen,
+                    pagerPosition = if (isSearchOpen) null else (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                )
+            }
+        }
     }
 }

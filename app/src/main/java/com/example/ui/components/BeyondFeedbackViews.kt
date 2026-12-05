@@ -22,18 +22,19 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -47,11 +48,11 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.performance.LocalAdaptiveRuntimeConfig
 import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.ButtonDarkGray
 import com.example.ui.theme.TextSecondary
 import kotlin.math.PI
-import kotlin.math.cos
 import kotlin.math.sin
 
 @Composable
@@ -64,6 +65,50 @@ fun BeyondWaveLoader(
     tint: Color = MaterialTheme.colorScheme.onBackground,
     subtitleColor: Color = MaterialTheme.colorScheme.onSurfaceVariant
 ) {
+    val runtimeConfig = LocalAdaptiveRuntimeConfig.current
+    val wordGap = if (fontSizeSp < 12f) 2.dp else 4.dp
+
+    if (!runtimeConfig.enableInfiniteAnimations) {
+        Column(
+            modifier = modifier.testTag("beyond_infinity_loader"),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text(
+                text = "beyond",
+                color = tint,
+                fontSize = fontSizeSp.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = if (fontSizeSp < 12f) 0.9.sp else 1.4.sp
+            )
+            Spacer(modifier = Modifier.height(wordGap))
+            BeyondInfinityMark(
+                width = width,
+                height = (height * 0.72f).coerceAtLeast(10.dp),
+                tint = tint.copy(alpha = 0.85f)
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            LinearProgressIndicator(
+                color = AccentCyan,
+                trackColor = tint.copy(alpha = 0.16f),
+                modifier = Modifier
+                    .width((width * 0.8f).coerceAtLeast(44.dp))
+                    .height(2.dp)
+                    .clip(RoundedCornerShape(2.dp))
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = subtitle,
+                    color = subtitleColor,
+                    fontSize = 11.sp,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+        return
+    }
+
     val transition = rememberInfiniteTransition(label = "beyond_wave_loader")
     val phase by transition.animateFloat(
         initialValue = 0f,
@@ -84,7 +129,8 @@ fun BeyondWaveLoader(
         label = "wave_word_shimmer"
     )
 
-    val wordGap = if (fontSizeSp < 12f) 2.dp else 4.dp
+    val primaryWave = remember { Path() }
+    val echoWave = remember { Path() }
 
     Column(
         modifier = modifier.testTag("beyond_infinity_loader"),
@@ -120,10 +166,10 @@ fun BeyondWaveLoader(
             val midY = size.height * 0.5f
             val amp = size.height * 0.34f
             val strokePx = (if (height < 14.dp) 1.5.dp else 2.dp).toPx()
-            val samples = 64
+            val samples = 36
 
-            val primaryWave = Path()
-            val echoWave = Path()
+            primaryWave.rewind()
+            echoWave.rewind()
             for (i in 0..samples) {
                 val frac = i.toFloat() / samples.toFloat()
                 val x = frac * size.width

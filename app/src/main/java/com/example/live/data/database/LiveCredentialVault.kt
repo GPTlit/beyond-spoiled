@@ -39,13 +39,35 @@ data class SupabaseConfig(
     val url: String = "",
     val anonKey: String = ""
 ) {
+    val cleanAnonKey: String
+        get() = anonKey.trim().trim('"', '\'')
+
+    val isJwtKey: Boolean
+        get() {
+            val k = cleanAnonKey
+            return k.startsWith("eyJ") && k.count { it == '.' } == 2
+        }
+
     val baseUrl: String
-        get() = url.trim().trimEnd('/')
+        get() {
+            var cleaned = url.trim().trim('"', '\'').trimEnd('/')
+            if (cleaned.endsWith("/rest/v1", ignoreCase = true)) {
+                cleaned = cleaned.dropLast("/rest/v1".length).trimEnd('/')
+            }
+            if (cleaned.isNotBlank() &&
+                !cleaned.startsWith("http://", ignoreCase = true) &&
+                !cleaned.startsWith("https://", ignoreCase = true) &&
+                cleaned.contains('.')
+            ) {
+                cleaned = "https://$cleaned"
+            }
+            return cleaned
+        }
 
     val isConfigured: Boolean
         get() = (baseUrl.startsWith("http://", ignoreCase = true) ||
             baseUrl.startsWith("https://", ignoreCase = true)) &&
-            anonKey.isNotBlank()
+            cleanAnonKey.isNotBlank()
 }
 
 class LiveCredentialVault(private val context: Context) {
@@ -71,10 +93,11 @@ class LiveCredentialVault(private val context: Context) {
         private fun headerSecretKey(providerId: String) = stringPreferencesKey("enc_headers_$providerId")
 
         internal fun sanitizeSecretValue(raw: String?): String {
-            val trimmed = raw?.trim().orEmpty()
+            val trimmed = raw?.trim()?.trim('"', '\'').orEmpty()
             return if (
                 trimmed.isEmpty() ||
                 trimmed.endsWith("_DEFAULT_VALUE") ||
+                trimmed.startsWith("YOUR_", ignoreCase = true) ||
                 trimmed.equals("null", ignoreCase = true)
             ) {
                 ""
@@ -131,39 +154,32 @@ class LiveCredentialVault(private val context: Context) {
         }
     }
 
-    private fun readBuildConfigField(fieldName: String): String {
-        val raw = runCatching {
-            BuildConfig::class.java.getField(fieldName).get(null) as? String
-        }.getOrNull()
-        return sanitizeSecretValue(raw)
-    }
-
     fun getSupabaseConfig(): SupabaseConfig {
-        val url = readBuildConfigField("SUPABASE_URL")
-        val anonKey = readBuildConfigField("SUPABASE_ANON_KEY")
+        val url = sanitizeSecretValue(BuildConfig.SUPABASE_URL)
+        val anonKey = sanitizeSecretValue(BuildConfig.SUPABASE_ANON_KEY)
         return SupabaseConfig(url = url, anonKey = anonKey)
     }
 
     fun isSupabaseConfigured(): Boolean = getSupabaseConfig().isConfigured
 
-    fun getFootballApiBaseUrl(): String = readBuildConfigField("FOOTBALL_API_BASE_URL")
+    fun getFootballApiBaseUrl(): String = sanitizeSecretValue(BuildConfig.FOOTBALL_API_BASE_URL)
 
     val hasTheSportsDbKeyFlow: Flow<Boolean> = context.liveVaultDataStore.data.map { prefs ->
-        !prefs[KEY_THESPORTSDB_KEY].isNullOrBlank() || readBuildConfigField("THESPORTSDB_API_KEY").isNotBlank()
+        !prefs[KEY_THESPORTSDB_KEY].isNullOrBlank() || sanitizeSecretValue(BuildConfig.THESPORTSDB_API_KEY).isNotBlank()
     }
 
-    suspend fun getTheSportsDbApiKey(): String = getSecret(KEY_THESPORTSDB_KEY, "THESPORTSDB_API_KEY")
+    suspend fun getTheSportsDbApiKey(): String = getSecret(KEY_THESPORTSDB_KEY, sanitizeSecretValue(BuildConfig.THESPORTSDB_API_KEY))
 
     suspend fun setTheSportsDbApiKey(apiKey: String) = setSecret(KEY_THESPORTSDB_KEY, apiKey)
 
     private suspend fun getSecret(
         prefKey: Preferences.Key<String>,
-        buildConfigField: String
+        fallbackBuildConfigValue: String
     ): String {
         val prefs = context.liveVaultDataStore.data.first()
         val storedEncrypted = prefs[prefKey]
         val decrypted = storedEncrypted?.let { decryptSafe(it) }.orEmpty()
-        return sanitizeSecretValue(decrypted).ifBlank { readBuildConfigField(buildConfigField) }
+        return sanitizeSecretValue(decrypted).ifBlank { fallbackBuildConfigValue }
     }
 
     private suspend fun setSecret(

@@ -288,7 +288,7 @@ fun UniversalSearchScreen(
                             .testTag("search_players_section")
                     )
                 }
-                items(playerResults, key = { "player_${it.internalPlayerId}" }) { player ->
+                items(playerResults.distinctBy { it.internalPlayerId }, key = { "player_${it.internalPlayerId}" }) { player ->
                     val subtitle = listOfNotNull(
                         player.clubName?.takeIf { it.isNotBlank() },
                         player.nationality?.takeIf { it.isNotBlank() },

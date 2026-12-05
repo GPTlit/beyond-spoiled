@@ -19,21 +19,28 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -44,8 +51,191 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.performance.LocalAdaptiveRuntimeConfig
 import com.example.prefs.LocalAppStrings
+import com.example.ui.tv.tvFocusable
 import kotlin.math.roundToInt
+
+@Composable
+fun BeyondTvNavigationRail(
+    currentRoute: String,
+    onNavigate: (Screen) -> Unit,
+    onOpenProfile: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val strings = LocalAppStrings.current
+    val colorScheme = MaterialTheme.colorScheme
+
+    Row(
+        modifier = modifier
+            .fillMaxHeight()
+            .background(colorScheme.surface)
+            .testTag("beyond_tv_navigation_rail")
+    ) {
+        Column(
+            modifier = Modifier
+                .width(96.dp)
+                .fillMaxHeight()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(vertical = 20.dp, horizontal = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "beyond",
+                    color = colorScheme.onSurface,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.6.sp,
+                    modifier = Modifier.padding(bottom = 8.dp)
+                )
+
+                TvRailVectorItem(
+                    icon = Icons.Default.Search,
+                    label = "Search",
+                    isSelected = currentRoute == Screen.Search.route,
+                    onClick = { onNavigate(Screen.Search) },
+                    testTag = "nav_search"
+                )
+                TvRailDrawableItem(
+                    iconRes = R.drawable.ic_nav_home,
+                    label = strings.navHome,
+                    isSelected = currentRoute == Screen.Home.route,
+                    onClick = { onNavigate(Screen.Home) },
+                    testTag = "nav_home"
+                )
+                TvRailDrawableItem(
+                    iconRes = R.drawable.ic_nav_movies,
+                    label = strings.navMovies,
+                    isSelected = currentRoute == Screen.Movies.route,
+                    onClick = { onNavigate(Screen.Movies) },
+                    testTag = "nav_movies"
+                )
+                TvRailVectorItem(
+                    icon = Icons.Rounded.LiveTv,
+                    label = strings.navLive,
+                    isSelected = currentRoute == Screen.Live.route,
+                    onClick = { onNavigate(Screen.Live) },
+                    testTag = "nav_live"
+                )
+                TvRailDrawableItem(
+                    iconRes = R.drawable.ic_nav_anime,
+                    label = strings.navAnime,
+                    isSelected = currentRoute == Screen.Anime.route,
+                    onClick = { onNavigate(Screen.Anime) },
+                    testTag = "nav_anime"
+                )
+                TvRailDrawableItem(
+                    iconRes = R.drawable.ic_nav_downloads,
+                    label = strings.navDownloads,
+                    isSelected = currentRoute == Screen.Downloads.route,
+                    onClick = { onNavigate(Screen.Downloads) },
+                    testTag = "nav_downloads"
+                )
+            }
+
+            TvRailVectorItem(
+                icon = Icons.Default.Person,
+                label = strings.profileTitle,
+                isSelected = false,
+                onClick = onOpenProfile,
+                testTag = "tv_nav_profile"
+            )
+        }
+
+        VerticalDivider(
+            thickness = 0.8.dp,
+            color = colorScheme.outlineVariant
+        )
+    }
+}
+
+@Composable
+private fun TvRailDrawableItem(
+    iconRes: Int,
+    label: String,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val contentColor = if (isSelected) colorScheme.onPrimary else colorScheme.onSurfaceVariant
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (isSelected) colorScheme.primary else Color.Transparent)
+            .tvFocusable(shape = RoundedCornerShape(12.dp), focusBorderColor = colorScheme.onSurface)
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp, horizontal = 4.dp)
+            .testTag(testTag),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(
+            painter = painterResource(id = iconRes),
+            contentDescription = label,
+            tint = contentColor,
+            modifier = Modifier.size(22.dp)
+        )
+        Spacer(modifier = Modifier.height(3.dp))
+        Text(
+            text = label,
+            color = contentColor,
+            fontSize = 10.5.sp,
+            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun TvRailVectorItem(
+    icon: ImageVector,
+    label: String,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val contentColor = if (isSelected) colorScheme.onPrimary else colorScheme.onSurfaceVariant
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (isSelected) colorScheme.primary else Color.Transparent)
+            .tvFocusable(shape = RoundedCornerShape(12.dp), focusBorderColor = colorScheme.onSurface)
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp, horizontal = 4.dp)
+            .testTag(testTag),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = contentColor,
+            modifier = Modifier.size(22.dp)
+        )
+        Spacer(modifier = Modifier.height(3.dp))
+        Text(
+            text = label,
+            color = contentColor,
+            fontSize = 10.5.sp,
+            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
 
 @Composable
 fun BeyondBottomNavigation(
@@ -56,6 +246,7 @@ fun BeyondBottomNavigation(
 ) {
     val strings = LocalAppStrings.current
     val colorScheme = MaterialTheme.colorScheme
+    val runtimeConfig = LocalAdaptiveRuntimeConfig.current
     val activeIndex = when (currentRoute) {
         Screen.Home.route -> 0
         Screen.Movies.route -> 1
@@ -65,14 +256,18 @@ fun BeyondBottomNavigation(
         else -> 0
     }
     val smoothTarget = pagerPosition ?: activeIndex.toFloat()
-    val animatedIndex by animateFloatAsState(
-        targetValue = smoothTarget,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMediumLow
-        ),
-        label = "bottom_nav_indicator"
-    )
+    val animatedIndex = if (runtimeConfig.enableRichMotion) {
+        animateFloatAsState(
+            targetValue = smoothTarget,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = Spring.StiffnessMediumLow
+            ),
+            label = "bottom_nav_indicator"
+        ).value
+    } else {
+        smoothTarget
+    }
 
     Column(
         modifier = modifier
@@ -181,24 +376,34 @@ private fun NavItem(
     modifier: Modifier = Modifier
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val contentColor by animateColorAsState(
-        targetValue = if (isSelected) colorScheme.onSurface else colorScheme.onSurfaceVariant,
-        animationSpec = tween(durationMillis = 180),
-        label = "nav_color_$testTag"
-    )
-    val iconScale by animateFloatAsState(
-        targetValue = if (isSelected) 1.12f else 1.0f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMedium
-        ),
-        label = "nav_scale_$testTag"
-    )
+    val runtimeConfig = LocalAdaptiveRuntimeConfig.current
+    val contentColor = if (runtimeConfig.enableRichMotion) {
+        animateColorAsState(
+            targetValue = if (isSelected) colorScheme.onSurface else colorScheme.onSurfaceVariant,
+            animationSpec = tween(durationMillis = 160),
+            label = "nav_color_$testTag"
+        ).value
+    } else {
+        if (isSelected) colorScheme.onSurface else colorScheme.onSurfaceVariant
+    }
+    val iconScale = if (runtimeConfig.enableRichMotion) {
+        animateFloatAsState(
+            targetValue = if (isSelected) 1.12f else 1.0f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessMedium
+            ),
+            label = "nav_scale_$testTag"
+        ).value
+    } else {
+        if (isSelected) 1.08f else 1.0f
+    }
     val interactionSource = remember { MutableInteractionSource() }
 
     Box(
         modifier = modifier
             .fillMaxHeight()
+            .tvFocusable(shape = RoundedCornerShape(10.dp), focusScale = 1.04f)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -246,24 +451,34 @@ private fun VectorNavItem(
     modifier: Modifier = Modifier
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val contentColor by animateColorAsState(
-        targetValue = if (isSelected) colorScheme.onSurface else colorScheme.onSurfaceVariant,
-        animationSpec = tween(durationMillis = 180),
-        label = "nav_color_$testTag"
-    )
-    val iconScale by animateFloatAsState(
-        targetValue = if (isSelected) 1.12f else 1.0f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMedium
-        ),
-        label = "nav_scale_$testTag"
-    )
+    val runtimeConfig = LocalAdaptiveRuntimeConfig.current
+    val contentColor = if (runtimeConfig.enableRichMotion) {
+        animateColorAsState(
+            targetValue = if (isSelected) colorScheme.onSurface else colorScheme.onSurfaceVariant,
+            animationSpec = tween(durationMillis = 160),
+            label = "nav_color_$testTag"
+        ).value
+    } else {
+        if (isSelected) colorScheme.onSurface else colorScheme.onSurfaceVariant
+    }
+    val iconScale = if (runtimeConfig.enableRichMotion) {
+        animateFloatAsState(
+            targetValue = if (isSelected) 1.12f else 1.0f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessMedium
+            ),
+            label = "nav_scale_$testTag"
+        ).value
+    } else {
+        if (isSelected) 1.08f else 1.0f
+    }
     val interactionSource = remember { MutableInteractionSource() }
 
     Box(
         modifier = modifier
             .fillMaxHeight()
+            .tvFocusable(shape = RoundedCornerShape(10.dp), focusScale = 1.04f)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,

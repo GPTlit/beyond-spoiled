@@ -47,6 +47,8 @@ class FotMobLiveApiProvider(
     companion object {
         const val DEFAULT_BASE_URL = "https://football-live-api.vercel.app"
         private const val CANDIDATE_CACHE_TTL_MS = 90_000L
+        private const val DETAIL_LIVE_CACHE_TTL_MS = 45_000L
+        private const val DETAIL_STATIC_CACHE_TTL_MS = 10 * 60_000L
     }
 
     private data class CachedCandidates(
@@ -54,7 +56,13 @@ class FotMobLiveApiProvider(
         val expiresAtMs: Long
     )
 
+    private data class CachedDetail(
+        val bundle: MatchDetailBundle,
+        val expiresAtMs: Long
+    )
+
     private val candidateCache = ConcurrentHashMap<String, CachedCandidates>()
+    private val detailCache = ConcurrentHashMap<String, CachedDetail>()
 
     suspend fun fetchCandidateFixtures(
         dateKey: String,
@@ -108,16 +116,30 @@ class FotMobLiveApiProvider(
         val cleanId = externalMatchId.trim()
         if (cleanId.isBlank()) return@withContext null
 
+        val now = System.currentTimeMillis()
+        val cacheKey = "${cleanId}_${targetMatch.id}"
+        detailCache[cacheKey]?.takeIf { it.expiresAtMs > now }?.let { cached ->
+            return@withContext cached.bundle
+        }
+
+        val ttl = if (targetMatch.isLive) DETAIL_LIVE_CACHE_TTL_MS else DETAIL_STATIC_CACHE_TTL_MS
+
         val primaryRaw = executeGet("$baseUrl/api/match/$cleanId")
         if (!primaryRaw.isNullOrBlank()) {
             val parsed = parseMatchDetailJson(primaryRaw, targetMatch)
-            if (hasMeaningfulDetail(parsed)) return@withContext parsed
+            if (hasMeaningfulDetail(parsed) && parsed != null) {
+                detailCache[cacheKey] = CachedDetail(parsed, now + ttl)
+                return@withContext parsed
+            }
         }
 
         val overviewRaw = executeGet("$baseUrl/match/$cleanId/overview")
         if (!overviewRaw.isNullOrBlank()) {
             val parsed = parseMatchDetailJson(overviewRaw, targetMatch)
-            if (hasMeaningfulDetail(parsed)) return@withContext parsed
+            if (hasMeaningfulDetail(parsed) && parsed != null) {
+                detailCache[cacheKey] = CachedDetail(parsed, now + ttl)
+                return@withContext parsed
+            }
         }
         null
     }

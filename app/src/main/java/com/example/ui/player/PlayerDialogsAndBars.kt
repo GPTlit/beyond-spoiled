@@ -84,7 +84,9 @@ import androidx.compose.ui.text.style.TextAlign
 import com.example.data.stremio.model.StremioStream
 import com.example.data.stremio.model.StremioSubtitle
 import com.example.data.torrent.CachedSegment
+import com.example.performance.LocalAdaptiveRuntimeConfig
 import com.example.prefs.LocalAppStrings
+import com.example.ui.tv.tvFocusable
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
@@ -346,6 +348,7 @@ fun PlayerUtilityChip(
             .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(8.dp))
             .background(if (isActive) Color(0x4438BDF8) else Color(0x551C1C1E))
+            .tvFocusable(shape = RoundedCornerShape(8.dp))
             .clickable { onClick() }
             .padding(horizontal = 8.dp, vertical = 6.dp)
             .testTag(testTag),
@@ -853,6 +856,49 @@ fun BeyondCircularLoader(
     fontSizeSp: Float = 16f
 ) {
     val strings = LocalAppStrings.current
+    val runtimeConfig = LocalAdaptiveRuntimeConfig.current
+    if (!runtimeConfig.enableInfiniteAnimations) {
+        Box(
+            modifier = modifier
+                .size(diameter)
+                .testTag("beyond_circular_loader"),
+            contentAlignment = Alignment.Center
+        ) {
+            androidx.compose.material3.CircularProgressIndicator(
+                color = Color.White,
+                trackColor = Color.White.copy(alpha = 0.16f),
+                strokeWidth = 3.dp,
+                modifier = Modifier.fillMaxSize()
+            )
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    text = "beyond",
+                    color = Color.White,
+                    fontSize = fontSizeSp.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.7.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.testTag("player_loader_beyond_text")
+                )
+                Spacer(modifier = Modifier.height(if (diameter >= 80.dp) 3.dp else 1.dp))
+                Text(
+                    text = strings.playerLowCapacity,
+                    color = Color.White.copy(alpha = 0.72f),
+                    fontSize = (fontSizeSp * 0.56f).coerceAtLeast(6.5f).sp,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 0.4.sp,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    modifier = Modifier.testTag("player_loader_low_capacity_text")
+                )
+            }
+        }
+        return
+    }
+
     val transition = rememberInfiniteTransition(
         label = "beyond_circular_ring"
     )

@@ -2,6 +2,7 @@ package com.example.live.data.repositories
 
 import android.content.Context
 import android.net.Uri
+import com.example.BeyondApplication
 import com.example.live.data.api.ArabicSportsCatalog
 import com.example.live.data.api.ExtendedLiveSportsProvider
 import com.example.live.data.api.GitHubIptvDiscoveryService
@@ -68,11 +69,10 @@ class IptvRepository(
     private val streamValidationService: StreamValidationService = StreamValidationService(),
     private val supabaseClient: SupabaseRestClient = SupabaseRestClient(credentialVault),
     private val epgDao: EpgProgrammeDao = LiveDatabase.getInstance(context).epgProgrammeDao(),
-    private val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(35, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .build()
+    private val httpClient: OkHttpClient = BeyondApplication.httpClient(
+        connectTimeoutSec = 15L,
+        readTimeoutSec = 35L
+    )
 ) {
     companion object {
         private const val DEPRECATED_GIST_PROVIDER_ID = "prov_featured_bein_gist"

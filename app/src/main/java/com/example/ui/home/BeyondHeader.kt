@@ -31,6 +31,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.example.performance.LocalAdaptiveRuntimeConfig
+import com.example.ui.tv.tvFocusable
 import com.google.firebase.auth.FirebaseUser
 
 @Composable
@@ -39,12 +41,13 @@ fun BeyondHeader(
     onProfileClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val runtimeConfig = LocalAdaptiveRuntimeConfig.current
     Row(
         modifier = modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = if (runtimeConfig.isAndroidTv) 28.dp else 16.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -68,6 +71,7 @@ fun BeyondHeader(
                     .size(40.dp)
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .tvFocusable(shape = CircleShape, focusScale = 1.08f)
                     .clickable { onProfileClick() }
                     .testTag(if (currentUser != null) "profile_avatar_button" else "header_sign_in_button"),
                 contentAlignment = Alignment.Center
