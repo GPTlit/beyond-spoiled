@@ -23,7 +23,13 @@ data class LiveProviderEntity(
         Index(value = ["countryCode"]),
         Index(value = ["languageCode"]),
         Index(value = ["playbackStatus"]),
-        Index(value = ["isArabic"])
+        Index(value = ["isArabic"]),
+        Index(value = ["category"]),
+        Index(value = ["isSports"]),
+        Index(value = ["isFootball"]),
+        Index(value = ["isFavorite"]),
+        Index(value = ["lastWatchedAtMs"]),
+        Index(value = ["name"])
     ]
 )
 data class LiveChannelEntity(

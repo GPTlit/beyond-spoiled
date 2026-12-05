@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
@@ -68,6 +69,7 @@ fun UniversalSearchScreen(
     onPlayerClick: ((PlayerSearchResult) -> Unit)? = null,
     externalQuery: String? = null,
     onQueryChanged: ((String) -> Unit)? = null,
+    onVoiceSearchClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var query by remember(initialQuery) { mutableStateOf(externalQuery ?: initialQuery) }
@@ -232,16 +234,30 @@ fun UniversalSearchScreen(
                 )
             },
             trailingIcon = {
-                if (query.isNotEmpty()) {
-                    IconButton(onClick = {
-                        query = ""
-                        onQueryChanged?.invoke("")
-                    }) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "Clear",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = {
+                            query = ""
+                            onQueryChanged?.invoke("")
+                        }) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Clear",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    if (onVoiceSearchClick != null) {
+                        IconButton(
+                            onClick = onVoiceSearchClick,
+                            modifier = Modifier.testTag("search_voice_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Mic,
+                                contentDescription = "Voice Search",
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
                     }
                 }
             },

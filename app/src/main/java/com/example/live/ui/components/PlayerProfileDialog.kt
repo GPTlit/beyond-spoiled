@@ -200,6 +200,33 @@ fun PlayerProfileDialog(
                     }
                 }
             }
+
+            val extraTiles = buildList {
+                if (player.shots > 0) add(Triple("Shots", player.shots.toString(), ScoreCenterColors.AccentBlue))
+                if (player.chancesCreated > 0) add(Triple("Chances", player.chancesCreated.toString(), Color(0xFF4ADE80)))
+                if (player.passesCompleted > 0) add(Triple("Passes", player.passesCompleted.toString(), Color.White))
+                if (player.tackles > 0) add(Triple("Tackles", player.tackles.toString(), ScoreCenterColors.AccentBlue))
+                if (player.interceptions > 0) add(Triple("Intercept", player.interceptions.toString(), Color(0xFFF59E0B)))
+                if (player.recoveries > 0) add(Triple("Recover", player.recoveries.toString(), Color(0xFF4ADE80)))
+                if (player.dribbles > 0) add(Triple("Dribbles", player.dribbles.toString(), Color(0xFFFBBF24)))
+                if (player.saves > 0) add(Triple("Saves", player.saves.toString(), Color(0xFF4ADE80)))
+            }.take(3)
+            if (extraTiles.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    extraTiles.forEach { (lbl, valStr, tint) ->
+                        PlayerProfileStatTile(
+                            label = lbl,
+                            value = valStr,
+                            accent = tint,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
         }
     }
 }

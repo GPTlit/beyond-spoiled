@@ -1145,24 +1145,31 @@ class LivescoreFootballProvider(
             }
         }
 
-        val orderedKeys = listOf(
-            "possessionPct" to "Possession",
-            "expectedGoals" to "Expected Goals (xG)",
-            "totalShots" to "Total Shots",
-            "shotsOnTarget" to "Shots on Target",
-            "wonCorners" to "Corners",
-            "foulsCommitted" to "Fouls",
-            "offsides" to "Offsides",
-            "yellowCards" to "Yellow Cards",
-            "redCards" to "Red Cards",
-            "totalPasses" to "Passes",
-            "passPct" to "Pass Accuracy",
-            "saves" to "Saves",
-            "shotAssists" to "Key Passes",
-            "goalAssists" to "Assists"
+        val orderedKeys: List<Triple<String, String, com.example.live.data.models.StatCategory>> = listOf(
+            Triple("possessionPct", "Possession", com.example.live.data.models.StatCategory.OVERVIEW),
+            Triple("expectedGoals", "Expected Goals (xG)", com.example.live.data.models.StatCategory.SHOOTING),
+            Triple("totalShots", "Total Shots", com.example.live.data.models.StatCategory.SHOOTING),
+            Triple("shotsOnTarget", "Shots on Target", com.example.live.data.models.StatCategory.SHOOTING),
+            Triple("shotsOffTarget", "Shots Off Target", com.example.live.data.models.StatCategory.SHOOTING),
+            Triple("blockedShots", "Blocked Shots", com.example.live.data.models.StatCategory.SHOOTING),
+            Triple("bigChances", "Big Chances", com.example.live.data.models.StatCategory.SHOOTING),
+            Triple("wonCorners", "Corners", com.example.live.data.models.StatCategory.OVERVIEW),
+            Triple("totalPasses", "Passes", com.example.live.data.models.StatCategory.PASSING),
+            Triple("accuratePasses", "Accurate Passes", com.example.live.data.models.StatCategory.PASSING),
+            Triple("passPct", "Pass Accuracy", com.example.live.data.models.StatCategory.PASSING),
+            Triple("shotAssists", "Chances Created", com.example.live.data.models.StatCategory.SHOOTING),
+            Triple("goalAssists", "Assists", com.example.live.data.models.StatCategory.PASSING),
+            Triple("tackles", "Tackles", com.example.live.data.models.StatCategory.DEFENDING),
+            Triple("interceptions", "Interceptions", com.example.live.data.models.StatCategory.DEFENDING),
+            Triple("clearances", "Clearances", com.example.live.data.models.StatCategory.DEFENDING),
+            Triple("saves", "Goalkeeper Saves", com.example.live.data.models.StatCategory.DISCIPLINE),
+            Triple("foulsCommitted", "Fouls", com.example.live.data.models.StatCategory.DISCIPLINE),
+            Triple("offsides", "Offsides", com.example.live.data.models.StatCategory.DISCIPLINE),
+            Triple("yellowCards", "Yellow Cards", com.example.live.data.models.StatCategory.DISCIPLINE),
+            Triple("redCards", "Red Cards", com.example.live.data.models.StatCategory.DISCIPLINE)
         )
 
-        return orderedKeys.mapNotNull { (key, label) ->
+        return orderedKeys.mapNotNull { (key, label, category) ->
             val hVal = homeStats[key]
             val aVal = awayStats[key]
             if (hVal == null && aVal == null) return@mapNotNull null
@@ -1172,7 +1179,14 @@ class LivescoreFootballProvider(
             val aNum = aDisplay.removeSuffix("%").toFloatOrNull() ?: 0f
             val sum = hNum + aNum
             val (hRatio, aRatio) = if (sum > 0f) (hNum / sum) to (aNum / sum) else 0.5f to 0.5f
-            MatchStatRow(label = label, homeValue = hDisplay, awayValue = aDisplay, homeRatio = hRatio, awayRatio = aRatio)
+            MatchStatRow(
+                label = label,
+                homeValue = hDisplay,
+                awayValue = aDisplay,
+                homeRatio = hRatio,
+                awayRatio = aRatio,
+                category = category
+            )
         }
     }
 

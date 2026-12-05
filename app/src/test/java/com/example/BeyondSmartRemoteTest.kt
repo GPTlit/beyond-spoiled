@@ -4,21 +4,26 @@ import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import com.example.bluetooth.BluetoothAudioClassifier
 import com.example.bluetooth.BluetoothAudioDeviceItem
 import com.example.bluetooth.BluetoothAudioUiState
 import com.example.bluetooth.BtBondState
 import com.example.bluetooth.BtDiscoverySource
+import com.example.live.data.models.LivePlaybackPreferences
+import com.example.live.ui.screens.LiveSettingsScreen
 import com.example.performance.AdaptiveRuntimeConfig
 import com.example.performance.LocalAdaptiveRuntimeConfig
 import com.example.remote.AuthApprovalPacket
@@ -33,6 +38,7 @@ import com.example.remote.RemoteQrPayload
 import com.example.remote.RemoteSection
 import com.example.remote.RemoteTouchpadLogic
 import com.example.remote.TouchpadZone
+import com.example.remote.TvAudioFrameCodec
 import com.example.remote.TvRemoteState
 import com.example.remote.TvRemoteWebSocketServer
 import com.example.remote.TvTouchpadInputBridge
@@ -66,7 +72,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [34])
 class BeyondSmartRemoteTest {
 
     @get:Rule
@@ -550,5 +556,239 @@ class BeyondSmartRemoteTest {
         composeRule.onNodeWithTag("bt_scan_button").assertIsDisplayed()
         composeRule.onNodeWithTag("bt_system_settings_button").assertIsDisplayed()
         composeRule.onNodeWithTag("bt_device_AA:BB:CC:DD:EE:FF").assertIsDisplayed()
+    }
+
+    @Test
+    fun bluetoothClassifierIncludesCloneAirPodsUnnamedBleLeAudioAndVoiceRemotes() {
+        val cloneTwS = BluetoothAudioClassifier.classifyDisplayItem(
+            address = "11:22:33:44:55:66",
+            rawName = "TWS Pro 2",
+            majorDeviceClass = null,
+            deviceClass = null,
+            appleManufacturerData = null,
+            rssi = -54,
+            bondState = BtBondState.NONE,
+            isConnectedAudio = false,
+            source = BtDiscoverySource.BLE
+        )
+        assertTrue(cloneTwS.isAudioDevice)
+        assertTrue(cloneTwS.isBleDevice)
+
+        val cloneI12 = BluetoothAudioClassifier.classifyDisplayItem(
+            address = "11:22:33:44:55:67",
+            rawName = "i12",
+            majorDeviceClass = null,
+            deviceClass = null,
+            appleManufacturerData = null,
+            rssi = -61,
+            bondState = BtBondState.NONE,
+            isConnectedAudio = false,
+            source = BtDiscoverySource.CLASSIC
+        )
+        assertTrue(cloneI12.isAudioDevice)
+
+        val unnamedBle = BluetoothAudioClassifier.classifyDisplayItem(
+            address = "AA:11:22:33:44:55",
+            rawName = null,
+            majorDeviceClass = null,
+            deviceClass = null,
+            appleManufacturerData = null,
+            rssi = -70,
+            bondState = BtBondState.NONE,
+            isConnectedAudio = false,
+            source = BtDiscoverySource.BLE
+        )
+        assertEquals("BLE Device (44:55)", unnamedBle.name)
+        assertTrue(unnamedBle.isBleDevice)
+
+        val leAudioItem = BluetoothAudioClassifier.classifyDisplayItem(
+            address = "BB:11:22:33:44:66",
+            rawName = "Budget Buds",
+            majorDeviceClass = null,
+            deviceClass = null,
+            appleManufacturerData = null,
+            rssi = -52,
+            bondState = BtBondState.NONE,
+            isConnectedAudio = false,
+            source = BtDiscoverySource.BLE,
+            serviceUuids = listOf("0000184e-0000-1000-8000-00805f9b34fb")
+        )
+        assertTrue(leAudioItem.isAudioDevice)
+
+        val voiceRemote = BluetoothAudioClassifier.classifyDisplayItem(
+            address = "CC:11:22:33:44:77",
+            rawName = "TV Voice Remote",
+            majorDeviceClass = null,
+            deviceClass = null,
+            appleManufacturerData = null,
+            rssi = -45,
+            bondState = BtBondState.BONDED,
+            isConnectedAudio = false,
+            source = BtDiscoverySource.BONDED,
+            serviceUuids = listOf("00001812-0000-1000-8000-00805f9b34fb")
+        )
+        assertTrue(voiceRemote.isVoiceRemoteOrHid)
+        assertFalse(voiceRemote.isAudioDevice)
+    }
+
+    @Test
+    fun audioFrameCodecRoundTripsPcmAndWebSocketStreamsBinaryAudioFrames() {
+        val samplePcm = byteArrayOf(0x10, 0x20, 0x30, 0x40, 0x55, 0x66, 0x77, 0x01)
+        val encoded = TvAudioFrameCodec.encodePcm16Chunk(
+            pcmBytes = samplePcm,
+            offset = 0,
+            length = samplePcm.size,
+            sampleRateHz = 48_000,
+            channelCount = 2,
+            sequence = 42,
+            flags = TvAudioFrameCodec.FLAG_TV_MUTED
+        )
+        val decoded = TvAudioFrameCodec.decode(encoded)
+        assertNotNull(decoded)
+        assertEquals(48_000, decoded!!.sampleRateHz)
+        assertEquals(2, decoded.channelCount)
+        assertEquals(42, decoded.sequence)
+        assertEquals(TvAudioFrameCodec.FLAG_TV_MUTED, decoded.flags)
+        assertTrue(decoded.pcmBytes.contentEquals(samplePcm))
+        assertNull(TvAudioFrameCodec.decode(byteArrayOf(1, 2, 3)))
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.getSharedPreferences("beyond_remote_devices", Context.MODE_PRIVATE).edit().clear().commit()
+        val store = PairedDevicesStore(context)
+        val audioCmdLatch = CountDownLatch(1)
+        val receivedCmdRef = AtomicReference<RemoteCommand?>(null)
+        val audioFrameLatch = CountDownLatch(1)
+        val receivedAudioFrameRef = AtomicReference<ByteArray?>(null)
+
+        val server = TvRemoteWebSocketServer(
+            devicesStore = store,
+            onCommandReceived = { cmd ->
+                if (cmd is RemoteCommand.SetAudioToPhone) {
+                    receivedCmdRef.set(cmd)
+                    audioCmdLatch.countDown()
+                }
+            },
+            onAuthApprovalReceived = { _ -> false to "No session" },
+            onAuthRejectedReceived = { _, _ -> }
+        )
+        val port = server.start()
+        val client = PhoneRemoteWebSocketClient(
+            devicesStore = store,
+            onAudioFrameReceived = { bytes ->
+                receivedAudioFrameRef.set(bytes)
+                audioFrameLatch.countDown()
+            }
+        )
+        try {
+            val invite = server.currentPairQrPayload().copy(host = "127.0.0.1", port = port)
+            client.connectWithPairInvite(invite)
+            val deadline = System.currentTimeMillis() + 5_000L
+            while (client.connectionState.value !is RemoteConnectionState.Connected &&
+                System.currentTimeMillis() < deadline
+            ) {
+                Thread.sleep(30L)
+            }
+            assertTrue(client.connectionState.value is RemoteConnectionState.Connected)
+
+            client.sendCommand(RemoteCommand.SetAudioToPhone(enabled = true, muteTvSpeakers = true))
+            assertTrue(audioCmdLatch.await(3, TimeUnit.SECONDS))
+            assertEquals(
+                RemoteCommand.SetAudioToPhone(enabled = true, muteTvSpeakers = true),
+                receivedCmdRef.get()
+            )
+            assertTrue(server.hasAudioSubscribers())
+
+            server.broadcastAudioFrame(encoded)
+            assertTrue(audioFrameLatch.await(3, TimeUnit.SECONDS))
+            val decodedOverWs = TvAudioFrameCodec.decode(receivedAudioFrameRef.get()!!)
+            assertNotNull(decodedOverWs)
+            assertEquals(42, decodedOverWs!!.sequence)
+        } finally {
+            client.disconnect()
+            server.stop()
+        }
+    }
+
+    @Test
+    fun sendSoundToPhoneControlsRenderInRemoteSettingsAndBluetoothDialog() {
+        var btPhoneAudioToggled = false
+        var settingsPhoneAudioEnabled = false
+        var activeView by mutableIntStateOf(0)
+
+        composeRule.setContent {
+            BeyondSpoiledTheme() {
+                when (activeView) {
+                    0 -> SmartRemoteScreen(
+                        onSwitchTvViaQr = {},
+                        onClose = {}
+                    )
+                    1 -> BluetoothAudioDialogContent(
+                        uiState = BluetoothAudioUiState(
+                            isBluetoothSupported = true,
+                            isBluetoothEnabled = true,
+                            hasPermissions = true,
+                            connectedAudioCount = 2,
+                            dualAudioHint = "TV firmware supports 1 headset — use Wi-Fi Phone Audio."
+                        ),
+                        onDismiss = {},
+                        onGrantPermissions = {},
+                        onEnableBluetooth = {},
+                        onToggleScan = {},
+                        onPairOrConnect = {},
+                        onDisconnect = {},
+                        onForget = {},
+                        onOpenSystemSettings = {},
+                        isAudioToPhoneActive = false,
+                        onToggleAudioToPhone = { btPhoneAudioToggled = true }
+                    )
+                    else -> LiveSettingsScreen(
+                        providers = emptyList(),
+                        channels = emptyList(),
+                        mappings = emptyList(),
+                        preferences = LivePlaybackPreferences(),
+                        isBusy = false,
+                        onAddM3uUrl = { _, _, _, _ -> },
+                        onImportLocalM3u = { _, _ -> },
+                        onAddXtream = { _, _, _, _ -> },
+                        onAddManualChannel = { _, _, _, _, _, _ -> },
+                        onRefreshProvider = {},
+                        onSetProviderEnabled = { _, _ -> },
+                        onRenameProvider = { _, _ -> },
+                        onDeleteProvider = {},
+                        onToggleFavorite = {},
+                        onSaveCompetitionMapping = { _, _ -> },
+                        onDeleteMapping = {},
+                        onUpdatePreferences = { _, _, _, _ -> },
+                        onRefreshAll = {},
+                        onClearCaches = {},
+                        isAudioToPhoneEnabled = false,
+                        muteTvWhenSendingAudioToPhone = true,
+                        onToggleAudioToPhone = { settingsPhoneAudioEnabled = it },
+                        onToggleMuteTvSpeakersForPhone = {},
+                        onOpenBluetoothAudio = {},
+                        onBack = {}
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("remote_audio_to_phone_button").assertIsDisplayed()
+
+        activeView = 1
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("bt_dual_audio_active_label").assertIsDisplayed()
+        composeRule.onNodeWithTag("bt_dual_audio_hint_label").assertIsDisplayed()
+        composeRule.onNodeWithTag("bt_send_sound_to_phone_button").assertIsDisplayed().performClick()
+        assertTrue(btPhoneAudioToggled)
+
+        activeView = 2
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("live_settings_list")
+            .performScrollToNode(hasTestTag("settings_send_sound_to_phone_card"))
+        composeRule.onNodeWithTag("settings_send_sound_to_phone_card").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("live_settings_list")
+            .performScrollToNode(hasTestTag("settings_bluetooth_audio_card"))
+        composeRule.onNodeWithTag("settings_bluetooth_audio_card").assertIsDisplayed()
+        assertTrue(settingsPhoneAudioEnabled)
     }
 }

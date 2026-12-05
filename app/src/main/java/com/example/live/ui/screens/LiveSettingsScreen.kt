@@ -67,7 +67,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import android.widget.Toast
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.VerifiedUser
 import com.example.live.data.api.ArabicSportsCatalog
@@ -121,6 +123,12 @@ fun LiveSettingsScreen(
     repoDiagnostics: List<com.example.live.data.models.RepoSyncDiagnostic> = emptyList(),
     isSupabaseConnected: Boolean = false,
     onSearchChannels: (suspend (String) -> List<LiveChannel>)? = null,
+    isAudioToPhoneEnabled: Boolean = false,
+    muteTvWhenSendingAudioToPhone: Boolean = true,
+    isRemoteConnectedToTv: Boolean = false,
+    onToggleAudioToPhone: ((Boolean) -> Unit)? = null,
+    onToggleMuteTvSpeakersForPhone: ((Boolean) -> Unit)? = null,
+    onOpenBluetoothAudio: (() -> Unit)? = null,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -209,7 +217,129 @@ fun LiveSettingsScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Section 0: Star Favorite Tournaments for Fixtures Feed
+            // Section 0: Audio, Bluetooth & Send Sound to Phone (prominent top access)
+            item {
+                SettingsSectionHeader("AUDIO, BLUETOOTH & PHONE SOUND")
+                Spacer(modifier = Modifier.height(6.dp))
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(SurfaceCard)
+                            .clickable {
+                                onToggleAudioToPhone?.invoke(!isAudioToPhoneEnabled)
+                            }
+                            .padding(14.dp)
+                            .testTag("settings_send_sound_to_phone_card"),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color(0xFF28282E)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Headphones,
+                                        contentDescription = null,
+                                        tint = if (isAudioToPhoneEnabled) Color(0xFF4ADE80) else Color.White,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Send Sound to Phone",
+                                        color = TextPrimary,
+                                        fontSize = 14.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = if (isRemoteConnectedToTv) {
+                                            "Stream TV audio over local Wi-Fi straight to your phone and connected AirPods."
+                                        } else {
+                                            "Stream Beyond TV sound over local Wi-Fi into your phone & Bluetooth buds."
+                                        },
+                                        color = TextSecondary,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            }
+                            Switch(
+                                checked = isAudioToPhoneEnabled,
+                                onCheckedChange = { checked -> onToggleAudioToPhone?.invoke(checked) },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.Black,
+                                    checkedTrackColor = Color.White
+                                ),
+                                modifier = Modifier.testTag("settings_send_sound_to_phone_switch")
+                            )
+                        }
+
+                        if (isAudioToPhoneEnabled && onToggleMuteTvSpeakersForPhone != null) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0xFF141418))
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Mute TV Speakers While Streaming",
+                                        color = TextPrimary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "Hear audio only on Phone / AirPods without TV speaker echo",
+                                        color = TextSecondary,
+                                        fontSize = 11.5.sp
+                                    )
+                                }
+                                Switch(
+                                    checked = muteTvWhenSendingAudioToPhone,
+                                    onCheckedChange = { mute -> onToggleMuteTvSpeakersForPhone(mute) },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = Color.Black,
+                                        checkedTrackColor = Color.White
+                                    ),
+                                    modifier = Modifier.testTag("settings_mute_tv_audio_switch")
+                                )
+                            }
+                        }
+                    }
+
+                    if (onOpenBluetoothAudio != null) {
+                        SettingsActionCard(
+                            icon = Icons.Rounded.Bluetooth,
+                            title = "All Bluetooth Devices & Clone AirPods",
+                            subtitle = "Show every nearby Classic & BLE device, pair buds forcefully, try dual audio & protect voice remotes",
+                            accentTint = Color.White,
+                            onClick = onOpenBluetoothAudio,
+                            testTag = "settings_bluetooth_audio_card"
+                        )
+                    }
+                }
+            }
+
+            // Section 0b: Star Favorite Tournaments for Fixtures Feed
             item {
                 Column(
                     modifier = Modifier

@@ -14,6 +14,7 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okio.ByteString
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -24,7 +25,10 @@ class PhoneRemoteWebSocketClient(
         .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .pingInterval(15, TimeUnit.SECONDS)
-        .build()
+        .build(),
+    private val onAudioFrameReceived: (ByteArray) -> Unit = {},
+    private val onAudioStreamStopped: () -> Unit = {},
+    private val onTvAudioStateUpdated: (active: Boolean, muteTv: Boolean) -> Unit = { _, _ -> }
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -109,6 +113,7 @@ class PhoneRemoteWebSocketClient(
         reconnectJob = null
         activeTarget = null
         isSocketOpen.set(false)
+        onAudioStreamStopped()
         runCatching { activeWebSocket?.close(1000, "User disconnected") }
         activeWebSocket = null
         _connectionState.value = RemoteConnectionState.Disconnected("Disconnected")
@@ -270,19 +275,30 @@ class PhoneRemoteWebSocketClient(
 
                         "tv_state" -> {
                             val stateObj = json.optJSONObject("state") ?: return
-                            _tvState.value = TvRemoteState.fromJson(stateObj)
+                            val parsedState = TvRemoteState.fromJson(stateObj)
+                            _tvState.value = parsedState
+                            onTvAudioStateUpdated(
+                                parsedState.audioToPhoneActive,
+                                parsedState.muteTvSpeakersForAudioBridge
+                            )
                         }
                     }
                 }
 
+                override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                    onAudioFrameReceived(bytes.toByteArray())
+                }
+
                 override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
                     isSocketOpen.set(false)
+                    onAudioStreamStopped()
                     webSocket.close(1000, null)
                     handleSocketDropped(reason.ifBlank { "TV connection closed" }, attempt)
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                     isSocketOpen.set(false)
+                    onAudioStreamStopped()
                     handleSocketDropped(t.message ?: "Unable to reach TV over Wi-Fi", attempt)
                 }
             }

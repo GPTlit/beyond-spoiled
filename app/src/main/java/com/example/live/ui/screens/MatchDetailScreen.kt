@@ -1,6 +1,13 @@
 package com.example.live.ui.screens
 
+import android.annotation.SuppressLint
 import android.content.Intent
+import android.view.ViewGroup
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -60,10 +67,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.live.data.api.ArabicSportsCatalog
 import com.example.live.data.models.FootballMatch
 import com.example.live.data.models.LiveChannel
 import com.example.live.data.models.MatchDetailBundle
+import com.example.live.data.models.MatchHighlightClip
+import com.example.live.data.models.MatchLiveStreamSource
 import com.example.live.data.models.MatchStatus
 import com.example.live.data.models.PredictionChoice
 import com.example.live.data.models.TeamSide
@@ -77,7 +89,11 @@ import com.example.live.ui.components.KeyPlayersCard
 import com.example.live.ui.components.LineupPlayerRow
 import com.example.live.ui.components.LiveBadgePill
 import com.example.live.ui.components.MatchCommentaryCard
+import com.example.live.ui.components.MatchHighlightsCard
 import com.example.live.ui.components.MatchInfoCard
+import com.example.live.ui.components.MatchMomentumCard
+import com.example.live.ui.components.MatchPlayerRatingsCard
+import com.example.live.ui.components.MatchShotMapCard
 import com.example.live.ui.components.MatchStatsBreakdownCard
 import com.example.live.ui.components.MatchTimelineEventCard
 import com.example.live.ui.components.PredictionsCard
@@ -139,15 +155,30 @@ fun MatchDetailScreen(
     var selectedPrediction by remember { mutableStateOf<PredictionChoice?>(null) }
     var reminderEnabled by remember { mutableStateOf(false) }
     var showChannelPicker by remember { mutableStateOf(false) }
+    var activeEmbedHighlight by remember { mutableStateOf<MatchHighlightClip?>(null) }
 
-    BackHandler(onBack = onBack)
+    BackHandler(enabled = activeEmbedHighlight != null || true) {
+        if (activeEmbedHighlight != null) {
+            activeEmbedHighlight = null
+        } else {
+            onBack()
+        }
+    }
 
     val homeLineup = detailBundle?.homeLineup
     val awayLineup = detailBundle?.awayLineup
     val selectedLineup = if (selectedPitchSide == TeamSide.AWAY) awayLineup else homeLineup
     val selectedAccent = if (selectedPitchSide == TeamSide.AWAY) Color(0xFFF59E0B) else ScoreCenterColors.AccentBlue
     val primaryMatched = matchWithChannels.matchedChannels.firstOrNull()
-    val primaryChannel = primaryMatched?.channel
+    val fallbackStreamChannel = detailBundle?.liveStreams?.firstOrNull()?.toPlayableChannel(match)
+    val primaryChannel = primaryMatched?.channel ?: fallbackStreamChannel
+    val playHighlightClip: (MatchHighlightClip) -> Unit = { clip ->
+        if (clip.isEmbedOnly) {
+            activeEmbedHighlight = clip
+        } else {
+            onWatchChannel(clip.toPlayableChannel(match))
+        }
+    }
     val tnum = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum")
 
     Column(
@@ -564,6 +595,17 @@ fun MatchDetailScreen(
                                 }
                             }
                         }
+                        val highlights = detailBundle?.highlights.orEmpty()
+                        if (highlights.isNotEmpty()) {
+                            item(key = "details_highlights_section") {
+                                Box(modifier = Modifier.padding(horizontal = 12.dp)) {
+                                    MatchHighlightsCard(
+                                        highlights = highlights,
+                                        onPlayHighlight = playHighlightClip
+                                    )
+                                }
+                            }
+                        }
                         val keyEvents = detailBundle?.events.orEmpty()
                         if (keyEvents.isNotEmpty()) {
                             item {
@@ -770,9 +812,13 @@ fun MatchDetailScreen(
                                 "Probable XI · Unconfirmed (${starters.size})"
                             else -> "Starting XI (${starters.size})"
                         }
+                        val activeTeamName = selectedLineup?.teamName
+                            ?: if (selectedPitchSide == TeamSide.AWAY) match.awayTeam.name else match.homeTeam.name
+                        val formationLabel = selectedLineup?.formation?.takeIf { it.isNotBlank() }
                         item {
                             LineupSectionTitle(
-                                title = "${selectedLineup?.teamName ?: if (selectedPitchSide == TeamSide.AWAY) match.awayTeam.name else match.homeTeam.name} · $lineupHeaderSuffix",
+                                title = listOfNotNull(activeTeamName, formationLabel, lineupHeaderSuffix)
+                                    .joinToString(" · "),
                                 accentColor = selectedAccent,
                                 modifier = Modifier
                                     .padding(horizontal = 14.dp)
@@ -827,7 +873,7 @@ fun MatchDetailScreen(
                         if (bench.isNotEmpty()) {
                             item {
                                 LineupSectionTitle(
-                                    title = "Bench (${bench.size})",
+                                    title = "Substitutes (${bench.size})",
                                     accentColor = ScoreCenterColors.TextMuted,
                                     modifier = Modifier
                                         .padding(horizontal = 14.dp)
@@ -852,7 +898,15 @@ fun MatchDetailScreen(
                     MatchSubPill.STATS -> {
                         val stats = detailBundle?.stats.orEmpty()
                         val hasFormStats = detailBundle?.homeForm != null || detailBundle?.awayForm != null
-                        if (stats.isEmpty() && !hasFormStats) {
+                        val momentum = detailBundle?.momentum.orEmpty()
+                        val shotMap = detailBundle?.shotMap.orEmpty()
+                        val hasRatings = listOfNotNull(homeLineup, awayLineup).any { l ->
+                            (l.starters + l.subbedInPlayers).any { it.rating?.toDoubleOrNull() != null }
+                        }
+                        val hasAnyStatsContent = stats.isNotEmpty() || hasFormStats ||
+                            momentum.isNotEmpty() || shotMap.isNotEmpty() || hasRatings
+
+                        if (!hasAnyStatsContent) {
                             if (isLoadingDetails) {
                                 item {
                                     Box(
@@ -890,7 +944,7 @@ fun MatchDetailScreen(
                                             )
                                             Spacer(modifier = Modifier.height(6.dp))
                                             Text(
-                                                text = "Possession, shots, shots on target, xG, corners, passes, pass accuracy, offsides, fouls, and cards appear once the match starts.",
+                                                text = "Possession, shots, shots on target, xG, chances created, passes, tackles, saves, and shot maps appear once the match starts.",
                                                 color = ScoreCenterColors.TextMuted,
                                                 fontSize = 13.sp,
                                                 textAlign = TextAlign.Center
@@ -900,15 +954,54 @@ fun MatchDetailScreen(
                                 }
                             }
                         } else {
-                            item {
-                                Box(modifier = Modifier.padding(horizontal = 12.dp)) {
-                                    MatchStatsBreakdownCard(
-                                        homeTeamName = match.homeTeam.name,
-                                        awayTeamName = match.awayTeam.name,
-                                        matchStats = stats,
-                                        homeForm = detailBundle?.homeForm,
-                                        awayForm = detailBundle?.awayForm
-                                    )
+                            if (stats.isNotEmpty() || hasFormStats) {
+                                item {
+                                    Box(modifier = Modifier.padding(horizontal = 12.dp)) {
+                                        MatchStatsBreakdownCard(
+                                            homeTeamName = match.homeTeam.name,
+                                            awayTeamName = match.awayTeam.name,
+                                            matchStats = stats,
+                                            homeForm = detailBundle?.homeForm,
+                                            awayForm = detailBundle?.awayForm
+                                        )
+                                    }
+                                }
+                            }
+                            if (momentum.isNotEmpty()) {
+                                item {
+                                    Box(modifier = Modifier.padding(horizontal = 12.dp)) {
+                                        MatchMomentumCard(
+                                            homeTeamName = match.homeTeam.name,
+                                            awayTeamName = match.awayTeam.name,
+                                            momentum = momentum,
+                                            events = detailBundle?.events.orEmpty()
+                                        )
+                                    }
+                                }
+                            }
+                            if (shotMap.isNotEmpty()) {
+                                item {
+                                    Box(modifier = Modifier.padding(horizontal = 12.dp)) {
+                                        MatchShotMapCard(
+                                            homeTeamName = match.homeTeam.name,
+                                            awayTeamName = match.awayTeam.name,
+                                            shots = shotMap
+                                        )
+                                    }
+                                }
+                            }
+                            if (hasRatings) {
+                                item {
+                                    Box(modifier = Modifier.padding(horizontal = 12.dp)) {
+                                        MatchPlayerRatingsCard(
+                                            homeTeamName = match.homeTeam.name,
+                                            awayTeamName = match.awayTeam.name,
+                                            homeLineup = homeLineup,
+                                            awayLineup = awayLineup,
+                                            playerOfTheMatchId = detailBundle?.playerOfTheMatchId,
+                                            onPlayerClick = onPlayerClick
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -959,20 +1052,24 @@ fun MatchDetailScreen(
                                         verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         Text(
-                                            text = "${standingsFilter.label} Standings Not Exposed",
+                                            text = "${standingsFilter.label} Standings Unavailable",
                                             color = ScoreCenterColors.TextWhite,
                                             fontSize = 14.sp,
                                             fontWeight = FontWeight.Bold
                                         )
                                         Text(
-                                            text = "Overall competition table only. Tap Standings above to view the full table.",
+                                            text = "Home and away split tables are not available for this competition. Tap Overall to view the main table.",
                                             color = ScoreCenterColors.TextMuted,
                                             fontSize = 12.5.sp
                                         )
                                     }
                                 } else {
                                     StandingsTableCard(
-                                        title = match.competitionName,
+                                        title = if (standingsFilter == StandingsFilterTab.OVERALL) {
+                                            match.competitionName
+                                        } else {
+                                            "${match.competitionName} · ${standingsFilter.label}"
+                                        },
                                         rows = activeRows,
                                         homeTeamId = match.homeTeam.id,
                                         awayTeamId = match.awayTeam.id,
@@ -989,6 +1086,97 @@ fun MatchDetailScreen(
                 }
             } else {
                 // Primary Tab 2: Watch & Notes
+                val liveMatchStreams = detailBundle?.liveStreams.orEmpty()
+                if (liveMatchStreams.isNotEmpty()) {
+                    item(key = "match_live_streams_header") {
+                        Text(
+                            text = "Live Match Streams",
+                            color = ScoreCenterColors.TextWhite,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .padding(horizontal = 14.dp, vertical = 4.dp)
+                                .testTag("match_live_streams_header")
+                        )
+                    }
+                    items(
+                        items = liveMatchStreams,
+                        key = { "mls_${it.id}" }
+                    ) { stream ->
+                        val playable = remember(stream, match.id) { stream.toPlayableChannel(match) }
+                        Box(modifier = Modifier.padding(horizontal = 12.dp)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(ScoreCenterColors.CardBg)
+                                    .clickable { onWatchChannel(playable) }
+                                    .padding(14.dp)
+                                    .testTag("match_live_stream_row_${stream.id}"),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(ScoreCenterColors.AccentBlue.copy(alpha = 0.16f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.LiveTv,
+                                        contentDescription = null,
+                                        tint = ScoreCenterColors.AccentBlue,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = stream.label,
+                                        color = ScoreCenterColors.TextWhite,
+                                        fontSize = 14.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = "In-app Live Stream · ${stream.streamType}",
+                                        color = ScoreCenterColors.TextMuted,
+                                        fontSize = 12.sp,
+                                        maxLines = 1
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Button(
+                                    onClick = { onWatchChannel(playable) },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color.White,
+                                        contentColor = Color.Black
+                                    ),
+                                    modifier = Modifier.testTag("watch_match_stream_${stream.id}")
+                                ) {
+                                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Watch Live", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                val watchHighlights = detailBundle?.highlights.orEmpty()
+                if (watchHighlights.isNotEmpty()) {
+                    item(key = "watch_tab_highlights_section") {
+                        Box(modifier = Modifier.padding(horizontal = 12.dp)) {
+                            MatchHighlightsCard(
+                                highlights = watchHighlights,
+                                onPlayHighlight = playHighlightClip
+                            )
+                        }
+                    }
+                }
+
                 item {
                     Row(
                         modifier = Modifier
@@ -1205,6 +1393,135 @@ fun MatchDetailScreen(
             onDismiss = { showChannelPicker = false },
             onSearchChannels = onSearchChannels
         )
+    }
+
+    activeEmbedHighlight?.let { clip ->
+        HighlightEmbedPlayerDialog(
+            clip = clip,
+            onDismiss = { activeEmbedHighlight = null }
+        )
+    }
+}
+
+private fun MatchLiveStreamSource.toPlayableChannel(match: FootballMatch): LiveChannel {
+    val enrichedHeaders = LinkedHashMap<String, String>(headers)
+    if (!drmScheme.isNullOrBlank()) enrichedHeaders["X-Beyond-Drm-Scheme"] = drmScheme
+    if (!drmLicenseUrl.isNullOrBlank()) enrichedHeaders["X-Beyond-Drm-License"] = drmLicenseUrl
+    if (!origin.isNullOrBlank() && enrichedHeaders.keys.none { it.equals("Origin", ignoreCase = true) }) {
+        enrichedHeaders["Origin"] = origin
+    }
+    return LiveChannel(
+        id = id,
+        providerId = "match_live_stream",
+        name = "${match.homeTeam.name} vs ${match.awayTeam.name} · $label",
+        streamUrl = streamUrl,
+        category = "Football",
+        streamFormat = streamType,
+        sourceRepo = "Live",
+        playbackStatus = ArabicSportsCatalog.STATUS_WORKING,
+        isSports = true,
+        isFootball = true,
+        userAgent = userAgent,
+        referer = referer,
+        headers = enrichedHeaders
+    )
+}
+
+private fun MatchHighlightClip.toPlayableChannel(match: FootballMatch): LiveChannel {
+    return LiveChannel(
+        id = id,
+        providerId = "match_highlight_clip",
+        name = "${match.homeTeam.name} vs ${match.awayTeam.name} · $title",
+        logoUrl = thumbnailUrl,
+        streamUrl = videoUrl,
+        category = "Football",
+        streamFormat = if (videoUrl.contains(".m3u8", ignoreCase = true)) "HLS" else "MP4",
+        sourceRepo = "Highlights",
+        playbackStatus = ArabicSportsCatalog.STATUS_WORKING,
+        isSports = true,
+        isFootball = true,
+        headers = headers
+    )
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun HighlightEmbedPlayerDialog(
+    clip: MatchHighlightClip,
+    onDismiss: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .statusBarsPadding()
+                .testTag("highlight_embed_dialog")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(ScoreCenterColors.CardBg)
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Close Highlight",
+                        tint = Color.White
+                    )
+                }
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = clip.title,
+                    color = Color.White,
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            AndroidView(
+                factory = { ctx ->
+                    WebView(ctx).apply {
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                        setBackgroundColor(android.graphics.Color.BLACK)
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.mediaPlaybackRequiresUserGesture = false
+                        settings.loadWithOverviewMode = true
+                        settings.useWideViewPort = true
+                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                        webChromeClient = WebChromeClient()
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(
+                                view: WebView?,
+                                request: WebResourceRequest?
+                            ): Boolean {
+                                val nextUrl = request?.url?.toString().orEmpty()
+                                return !nextUrl.startsWith("http://", ignoreCase = true) &&
+                                    !nextUrl.startsWith("https://", ignoreCase = true)
+                            }
+                        }
+                        loadUrl(clip.videoUrl)
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            )
+        }
     }
 }
 

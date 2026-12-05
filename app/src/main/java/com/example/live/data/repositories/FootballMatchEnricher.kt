@@ -4,6 +4,8 @@ import com.example.live.data.api.ExternalFixtureCandidate
 import com.example.live.data.models.FootballMatch
 import com.example.live.data.models.LineupConfirmationStatus
 import com.example.live.data.models.MatchDetailBundle
+import com.example.live.data.models.MatchHighlightClip
+import com.example.live.data.models.MatchLiveStreamSource
 import com.example.live.data.models.MatchPlayer
 import com.example.live.data.models.MatchStatRow
 import com.example.live.data.models.MatchTimelineEvent
@@ -172,9 +174,17 @@ object FootballMatchEnricher {
                 awayForm = acc.awayForm ?: ext.awayForm,
                 headToHead = acc.headToHead ?: ext.headToHead,
                 overallStandings = if (acc.overallStandings.isNotEmpty()) acc.overallStandings else ext.overallStandings,
+                homeStandings = if (acc.homeStandings.isNotEmpty()) acc.homeStandings else ext.homeStandings,
+                awayStandings = if (acc.awayStandings.isNotEmpty()) acc.awayStandings else ext.awayStandings,
                 keyPlayers = if (acc.keyPlayers.isNotEmpty()) acc.keyPlayers else ext.keyPlayers,
                 topScorers = if (acc.topScorers.isNotEmpty()) acc.topScorers else ext.topScorers,
                 topAssists = if (acc.topAssists.isNotEmpty()) acc.topAssists else ext.topAssists,
+                highlights = mergeHighlights(acc.highlights, ext.highlights),
+                liveStreams = mergeLiveStreams(acc.liveStreams, ext.liveStreams),
+                shotMap = if (acc.shotMap.isNotEmpty()) acc.shotMap else ext.shotMap,
+                momentum = if (acc.momentum.isNotEmpty()) acc.momentum else ext.momentum,
+                playerOfTheMatchId = acc.playerOfTheMatchId ?: ext.playerOfTheMatchId,
+                dataProviders = emptyList(),
                 broadcasts = (acc.broadcasts + ext.broadcasts).distinct(),
                 lastSyncedAt = acc.lastSyncedAt ?: ext.lastSyncedAt,
                 availabilityNote = null
@@ -184,8 +194,49 @@ object FootballMatchEnricher {
         return acc.copy(
             homeLineup = acc.homeLineup?.copy(sourceProvider = null),
             awayLineup = acc.awayLineup?.copy(sourceProvider = null),
+            dataProviders = emptyList(),
             availabilityNote = null
         )
+    }
+
+    private fun mergeHighlights(
+        base: List<MatchHighlightClip>,
+        supplement: List<MatchHighlightClip>
+    ): List<MatchHighlightClip> {
+        if (base.isEmpty()) return supplement.distinctBy { it.videoUrl.trim() }
+        if (supplement.isEmpty()) return base.distinctBy { it.videoUrl.trim() }
+        val byUrl = LinkedHashMap<String, MatchHighlightClip>(base.size + supplement.size)
+        for (clip in base + supplement) {
+            val key = clip.videoUrl.trim()
+            if (key.isBlank()) continue
+            val existing = byUrl[key]
+            if (existing == null) {
+                byUrl[key] = clip
+            } else {
+                byUrl[key] = existing.copy(
+                    thumbnailUrl = existing.thumbnailUrl ?: clip.thumbnailUrl,
+                    minute = existing.minute ?: clip.minute
+                )
+            }
+        }
+        return byUrl.values.toList()
+    }
+
+    private fun mergeLiveStreams(
+        base: List<MatchLiveStreamSource>,
+        supplement: List<MatchLiveStreamSource>
+    ): List<MatchLiveStreamSource> {
+        if (base.isEmpty()) return supplement.distinctBy { it.streamUrl.trim() }
+        if (supplement.isEmpty()) return base.distinctBy { it.streamUrl.trim() }
+        val seen = HashSet<String>()
+        val result = ArrayList<MatchLiveStreamSource>(base.size + supplement.size)
+        for (src in base + supplement) {
+            val key = src.streamUrl.trim()
+            if (key.isNotBlank() && seen.add(key)) {
+                result.add(src)
+            }
+        }
+        return result
     }
 
     private fun mergeTeamLineup(primary: TeamLineup?, secondary: TeamLineup?): TeamLineup? {
@@ -195,7 +246,10 @@ object FootballMatchEnricher {
 
         val primaryHasStarters = primary.starters.isNotEmpty()
         val secondaryHasStarters = secondary.starters.isNotEmpty()
-        val base = if (!primaryHasStarters && secondaryHasStarters) secondary else primary
+        val preferSecondaryConfirmed = secondaryHasStarters &&
+            secondary.confirmationStatus == LineupConfirmationStatus.CONFIRMED &&
+            primary.confirmationStatus != LineupConfirmationStatus.CONFIRMED
+        val base = if ((!primaryHasStarters && secondaryHasStarters) || preferSecondaryConfirmed) secondary else primary
         val supplement = if (base === primary) secondary else primary
 
         val mergedStarters = mergePlayers(base.starters, supplement.starters, isStarterPool = true)
@@ -272,7 +326,15 @@ object FootballMatchEnricher {
                     photoUrl = p.photoUrl ?: sup.photoUrl,
                     nationality = p.nationality ?: sup.nationality,
                     rating = validRatingOrNull(p.rating) ?: validRatingOrNull(sup.rating),
-                    minutesPlayed = p.minutesPlayed ?: sup.minutesPlayed
+                    minutesPlayed = p.minutesPlayed ?: sup.minutesPlayed,
+                    shots = maxOf(p.shots, sup.shots),
+                    chancesCreated = maxOf(p.chancesCreated, sup.chancesCreated),
+                    passesCompleted = maxOf(p.passesCompleted, sup.passesCompleted),
+                    tackles = maxOf(p.tackles, sup.tackles),
+                    interceptions = maxOf(p.interceptions, sup.interceptions),
+                    recoveries = maxOf(p.recoveries, sup.recoveries),
+                    dribbles = maxOf(p.dribbles, sup.dribbles),
+                    saves = maxOf(p.saves, sup.saves)
                 )
             }
         }
@@ -366,14 +428,42 @@ object FootballMatchEnricher {
         val l = label.trim().lowercase(Locale.US)
         return when {
             l.contains("possession") -> "possession"
+            l == "xg open play" -> "xg_open_play"
+            l == "xg set play" -> "xg_set_play"
+            l.contains("xgot") || l.contains("on target (xgot)") -> "xgot"
+            l.contains("non-penalty xg") -> "npxg"
             l.contains("expected goal") || l == "xg" -> "xg"
             l.contains("shots on target") || l.contains("shots on goal") -> "shots_on_target"
+            l.contains("shots off target") -> "shots_off_target"
+            l.contains("blocked shots") -> "blocked_shots"
+            l.contains("shots inside box") -> "shots_inside_box"
+            l.contains("shots outside box") -> "shots_outside_box"
+            l.contains("woodwork") -> "hit_woodwork"
+            l.contains("big chances missed") -> "big_chances_missed"
+            l.contains("big chances") -> "big_chances"
+            l.contains("chances created") -> "chances_created"
             l.contains("total shots") || l == "shots" -> "total_shots"
             l.contains("corner") -> "corners"
             l.contains("foul") -> "fouls"
             l.contains("offside") -> "offsides"
-            l.contains("pass accuracy") || l.contains("accurate pass") -> "pass_accuracy"
-            l.contains("pass") -> "passes"
+            l.contains("pass accuracy") || l.contains("passing accuracy") -> "pass_accuracy"
+            l.contains("accurate pass") -> "accurate_passes"
+            l.contains("own half") -> "passes_own_half"
+            l.contains("opposition half") -> "passes_opp_half"
+            l.contains("long ball") -> "long_balls"
+            l.contains("crosses") -> "crosses"
+            l.contains("touches in opposition box") -> "touches_opp_box"
+            l.contains("throw") -> "throw_ins"
+            l == "passes" || l == "total passes" -> "passes"
+            l.contains("tackle") -> "tackles"
+            l.contains("interception") -> "interceptions"
+            l.contains("recover") -> "recoveries"
+            l.contains("clearance") -> "clearances"
+            l == "blocks" || l.contains("shots blocked") -> "blocks"
+            l.contains("aerial duel") -> "aerial_duels_won"
+            l.contains("ground duel") -> "ground_duels_won"
+            l.contains("duels won") -> "duels_won"
+            l.contains("dribble") -> "dribbles"
             l.contains("save") -> "saves"
             l.contains("yellow card") -> "yellow_cards"
             l.contains("red card") -> "red_cards"

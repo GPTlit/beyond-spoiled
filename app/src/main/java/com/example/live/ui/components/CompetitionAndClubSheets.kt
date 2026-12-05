@@ -72,6 +72,7 @@ fun CompetitionOverviewSheet(
     modifier: Modifier = Modifier
 ) {
     var selectedTab by remember(bundle.category) { mutableStateOf(CompetitionTab.TABLE) }
+    var standingsFilter by remember(bundle.category) { mutableStateOf(StandingsFilterTab.OVERALL) }
     BackHandler(onBack = onBack)
 
     Column(
@@ -180,17 +181,43 @@ fun CompetitionOverviewSheet(
             when (selectedTab) {
                 CompetitionTab.TABLE -> {
                     item {
-                        StandingsTableCard(
-                            title = "${bundle.competitionName} Table",
-                            rows = bundle.standings,
-                            homeTeamId = -1,
-                            awayTeamId = -1,
-                            homeTeamName = "",
-                            awayTeamName = "",
-                            onTeamClick = { row ->
-                                onClubClick(row.teamId, row.teamName, row.teamLogoUrl)
-                            }
+                        StandingsSegmentToggle(
+                            selected = standingsFilter,
+                            onSelect = { standingsFilter = it }
                         )
+                    }
+                    val activeRows = when (standingsFilter) {
+                        StandingsFilterTab.OVERALL -> bundle.standings
+                        StandingsFilterTab.HOME -> bundle.homeStandings
+                        StandingsFilterTab.AWAY -> bundle.awayStandings
+                    }
+                    if (activeRows.isEmpty() &&
+                        standingsFilter != StandingsFilterTab.OVERALL &&
+                        bundle.standings.isNotEmpty()
+                    ) {
+                        item {
+                            EmptySectionNote(
+                                "${standingsFilter.label} split standings are not available for this competition. Tap Overall to view the main table."
+                            )
+                        }
+                    } else {
+                        item {
+                            StandingsTableCard(
+                                title = if (standingsFilter == StandingsFilterTab.OVERALL) {
+                                    "${bundle.competitionName} Table"
+                                } else {
+                                    "${bundle.competitionName} · ${standingsFilter.label}"
+                                },
+                                rows = activeRows,
+                                homeTeamId = -1,
+                                awayTeamId = -1,
+                                homeTeamName = "",
+                                awayTeamName = "",
+                                onTeamClick = { row ->
+                                    onClubClick(row.teamId, row.teamName, row.teamLogoUrl)
+                                }
+                            )
+                        }
                     }
                 }
                 CompetitionTab.SCORERS -> {

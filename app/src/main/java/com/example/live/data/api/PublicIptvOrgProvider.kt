@@ -35,7 +35,7 @@ class PublicIptvOrgProvider(
         private const val STREAMS_URL = "https://iptv-org.github.io/api/streams.json"
         private const val LOGOS_URL = "https://iptv-org.github.io/api/logos.json"
         private const val FULL_INDEX_M3U_URL = "https://iptv-org.github.io/iptv/index.m3u"
-        private const val MAX_PUBLIC_CHANNELS = 25_000
+        private const val MAX_PUBLIC_CHANNELS = 35_000
     }
 
     internal data class ChannelMeta(

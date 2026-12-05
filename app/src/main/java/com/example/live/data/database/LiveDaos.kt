@@ -4,6 +4,9 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.RawQuery
+import androidx.room.Transaction
+import androidx.sqlite.db.SupportSQLiteQuery
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -37,6 +40,63 @@ interface LiveChannelDao {
     """)
     fun observeActiveChannels(): Flow<List<LiveChannelEntity>>
 
+    @Query("""
+        SELECT COUNT(*) FROM live_channels c
+        INNER JOIN live_providers p ON c.providerId = p.id
+        WHERE p.isEnabled = 1
+    """)
+    fun observeActiveChannelCount(): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM live_channels WHERE providerId = :providerId")
+    suspend fun getProviderChannelCount(providerId: String): Int
+
+    @Query("""
+        SELECT DISTINCT c.category FROM live_channels c
+        INNER JOIN live_providers p ON c.providerId = p.id
+        WHERE p.isEnabled = 1 AND c.category IS NOT NULL AND c.category != ''
+    """)
+    fun observeDistinctCategories(): Flow<List<String>>
+
+    @Query("""
+        SELECT DISTINCT c.languageName FROM live_channels c
+        INNER JOIN live_providers p ON c.providerId = p.id
+        WHERE p.isEnabled = 1 AND c.languageName IS NOT NULL AND c.languageName != ''
+    """)
+    fun observeDistinctLanguages(): Flow<List<String>>
+
+    @Query("""
+        SELECT c.* FROM live_channels c
+        INNER JOIN live_providers p ON c.providerId = p.id
+        WHERE p.isEnabled = 1
+        ORDER BY
+            CASE c.providerId
+                WHEN 'prov_beyond_priority_imported' THEN 0
+                WHEN 'prov_beyond_live_sports_pack' THEN 1
+                WHEN 'prov_supabase_priority_iptv' THEN 2
+                ELSE 3
+            END ASC,
+            c.isFavorite DESC,
+            CASE WHEN c.lastWatchedAtMs > 0 THEN 0 ELSE 1 END ASC,
+            c.isFootball DESC,
+            c.isSports DESC,
+            c.isArabic DESC,
+            CASE c.playbackStatus
+                WHEN 'WORKING' THEN 0
+                WHEN 'UNVERIFIED' THEN 1
+                WHEN 'UNAVAILABLE' THEN 2
+                ELSE 3
+            END ASC,
+            c.name ASC
+        LIMIT :limit
+    """)
+    fun observePriorityAndBroadcastChannels(limit: Int = 800): Flow<List<LiveChannelEntity>>
+
+    @RawQuery(observedEntities = [LiveChannelEntity::class, LiveProviderEntity::class])
+    suspend fun queryChannelsRaw(query: SupportSQLiteQuery): List<LiveChannelEntity>
+
+    @RawQuery(observedEntities = [LiveChannelEntity::class, LiveProviderEntity::class])
+    suspend fun countChannelsRaw(query: SupportSQLiteQuery): Int
+
     @Query("SELECT * FROM live_channels WHERE providerId = :providerId")
     suspend fun getChannelsForProvider(providerId: String): List<LiveChannelEntity>
 
@@ -51,6 +111,16 @@ interface LiveChannelDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertChannel(channel: LiveChannelEntity)
+
+    @Transaction
+    suspend fun replaceProviderChannels(providerId: String, channels: List<LiveChannelEntity>) {
+        deleteChannelsForProvider(providerId)
+        if (channels.isNotEmpty()) {
+            channels.chunked(1_000).forEach { chunk ->
+                insertChannels(chunk)
+            }
+        }
+    }
 
     @Query("UPDATE live_channels SET isFavorite = :favorite WHERE id = :channelId")
     suspend fun setFavorite(channelId: String, favorite: Boolean)

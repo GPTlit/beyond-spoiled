@@ -67,6 +67,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -111,6 +112,8 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.dash.DashMediaSource
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -281,11 +284,35 @@ fun LiveTvPlayerScreen(
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
 
-        val renderersFactory = DefaultRenderersFactory(context).setEnableDecoderFallback(true)
+        val renderersFactory = object : DefaultRenderersFactory(context) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink {
+                return DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(false)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(arrayOf(BeyondRemoteCoordinator.createTvAudioProcessor()))
+                    .build()
+            }
+        }.setEnableDecoderFallback(true)
         ExoPlayer.Builder(context, renderersFactory)
             .setLoadControl(loadControl)
             .setAudioAttributes(audioAttributes, true)
             .build()
+    }
+
+    val remoteTvAudioState by BeyondRemoteCoordinator.currentTvState.collectAsState()
+    LaunchedEffect(
+        exoPlayer,
+        remoteTvAudioState.audioToPhoneActive,
+        remoteTvAudioState.muteTvSpeakersForAudioBridge
+    ) {
+        if (!isPlayerReleased.get()) {
+            val muteTv = remoteTvAudioState.audioToPhoneActive && remoteTvAudioState.muteTvSpeakersForAudioBridge
+            runCatching { exoPlayer.volume = if (muteTv) 0f else 1f }
+        }
     }
 
     // Dynamically adjust max video resolution under thermal pressure or low-budget tier
@@ -524,14 +551,24 @@ fun LiveTvPlayerScreen(
                             origin = primary.origin,
                             extraHeaders = primary.headers
                         )
-                        DashMediaSource.Factory(dsFactory)
-                            .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(4))
-                            .createMediaSource(
-                                MediaItem.Builder()
-                                    .setUri(Uri.parse(primary.manifestUrl))
-                                    .setMimeType(MimeTypes.APPLICATION_MPD)
+                        val itemBuilder = MediaItem.Builder()
+                            .setUri(Uri.parse(primary.manifestUrl))
+                            .setMimeType(MimeTypes.APPLICATION_MPD)
+                        val licenseUrl = primary.drmLicenseUrl?.trim()
+                        if (primary.drmScheme == "clearkey" &&
+                            !licenseUrl.isNullOrBlank() &&
+                            (licenseUrl.startsWith("http://", ignoreCase = true) ||
+                                licenseUrl.startsWith("https://", ignoreCase = true))
+                        ) {
+                            itemBuilder.setDrmConfiguration(
+                                MediaItem.DrmConfiguration.Builder(C.CLEARKEY_UUID)
+                                    .setLicenseUri(licenseUrl)
                                     .build()
                             )
+                        }
+                        DashMediaSource.Factory(dsFactory)
+                            .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(4))
+                            .createMediaSource(itemBuilder.build())
                     }
                     is LiveStreamResolveResult.PlayableDirect -> {
                         val dsFactory = buildLiveDataSourceFactory(

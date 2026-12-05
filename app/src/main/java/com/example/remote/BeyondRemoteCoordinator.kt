@@ -2,6 +2,10 @@ package com.example.remote
 
 import android.content.Context
 import android.media.AudioManager
+import androidx.annotation.OptIn
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.audio.TeeAudioProcessor
 import com.google.firebase.auth.FirebaseUser
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,6 +28,7 @@ sealed interface TvRemoteAction {
     data object MediaPlayPause : TvRemoteAction
     data class MediaSeekDelta(val deltaMs: Long) : TvRemoteAction
     data class MediaSetSpeed(val speed: Float) : TvRemoteAction
+    data class AudioBridgeChanged(val active: Boolean, val muteTvSpeakers: Boolean) : TvRemoteAction
 }
 
 data class RemoteOsdFeedback(
@@ -57,6 +62,29 @@ object BeyondRemoteCoordinator {
     private val _savedTvs = MutableStateFlow<List<SavedTvDevice>>(emptyList())
     val savedTvs: StateFlow<List<SavedTvDevice>> = _savedTvs.asStateFlow()
 
+    private val _phoneAudioBridgeActive = MutableStateFlow(false)
+    val phoneAudioBridgeActive: StateFlow<Boolean> = _phoneAudioBridgeActive.asStateFlow()
+
+    @Volatile
+    private var tvMuteWhenStreaming: Boolean = true
+
+    @Volatile
+    private var tvAudioPreferenceArmed: Boolean = false
+
+    private val phoneAudioPlayer = PhoneAudioStreamPlayer()
+
+    private val tvAudioCaptureSink = TvAudioStreamCaptureSink(
+        isStreamingEnabled = {
+            initialized && (_currentTvState.value.audioToPhoneActive || tvServer.hasAudioSubscribers())
+        },
+        isTvMutedProvider = { tvMuteWhenStreaming },
+        onEncodedFrame = { frame ->
+            if (initialized) {
+                tvServer.broadcastAudioFrame(frame)
+            }
+        }
+    )
+
     @Synchronized
     fun ensureInitialized(context: Context) {
         if (initialized) return
@@ -68,7 +96,27 @@ object BeyondRemoteCoordinator {
             .readTimeout(0, TimeUnit.MILLISECONDS)
             .pingInterval(15, TimeUnit.SECONDS)
             .build()
-        phoneClient = PhoneRemoteWebSocketClient(devicesStore, wsClient)
+        phoneClient = PhoneRemoteWebSocketClient(
+            devicesStore = devicesStore,
+            okHttpClient = wsClient,
+            onAudioFrameReceived = { bytes ->
+                phoneAudioPlayer.submitEncodedFrame(bytes)
+            },
+            onAudioStreamStopped = {
+                _phoneAudioBridgeActive.value = false
+                phoneAudioPlayer.stopAndRelease()
+            },
+            onTvAudioStateUpdated = { active, _ ->
+                if (!active) {
+                    _phoneAudioBridgeActive.value = false
+                    phoneAudioPlayer.stopAndRelease()
+                } else if (_phoneAudioBridgeActive.value || active) {
+                    // When TV initiates audio sharing to connected phones, spin up Phone AudioTrack
+                    _phoneAudioBridgeActive.value = true
+                    phoneAudioPlayer.setActive(true)
+                }
+            }
+        )
         authHandoffManager = TvAuthHandoffManager(appContext, devicesStore)
         tvServer = TvRemoteWebSocketServer(
             devicesStore = devicesStore,
@@ -80,6 +128,22 @@ object BeyondRemoteCoordinator {
             },
             onAuthRejectedReceived = { sid, chal ->
                 authHandoffManager.handleIncomingRejection(sid, chal)
+            },
+            onAudioSubscribersChanged = { hasSubscribers ->
+                if (tvAudioPreferenceArmed && !hasSubscribers && tvServer.connectedCount.value > 0) {
+                    tvServer.setAllAuthenticatedAudioSubscribed(true)
+                }
+                val active = tvServer.hasAudioSubscribers()
+                if (!active) {
+                    tvAudioCaptureSink.clearPendingFrames()
+                }
+                val updated = _currentTvState.value.copy(
+                    audioToPhoneActive = active,
+                    muteTvSpeakersForAudioBridge = tvMuteWhenStreaming
+                )
+                _currentTvState.value = updated
+                tvServer.updateTvState(updated)
+                _tvActions.tryEmit(TvRemoteAction.AudioBridgeChanged(active, tvMuteWhenStreaming))
             }
         )
         _currentTvState.value = readInitialTvState()
@@ -147,8 +211,54 @@ object BeyondRemoteCoordinator {
         return port
     }
 
+    @OptIn(UnstableApi::class)
+    fun createTvAudioProcessor(): AudioProcessor = TeeAudioProcessor(tvAudioCaptureSink)
+
+    fun setAudioToPhoneFromTv(
+        context: Context,
+        enabled: Boolean,
+        muteTvSpeakers: Boolean = tvMuteWhenStreaming
+    ): Int {
+        ensureInitialized(context)
+        tvAudioPreferenceArmed = enabled
+        tvMuteWhenStreaming = muteTvSpeakers
+        val subscribedCount = tvServer.setAllAuthenticatedAudioSubscribed(enabled)
+        val active = enabled && subscribedCount > 0
+        if (!active) {
+            tvAudioCaptureSink.clearPendingFrames()
+        }
+        val updated = _currentTvState.value.copy(
+            audioToPhoneActive = enabled,
+            muteTvSpeakersForAudioBridge = muteTvSpeakers
+        )
+        _currentTvState.value = updated
+        tvServer.updateTvState(updated)
+        _tvActions.tryEmit(TvRemoteAction.AudioBridgeChanged(active = enabled, muteTvSpeakers = muteTvSpeakers))
+        emitOsd(
+            when {
+                enabled && subscribedCount > 0 -> "Audio -> Phone"
+                enabled -> "Audio -> Phone Ready"
+                else -> "TV Speakers"
+            }
+        )
+        return subscribedCount
+    }
+
+    fun toggleAudioToPhoneFromPhone(
+        context: Context,
+        enabled: Boolean,
+        muteTvSpeakers: Boolean = true
+    ) {
+        ensureInitialized(context)
+        _phoneAudioBridgeActive.value = enabled
+        phoneAudioPlayer.setActive(enabled)
+        phoneClient.sendCommand(RemoteCommand.SetAudioToPhone(enabled = enabled, muteTvSpeakers = muteTvSpeakers))
+    }
+
     fun stopTvServer() {
         if (!initialized) return
+        tvAudioPreferenceArmed = false
+        tvAudioCaptureSink.clearPendingFrames()
         nsdService.unregisterTvService()
         tvServer.stop()
     }
@@ -196,6 +306,7 @@ object BeyondRemoteCoordinator {
         val maxVol = runCatching { am?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) }.getOrNull()
             ?.coerceAtLeast(1) ?: _currentTvState.value.maxVolumeLevel
 
+        val audioActive = tvServer.hasAudioSubscribers() || tvAudioPreferenceArmed
         val next = _currentTvState.value.copy(
             tvId = devicesStore.getOrCreateTvId(),
             tvName = devicesStore.getTvDeviceName(),
@@ -209,7 +320,9 @@ object BeyondRemoteCoordinator {
             mediaTitle = mediaTitle,
             volumeLevel = vol,
             maxVolumeLevel = maxVol,
-            signedInAccountName = signedInAccountName
+            signedInAccountName = signedInAccountName,
+            audioToPhoneActive = audioActive,
+            muteTvSpeakersForAudioBridge = tvMuteWhenStreaming
         )
         _currentTvState.value = next
         tvServer.updateTvState(next)
@@ -276,6 +389,8 @@ object BeyondRemoteCoordinator {
 
     fun disconnectPhoneRemote() {
         if (!initialized) return
+        _phoneAudioBridgeActive.value = false
+        phoneAudioPlayer.stopAndRelease()
         phoneClient.disconnect()
     }
 
@@ -350,6 +465,28 @@ object BeyondRemoteCoordinator {
             }
             is RemoteCommand.VolumeFraction -> {
                 setTvVolumeFraction(command.fraction)
+            }
+            is RemoteCommand.SetAudioToPhone -> {
+                tvMuteWhenStreaming = command.muteTvSpeakers
+                tvAudioPreferenceArmed = command.enabled
+                val active = command.enabled && tvServer.hasAudioSubscribers()
+                if (!active) {
+                    tvAudioCaptureSink.clearPendingFrames()
+                }
+                val updated = _currentTvState.value.copy(
+                    audioToPhoneActive = active,
+                    muteTvSpeakersForAudioBridge = tvMuteWhenStreaming
+                )
+                _currentTvState.value = updated
+                tvServer.updateTvState(updated)
+                emitOsd(
+                    if (active) {
+                        if (tvMuteWhenStreaming) "Audio -> Phone" else "TV + Phone Audio"
+                    } else {
+                        "TV Speakers"
+                    }
+                )
+                _tvActions.tryEmit(TvRemoteAction.AudioBridgeChanged(active, tvMuteWhenStreaming))
             }
         }
     }

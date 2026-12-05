@@ -1,6 +1,7 @@
 package com.example.live.data.api
 
 import com.example.BeyondApplication
+import com.example.live.data.models.CompetitionCategory
 import com.example.live.data.models.FootballMatch
 import com.example.live.data.models.HeadToHeadSummary
 import com.example.live.data.models.LineupConfirmationStatus
@@ -10,8 +11,10 @@ import com.example.live.data.models.MatchPlayer
 import com.example.live.data.models.MatchStatRow
 import com.example.live.data.models.MatchTimelineEvent
 import com.example.live.data.models.RecentFormMatch
+import com.example.live.data.models.StatCategory
 import com.example.live.data.models.TeamLineup
 import com.example.live.data.models.TeamSide
+import com.example.live.data.models.TeamStandingRow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -49,6 +52,8 @@ class FotMobLiveApiProvider(
         private const val CANDIDATE_CACHE_TTL_MS = 90_000L
         private const val DETAIL_LIVE_CACHE_TTL_MS = 45_000L
         private const val DETAIL_STATIC_CACHE_TTL_MS = 10 * 60_000L
+        private const val LEAGUES_LIST_TTL_MS = 30 * 60_000L
+        private const val STANDINGS_CACHE_TTL_MS = 15 * 60_000L
     }
 
     private data class CachedCandidates(
@@ -61,8 +66,27 @@ class FotMobLiveApiProvider(
         val expiresAtMs: Long
     )
 
+    data class RyzellxLeagueEntry(
+        val id: String,
+        val name: String,
+        val country: String = ""
+    )
+
+    private data class CachedLeagues(
+        val items: List<RyzellxLeagueEntry>,
+        val expiresAtMs: Long
+    )
+
+    private data class CachedStandings(
+        val split: RyzellxStandingsSplit,
+        val expiresAtMs: Long
+    )
+
     private val candidateCache = ConcurrentHashMap<String, CachedCandidates>()
     private val detailCache = ConcurrentHashMap<String, CachedDetail>()
+    @Volatile
+    private var leaguesCache: CachedLeagues? = null
+    private val standingsCache = ConcurrentHashMap<String, CachedStandings>()
 
     suspend fun fetchCandidateFixtures(
         dateKey: String,
@@ -125,23 +149,230 @@ class FotMobLiveApiProvider(
         val ttl = if (targetMatch.isLive) DETAIL_LIVE_CACHE_TTL_MS else DETAIL_STATIC_CACHE_TTL_MS
 
         val primaryRaw = executeGet("$baseUrl/api/match/$cleanId")
-        if (!primaryRaw.isNullOrBlank()) {
-            val parsed = parseMatchDetailJson(primaryRaw, targetMatch)
-            if (hasMeaningfulDetail(parsed) && parsed != null) {
-                detailCache[cacheKey] = CachedDetail(parsed, now + ttl)
-                return@withContext parsed
+            ?: executeGet("$baseUrl/match/$cleanId/overview")
+            ?: executeGet("$baseUrl/api/match/$cleanId/overview")
+
+        var bundle = primaryRaw?.let { parseMatchDetailJson(it, targetMatch) }
+
+        val needsLineups = bundle == null ||
+            (bundle.homeLineup?.starters.isNullOrEmpty() && bundle.awayLineup?.starters.isNullOrEmpty())
+        val needsStats = bundle == null || bundle.stats.isEmpty()
+        val needsRatings = bundle?.let { b ->
+            val allPlayers = b.homeLineup?.starters.orEmpty() + b.awayLineup?.starters.orEmpty()
+            allPlayers.isNotEmpty() && allPlayers.none { !it.rating.isNullOrBlank() }
+        } ?: false
+
+        if (needsLineups || needsStats || needsRatings) {
+            coroutineScope {
+                val lineupsDef = if (needsLineups) {
+                    async(Dispatchers.IO) { executeGet("$baseUrl/api/match/$cleanId/lineups") }
+                } else null
+                val statsDef = if (needsStats) {
+                    async(Dispatchers.IO) { executeGet("$baseUrl/api/match/$cleanId/statistics") }
+                } else null
+                val ratingsDef = if (needsRatings) {
+                    async(Dispatchers.IO) { executeGet("$baseUrl/api/match/$cleanId/ratings") }
+                } else null
+
+                val lineupsRaw = lineupsDef?.await()
+                val statsRaw = statsDef?.await()
+                val ratingsRaw = ratingsDef?.await()
+
+                if (!lineupsRaw.isNullOrBlank()) {
+                    val lineupsParsed = parseMatchDetailJson(lineupsRaw, targetMatch)
+                    if (lineupsParsed != null) {
+                        bundle = if (bundle == null) lineupsParsed else bundle!!.copy(
+                            homeLineup = bundle!!.homeLineup ?: lineupsParsed.homeLineup,
+                            awayLineup = bundle!!.awayLineup ?: lineupsParsed.awayLineup
+                        )
+                    }
+                }
+                if (!statsRaw.isNullOrBlank()) {
+                    val statsParsed = parseMatchDetailJson(statsRaw, targetMatch)
+                    if (statsParsed != null) {
+                        bundle = if (bundle == null) statsParsed else bundle!!.copy(
+                            stats = if (bundle!!.stats.isEmpty()) statsParsed.stats else bundle!!.stats,
+                            shotMap = if (bundle!!.shotMap.isEmpty()) statsParsed.shotMap else bundle!!.shotMap,
+                            momentum = if (bundle!!.momentum.isEmpty()) statsParsed.momentum else bundle!!.momentum
+                        )
+                    }
+                }
+                if (!ratingsRaw.isNullOrBlank() && bundle != null) {
+                    val ratingDict = RyzellxApiParsers.parseRatingsEndpoint(ratingsRaw)
+                    if (ratingDict.isNotEmpty()) {
+                        bundle = bundle!!.copy(
+                            homeLineup = RyzellxApiParsers.enrichLineupFromDictionary(bundle!!.homeLineup, ratingDict),
+                            awayLineup = RyzellxApiParsers.enrichLineupFromDictionary(bundle!!.awayLineup, ratingDict)
+                        )
+                    }
+                }
             }
         }
 
-        val overviewRaw = executeGet("$baseUrl/match/$cleanId/overview")
-        if (!overviewRaw.isNullOrBlank()) {
-            val parsed = parseMatchDetailJson(overviewRaw, targetMatch)
-            if (hasMeaningfulDetail(parsed) && parsed != null) {
-                detailCache[cacheKey] = CachedDetail(parsed, now + ttl)
-                return@withContext parsed
-            }
+        if (hasMeaningfulDetail(bundle) && bundle != null) {
+            detailCache[cacheKey] = CachedDetail(bundle!!, now + ttl)
+            return@withContext bundle
         }
         null
+    }
+
+    suspend fun fetchLeagueStandingsSplit(
+        category: CompetitionCategory,
+        competitionName: String,
+        leagueSlug: String? = null
+    ): RyzellxStandingsSplit = withContext(Dispatchers.IO) {
+        if (baseUrl.isBlank()) return@withContext RyzellxStandingsSplit()
+        val cacheKey = "${category.name}_${leagueSlug.orEmpty()}_${competitionName.lowercase(Locale.US)}"
+        val now = System.currentTimeMillis()
+        standingsCache[cacheKey]?.takeIf { it.expiresAtMs > now }?.let { return@withContext it.split }
+
+        val leagueEntry = resolveRyzellxLeague(category, competitionName, leagueSlug)
+            ?: return@withContext RyzellxStandingsSplit()
+
+        val split = coroutineScope {
+            val allDef = async(Dispatchers.IO) { executeGet("$baseUrl/api/league/${leagueEntry.id}/table?scope=all") }
+            val homeDef = async(Dispatchers.IO) { executeGet("$baseUrl/api/league/${leagueEntry.id}/table?scope=home") }
+            val awayDef = async(Dispatchers.IO) { executeGet("$baseUrl/api/league/${leagueEntry.id}/table?scope=away") }
+
+            val allRaw = allDef.await()
+            val homeRaw = homeDef.await()
+            val awayRaw = awayDef.await()
+
+            val fromAll = allRaw?.let { RyzellxApiParsers.parseStandingsSplitFromJson(it) } ?: RyzellxStandingsSplit()
+            val overallRows = fromAll.overall
+            val homeRows = homeRaw?.let { RyzellxApiParsers.parseSingleScopeRows(it) }.orEmpty()
+                .ifEmpty { fromAll.home }
+            val awayRows = awayRaw?.let { RyzellxApiParsers.parseSingleScopeRows(it) }.orEmpty()
+                .ifEmpty { fromAll.away }
+
+            if (overallRows.isNotEmpty() || homeRows.isNotEmpty() || awayRows.isNotEmpty()) {
+                RyzellxStandingsSplit(overall = overallRows, home = homeRows, away = awayRows)
+            } else {
+                val overviewRaw = executeGet("$baseUrl/api/league/${leagueEntry.id}")
+                    ?: executeGet("$baseUrl/api/league/${leagueEntry.id}/overview")
+                overviewRaw?.let { RyzellxApiParsers.parseStandingsSplitFromJson(it) } ?: RyzellxStandingsSplit()
+            }
+        }
+
+        if (split.overall.isNotEmpty() || split.home.isNotEmpty() || split.away.isNotEmpty()) {
+            standingsCache[cacheKey] = CachedStandings(split, now + STANDINGS_CACHE_TTL_MS)
+        }
+        split
+    }
+
+    private suspend fun resolveRyzellxLeague(
+        category: CompetitionCategory,
+        competitionName: String,
+        leagueSlug: String?
+    ): RyzellxLeagueEntry? {
+        val leagues = fetchLeaguesCatalog()
+        if (leagues.isEmpty()) return null
+
+        val slugHint = leagueSlug?.lowercase(Locale.US).orEmpty()
+        val expectedCountry = when {
+            slugHint.startsWith("eng.") || category == CompetitionCategory.PREMIER_LEAGUE -> "england"
+            slugHint.startsWith("esp.") || category == CompetitionCategory.LA_LIGA -> "spain"
+            slugHint.startsWith("ita.") || category == CompetitionCategory.SERIE_A -> "italy"
+            slugHint.startsWith("ger.") || category == CompetitionCategory.BUNDESLIGA -> "germany"
+            slugHint.startsWith("fra.") || category == CompetitionCategory.LIGUE_1 -> "france"
+            slugHint.startsWith("ksa.") || category == CompetitionCategory.SAUDI_PRO_LEAGUE -> "saudi"
+            slugHint.startsWith("usa.") -> "united states"
+            slugHint.startsWith("ned.") -> "netherlands"
+            slugHint.startsWith("por.") -> "portugal"
+            slugHint.startsWith("uefa.") || category == CompetitionCategory.CHAMPIONS_LEAGUE || category == CompetitionCategory.EUROPA_LEAGUE -> "int"
+            else -> ""
+        }
+
+        val targetNames = buildList {
+            if (competitionName.isNotBlank()) add(competitionName)
+            if (category != CompetitionCategory.ALL && category != CompetitionCategory.OTHER) {
+                add(category.displayName)
+            }
+            if (category == CompetitionCategory.SAUDI_PRO_LEAGUE) add("Saudi Pro League")
+        }.map { normalizeLeagueToken(it) }.filter { it.isNotBlank() }
+
+        var best: RyzellxLeagueEntry? = null
+        var bestScore = 0
+        for (item in leagues) {
+            val itemName = normalizeLeagueToken(item.name)
+            val itemCountry = item.country.lowercase(Locale.US)
+            var score = 0
+            for (t in targetNames) {
+                if (itemName == t) score = maxOf(score, 100)
+                else if (itemName.contains(t) || t.contains(itemName)) score = maxOf(score, 65)
+            }
+            if (score == 0) continue
+            if (expectedCountry.isNotBlank()) {
+                if (itemCountry.contains(expectedCountry)) score += 35
+                else if (expectedCountry != "int" && itemCountry.isNotBlank()) score -= 30
+            }
+            if (score > bestScore) {
+                bestScore = score
+                best = item
+            }
+        }
+        return if (bestScore >= 65) best else null
+    }
+
+    private fun fetchLeaguesCatalog(): List<RyzellxLeagueEntry> {
+        val now = System.currentTimeMillis()
+        leaguesCache?.takeIf { it.expiresAtMs > now }?.let { return it.items }
+
+        val raw = executeGet("$baseUrl/api/leagues") ?: return emptyList()
+        val entries = parseRyzellxLeaguesJson(raw)
+        if (entries.isNotEmpty()) {
+            leaguesCache = CachedLeagues(entries, now + LEAGUES_LIST_TTL_MS)
+        }
+        return entries
+    }
+
+    internal fun parseRyzellxLeaguesJson(rawJson: String): List<RyzellxLeagueEntry> {
+        return runCatching {
+            val trimmed = rawJson.trim()
+            if (trimmed.isEmpty()) return@runCatching emptyList()
+            val out = mutableListOf<RyzellxLeagueEntry>()
+
+            fun collectArr(arr: JSONArray?, countryHint: String = "") {
+                if (arr == null) return
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val nestedLeagues = obj.optJSONArray("leagues")
+                    if (nestedLeagues != null) {
+                        val cName = obj.optString("name").ifBlank { obj.optString("country") }.ifBlank { countryHint }
+                        collectArr(nestedLeagues, cName)
+                        continue
+                    }
+                    val id = obj.opt("id")?.toString()?.takeIf { it.isNotBlank() && it != "null" } ?: continue
+                    val name = obj.optString("name").ifBlank { obj.optString("localizedName") }.trim()
+                    if (name.isBlank()) continue
+                    val country = obj.optString("country").ifBlank { obj.optString("ccode") }.ifBlank { countryHint }
+                    out.add(RyzellxLeagueEntry(id = id, name = name, country = country))
+                }
+            }
+
+            if (trimmed.startsWith("[")) {
+                collectArr(JSONArray(trimmed))
+            } else {
+                val root = JSONObject(trimmed)
+                val dataAny = root.opt("data") ?: root
+                when (dataAny) {
+                    is JSONArray -> collectArr(dataAny)
+                    is JSONObject -> {
+                        collectArr(dataAny.optJSONArray("leagues"))
+                        collectArr(dataAny.optJSONArray("popular"), "")
+                        collectArr(dataAny.optJSONArray("countries"))
+                    }
+                }
+            }
+            out.distinctBy { it.id }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun normalizeLeagueToken(raw: String): String {
+        return raw.lowercase(Locale.US)
+            .replace("uefa ", "")
+            .replace("roshen ", "")
+            .replace(Regex("[^a-z0-9]"), "")
     }
 
     internal fun parseFixturesJson(rawJson: String): List<ExternalFixtureCandidate> {
@@ -297,9 +528,32 @@ class FotMobLiveApiProvider(
                 }
             }
 
+            val playerDict = RyzellxApiParsers.parsePlayerStatsDictionary(content)
+            val externalHomeId = header?.optJSONArray("teams")?.optJSONObject(0)?.optInt("id", 0)
+                ?: general?.optJSONObject("homeTeam")?.optInt("id", 0)
+                ?: homeLineup?.teamId
+                ?: 0
+            val externalAwayId = header?.optJSONArray("teams")?.optJSONObject(1)?.optInt("id", 0)
+                ?: general?.optJSONObject("awayTeam")?.optInt("id", 0)
+                ?: awayLineup?.teamId
+                ?: 0
+
+            val enrichedHome = RyzellxApiParsers.enrichLineupFromDictionary(homeLineup, playerDict)
+            val enrichedAway = RyzellxApiParsers.enrichLineupFromDictionary(awayLineup, playerDict)
+
+            val potmObj = content.optJSONObject("matchFacts")?.optJSONObject("playerOfTheMatch")
+            val potmId = potmObj?.opt("id")?.toString()?.takeIf { it.isNotBlank() && it != "null" }?.let { "ext_$it" }
+
             // Stats
             val statsRoot = content.optJSONObject("stats") ?: data.optJSONObject("stats")
             val statsRows = parseStats(statsRoot)
+
+            // Shot Map & Momentum
+            val shotMap = RyzellxApiParsers.parseShotMap(data, content, externalHomeId, externalAwayId)
+            val momentum = RyzellxApiParsers.parseMomentum(data, content)
+
+            // Embedded league table splits (Overall / Home / Away)
+            val tableSplit = RyzellxApiParsers.parseStandingsSplitFromMatch(data, content)
 
             // Live commentary if provided
             val commentary = mutableListOf<String>()
@@ -323,17 +577,23 @@ class FotMobLiveApiProvider(
             MatchDetailBundle(
                 matchId = targetMatch.id,
                 roundLabel = roundLabel,
-                homeLineup = homeLineup,
-                awayLineup = awayLineup,
+                homeLineup = enrichedHome,
+                awayLineup = enrichedAway,
                 stats = statsRows,
                 events = events,
                 liveCommentary = commentary,
+                overallStandings = tableSplit.overall,
+                homeStandings = tableSplit.home,
+                awayStandings = tableSplit.away,
                 homeForm = null,
                 awayForm = null,
                 headToHead = h2h,
                 venue = venue,
                 referee = referee,
-                attendance = attendance
+                attendance = attendance,
+                shotMap = shotMap,
+                momentum = momentum,
+                playerOfTheMatchId = potmId
             )
         }.getOrNull()
     }
@@ -645,10 +905,10 @@ class FotMobLiveApiProvider(
             if (rawTitle.isBlank()) return
             val vals = item.optJSONArray("stats") ?: return
             if (vals.length() < 2) return
-            val homeVal = vals.opt(0)?.toString()?.trim()?.takeIf { it.isNotBlank() && it != "null" } ?: return
-            val awayVal = vals.opt(1)?.toString()?.trim()?.takeIf { it.isNotBlank() && it != "null" } ?: return
+            val homeVal = vals.opt(0)?.toString()?.trim()?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) } ?: return
+            val awayVal = vals.opt(1)?.toString()?.trim()?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) } ?: return
 
-            val canonicalLabel = canonicalizeStatLabel(rawTitle) ?: return
+            val (canonicalLabel, category) = RyzellxApiParsers.canonicalizeStat(rawTitle) ?: return
             if (!seenLabels.add(canonicalLabel.lowercase(Locale.US))) return
 
             val (hr, ar) = computeStatRatios(homeVal, awayVal)
@@ -658,7 +918,8 @@ class FotMobLiveApiProvider(
                     homeValue = homeVal,
                     awayValue = awayVal,
                     homeRatio = hr,
-                    awayRatio = ar
+                    awayRatio = ar,
+                    category = category
                 )
             )
         }
@@ -810,27 +1071,6 @@ class FotMobLiveApiProvider(
         )
     }
 
-    private fun canonicalizeStatLabel(raw: String): String? {
-        val lower = raw.trim().lowercase(Locale.US)
-        return when {
-            lower == "ball possession" || lower == "possession" || lower.contains("possession") -> "Possession"
-            lower == "expected goals (xg)" || lower == "xg" || lower == "expected_goals" -> "Expected Goals (xG)"
-            lower == "total shots" || lower == "shots" -> "Total Shots"
-            lower == "shots on target" || lower == "shots on goal" -> "Shots on Target"
-            lower == "corner kicks" || lower == "corners" -> "Corners"
-            lower == "fouls" || lower == "fouls committed" -> "Fouls"
-            lower == "offsides" -> "Offsides"
-            lower == "passes" || lower == "total passes" -> "Passes"
-            lower == "accurate passes" || lower.contains("pass accuracy") -> "Pass Accuracy"
-            lower == "keeper saves" || lower == "saves" -> "Saves"
-            lower == "yellow cards" -> "Yellow Cards"
-            lower == "red cards" -> "Red Cards"
-            lower == "big chances" -> "Big Chances"
-            lower == "tackles" || lower == "tackles won" -> "Tackles"
-            else -> null
-        }
-    }
-
     private fun computeStatRatios(homeVal: String, awayVal: String): Pair<Float, Float> {
         val hNum = Regex("([0-9]+(?:\\.[0-9]+)?)").find(homeVal)?.groupValues?.getOrNull(1)?.toFloatOrNull() ?: 0f
         val aNum = Regex("([0-9]+(?:\\.[0-9]+)?)").find(awayVal)?.groupValues?.getOrNull(1)?.toFloatOrNull() ?: 0f
@@ -863,6 +1103,11 @@ class FotMobLiveApiProvider(
         return (bundle.homeLineup?.starters?.isNotEmpty() == true) ||
             (bundle.awayLineup?.starters?.isNotEmpty() == true) ||
             bundle.stats.isNotEmpty() ||
+            bundle.shotMap.isNotEmpty() ||
+            bundle.momentum.isNotEmpty() ||
+            bundle.overallStandings.isNotEmpty() ||
+            bundle.homeStandings.isNotEmpty() ||
+            bundle.awayStandings.isNotEmpty() ||
             bundle.events.isNotEmpty() ||
             !bundle.referee.isNullOrBlank() ||
             !bundle.venue.isNullOrBlank()

@@ -8,7 +8,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -29,6 +32,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,13 +54,14 @@ import com.example.live.data.models.MatchPlayer
 import com.example.live.data.models.MatchStatRow
 import com.example.live.data.models.MatchTimelineEvent
 import com.example.live.data.models.StandingZoneType
+import com.example.live.data.models.StatCategory
 import com.example.live.data.models.TeamFormSummary
 import com.example.live.data.models.TeamSide
 import com.example.live.data.models.TeamStandingRow
 import java.util.Locale
 
 enum class StandingsFilterTab(val label: String) {
-    OVERALL("Standings"),
+    OVERALL("Overall"),
     HOME("Home"),
     AWAY("Away")
 }
@@ -83,7 +90,8 @@ fun StandingsSegmentToggle(
                     .clip(RoundedCornerShape(20.dp))
                     .background(if (isSelected) Color.White else Color.Transparent)
                     .clickable { onSelect(tab) }
-                    .padding(vertical = 8.dp),
+                    .padding(vertical = 8.dp)
+                    .testTag("standings_tab_${tab.name.lowercase(Locale.US)}"),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -126,22 +134,24 @@ fun StandingsTableCard(
             return@ScoreSectionCard
         }
 
-        // Responsive mobile header row: # | Club | P | W | D | L | GD | Pts
+        // Responsive mobile header row: # | Club | P | W | D | L | GF | GA | GD | Pts
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(Color(0xFF101620))
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                .padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("#", color = ScoreCenterColors.TextSubtle, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(24.dp))
-            Text("Club", color = ScoreCenterColors.TextSubtle, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            Text("P", color = ScoreCenterColors.TextSubtle, fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.width(22.dp))
-            Text("W", color = ScoreCenterColors.TextSubtle, fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.width(22.dp))
-            Text("D", color = ScoreCenterColors.TextSubtle, fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.width(22.dp))
-            Text("L", color = ScoreCenterColors.TextSubtle, fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.width(22.dp))
-            Text("GD", color = ScoreCenterColors.TextSubtle, fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.width(28.dp))
-            Text("Pts", color = ScoreCenterColors.TextWhite, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.End, modifier = Modifier.width(28.dp))
+            Text("#", color = ScoreCenterColors.TextSubtle, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(22.dp))
+            Text("Club", color = ScoreCenterColors.TextSubtle, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text("P", color = ScoreCenterColors.TextSubtle, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.width(19.dp))
+            Text("W", color = ScoreCenterColors.TextSubtle, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.width(19.dp))
+            Text("D", color = ScoreCenterColors.TextSubtle, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.width(19.dp))
+            Text("L", color = ScoreCenterColors.TextSubtle, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.width(19.dp))
+            Text("GF", color = ScoreCenterColors.TextSubtle, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.width(22.dp))
+            Text("GA", color = ScoreCenterColors.TextSubtle, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.width(22.dp))
+            Text("GD", color = ScoreCenterColors.TextSubtle, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.width(26.dp))
+            Text("Pts", color = ScoreCenterColors.TextWhite, fontSize = 10.5.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.End, modifier = Modifier.width(26.dp))
         }
         HorizontalDivider(color = ScoreCenterColors.Divider)
 
@@ -168,25 +178,25 @@ fun StandingsTableCard(
                     .let { base ->
                         if (onTeamClick != null) base.clickable { onTeamClick(row) } else base
                     }
-                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                    .padding(horizontal = 8.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
-                    modifier = Modifier.width(24.dp),
+                    modifier = Modifier.width(22.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
                         modifier = Modifier
                             .width(3.dp)
-                            .height(16.dp)
+                            .height(15.dp)
                             .clip(RoundedCornerShape(2.dp))
                             .background(zoneColor)
                     )
-                    Spacer(modifier = Modifier.width(4.dp))
+                    Spacer(modifier = Modifier.width(3.dp))
                     Text(
                         text = row.rank.toString(),
                         color = if (isMatchClub) ScoreCenterColors.AccentBlue else ScoreCenterColors.TextWhite,
-                        fontSize = 12.sp,
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         style = tnumStyle
                     )
@@ -203,14 +213,14 @@ fun StandingsTableCard(
                             model = row.teamLogoUrl,
                             contentDescription = row.teamName,
                             contentScale = ContentScale.Fit,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(16.dp)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
                     }
                     Text(
                         text = row.teamName,
                         color = ScoreCenterColors.TextWhite,
-                        fontSize = 12.5.sp,
+                        fontSize = 12.sp,
                         fontWeight = if (isMatchClub) FontWeight.Bold else FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -220,31 +230,47 @@ fun StandingsTableCard(
                 Text(
                     text = row.played.toString(),
                     color = ScoreCenterColors.TextMuted,
-                    fontSize = 11.5.sp,
+                    fontSize = 11.sp,
                     style = tnumStyle,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.width(22.dp)
+                    modifier = Modifier.width(19.dp)
                 )
                 Text(
                     text = row.wins.toString(),
                     color = ScoreCenterColors.TextMuted,
-                    fontSize = 11.5.sp,
+                    fontSize = 11.sp,
                     style = tnumStyle,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.width(22.dp)
+                    modifier = Modifier.width(19.dp)
                 )
                 Text(
                     text = row.draws.toString(),
                     color = ScoreCenterColors.TextMuted,
-                    fontSize = 11.5.sp,
+                    fontSize = 11.sp,
+                    style = tnumStyle,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.width(19.dp)
+                )
+                Text(
+                    text = row.losses.toString(),
+                    color = ScoreCenterColors.TextMuted,
+                    fontSize = 11.sp,
+                    style = tnumStyle,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.width(19.dp)
+                )
+                Text(
+                    text = row.goalsFor.toString(),
+                    color = ScoreCenterColors.TextMuted,
+                    fontSize = 11.sp,
                     style = tnumStyle,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.width(22.dp)
                 )
                 Text(
-                    text = row.losses.toString(),
+                    text = row.goalsAgainst.toString(),
                     color = ScoreCenterColors.TextMuted,
-                    fontSize = 11.5.sp,
+                    fontSize = 11.sp,
                     style = tnumStyle,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.width(22.dp)
@@ -256,19 +282,19 @@ fun StandingsTableCard(
                         row.goalDiff < 0 -> Color(0xFFF87171)
                         else -> ScoreCenterColors.TextMuted
                     },
-                    fontSize = 11.5.sp,
+                    fontSize = 11.sp,
                     style = tnumStyle,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.width(28.dp)
+                    modifier = Modifier.width(26.dp)
                 )
                 Text(
                     text = row.points.toString(),
                     color = ScoreCenterColors.TextWhite,
-                    fontSize = 12.5.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.ExtraBold,
                     style = tnumStyle,
                     textAlign = TextAlign.End,
-                    modifier = Modifier.width(28.dp)
+                    modifier = Modifier.width(26.dp)
                 )
             }
             if (idx < rows.lastIndex) {
@@ -339,22 +365,77 @@ fun MatchStatsBreakdownCard(
     awayForm: TeamFormSummary?,
     modifier: Modifier = Modifier
 ) {
+    var selectedCategory by remember { mutableStateOf<StatCategory?>(null) }
+    val availableCategories = remember(matchStats) {
+        matchStats.map { it.category }.distinct().filter { it != StatCategory.OVERVIEW }
+    }
+    val visibleStats = remember(matchStats, selectedCategory) {
+        if (selectedCategory == null) matchStats
+        else matchStats.filter { it.category == selectedCategory || (selectedCategory == StatCategory.SHOOTING && it.category == StatCategory.OVERVIEW) }
+    }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
             .testTag("match_stats_section"),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            StatsFilterDropdownPill(text = "All Competitions", modifier = Modifier.weight(1.2f))
-            StatsFilterDropdownPill(text = "Match Stats", modifier = Modifier.weight(1f))
+        if (availableCategories.isNotEmpty() && matchStats.size > 4) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(horizontal = 2.dp)
+            ) {
+                item {
+                    val allSelected = selectedCategory == null
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(if (allSelected) Color.White else ScoreCenterColors.CardBg)
+                            .clickable { selectedCategory = null }
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "All Stats",
+                            color = if (allSelected) Color.Black else ScoreCenterColors.TextMuted,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+                items(availableCategories, key = { it.name }) { cat ->
+                    val isSelected = selectedCategory == cat
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(if (isSelected) Color.White else ScoreCenterColors.CardBg)
+                            .clickable { selectedCategory = cat }
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = cat.label,
+                            color = if (isSelected) Color.Black else ScoreCenterColors.TextMuted,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                StatsFilterDropdownPill(text = "All Competitions", modifier = Modifier.weight(1.2f))
+                StatsFilterDropdownPill(text = "Match Stats", modifier = Modifier.weight(1f))
+            }
         }
 
-        if (matchStats.isNotEmpty()) {
-            ScoreSectionCard(title = "Match Statistics") {
+        if (visibleStats.isNotEmpty()) {
+            ScoreSectionCard(title = selectedCategory?.label ?: "Match Statistics") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -366,7 +447,7 @@ fun MatchStatsBreakdownCard(
                 }
                 HorizontalDivider(color = ScoreCenterColors.Divider)
 
-                matchStats.forEachIndexed { idx, stat ->
+                visibleStats.forEachIndexed { idx, stat ->
                     val animHome by animateFloatAsState(
                         targetValue = stat.homeRatio.coerceIn(0.05f, 0.95f),
                         animationSpec = tween(durationMillis = 420),
@@ -433,7 +514,7 @@ fun MatchStatsBreakdownCard(
                             )
                         }
                     }
-                    if (idx < matchStats.lastIndex) {
+                    if (idx < visibleStats.lastIndex) {
                         HorizontalDivider(color = ScoreCenterColors.Divider)
                     }
                 }

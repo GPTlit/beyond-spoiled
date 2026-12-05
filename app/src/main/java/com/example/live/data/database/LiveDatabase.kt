@@ -18,7 +18,7 @@ import androidx.room.RoomDatabase
         RepoSyncDiagnosticEntity::class,
         CachedFootballPayloadEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class LiveDatabase : RoomDatabase() {

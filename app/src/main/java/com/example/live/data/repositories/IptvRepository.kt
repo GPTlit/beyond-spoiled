@@ -50,9 +50,17 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
+import androidx.sqlite.db.SimpleSQLiteQuery
 import java.security.MessageDigest
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+
+data class LocalDirectoryPage(
+    val channels: List<LiveChannel>,
+    val totalCount: Int,
+    val hasMore: Boolean
+)
 
 class IptvRepository(
     private val context: Context,
@@ -88,11 +96,24 @@ class IptvRepository(
 
     fun isSupabaseHybridActive(): Boolean = supabaseClient.isConfigured()
 
+    fun isSupabaseRemoteDirectoryPopulated(): Boolean =
+        (_directoryStats.value?.totalActive ?: 0) > 0
+
     val providers: Flow<List<LiveProvider>> = providerDao.observeProviders()
         .map { list -> list.map { it.toDomain() } }
         .flowOn(Dispatchers.Default)
 
     val activeChannels: Flow<List<LiveChannel>> = channelDao.observeActiveChannels()
+        .map { list -> list.map { it.toDomain() } }
+        .flowOn(Dispatchers.Default)
+
+    val activeChannelCountFlow: Flow<Int> = channelDao.observeActiveChannelCount()
+
+    val distinctCategoriesFlow: Flow<List<String>> = channelDao.observeDistinctCategories()
+
+    val distinctLanguagesFlow: Flow<List<String>> = channelDao.observeDistinctLanguages()
+
+    val priorityBroadcastChannels: Flow<List<LiveChannel>> = channelDao.observePriorityAndBroadcastChannels(limit = 800)
         .map { list -> list.map { it.toDomain() } }
         .flowOn(Dispatchers.Default)
 
@@ -328,20 +349,13 @@ class IptvRepository(
                 }
             }
             ProviderType.PUBLIC_API -> {
-                if (supabaseClient.isConfigured()) {
-                    return@withContext syncSupabasePriorityChannels(forceRefresh = true)
+                if (supabaseClient.isConfigured() && provider.id == SupabaseRestClient.SUPABASE_PRIORITY_PROVIDER_ID) {
+                    val supRes = syncSupabasePriorityChannels(forceRefresh = true)
+                    if (supRes.isSuccess && (supRes.getOrDefault(0) > 0 || (_directoryStats.value?.totalActive ?: 0) > 0)) {
+                        return@withContext supRes
+                    }
                 }
-                val res = publicIptvOrgProvider.fetchPublicChannels()
-                if (res.isSuccess) {
-                    val allPublic = res.getOrDefault(emptyList())
-                    saveParsedChannelsPreservingUserState(provider, allPublic, favoriteIds, historyMap)
-                    syncSourcesForChannels(GitHubIptvDiscoveryService.REPO_IPTV_ORG, allPublic.take(1_500))
-                    Result.success(allPublic.size)
-                } else {
-                    val msg = res.exceptionOrNull()?.message ?: "Public IPTV sync failed"
-                    providerDao.upsertProvider(provider.copy(lastError = msg))
-                    Result.failure(res.exceptionOrNull() ?: IllegalStateException(msg))
-                }
+                refreshLocalPublicIptvProvider(provider, favoriteIds, historyMap)
             }
             ProviderType.M3U_LOCAL, ProviderType.MANUAL, null -> {
                 val count = channelDao.getChannelsForProvider(providerId).size
@@ -353,6 +367,247 @@ class IptvRepository(
         }
     }
 
+    private suspend fun refreshLocalPublicIptvProvider(
+        provider: LiveProviderEntity,
+        favoriteIds: Set<String>? = null,
+        historyMap: Map<String, Long>? = null
+    ): Result<Int> {
+        val resolvedFavorites = favoriteIds ?: channelDao.getFavoriteChannelsSnapshot().map { it.id }.toSet()
+        val resolvedHistory = historyMap ?: channelDao.getWatchedHistorySnapshot().associate { it.id to it.lastWatchedAtMs }
+        val res = publicIptvOrgProvider.fetchPublicChannels()
+        return if (res.isSuccess) {
+            val allPublic = res.getOrDefault(emptyList())
+            saveParsedChannelsPreservingUserState(provider, allPublic, resolvedFavorites, resolvedHistory)
+            syncSourcesForChannels(GitHubIptvDiscoveryService.REPO_IPTV_ORG, allPublic.take(1_500))
+            Result.success(allPublic.size)
+        } else {
+            val msg = res.exceptionOrNull()?.message ?: "Public IPTV sync failed"
+            providerDao.upsertProvider(provider.copy(lastError = msg))
+            Result.failure(res.exceptionOrNull() ?: IllegalStateException(msg))
+        }
+    }
+
+    suspend fun queryLocalDirectoryPage(
+        query: String = "",
+        category: String = "All",
+        region: String = "All Regions",
+        language: String = "All Languages",
+        limit: Int = 60,
+        offset: Int = 0
+    ): LocalDirectoryPage = withContext(Dispatchers.IO) {
+        val cat = category.trim()
+        val reg = region.trim()
+        val lang = language.trim()
+        val q = query.trim().lowercase(Locale.US)
+
+        val allowNonPlayableByDefault = cat.equals("Unavailable", ignoreCase = true) ||
+            cat.equals("Favorites", ignoreCase = true) ||
+            cat.equals("Recent", ignoreCase = true)
+
+        val whereClauses = ArrayList<String>(8)
+        val args = ArrayList<Any>(16)
+
+        whereClauses.add("p.isEnabled = 1")
+        if (!allowNonPlayableByDefault) {
+            whereClauses.add("c.playbackStatus != 'UNSUPPORTED'")
+        }
+
+        fun appendRegionSql(targetRegion: String) {
+            when {
+                targetRegion.equals("All Regions", ignoreCase = true) || targetRegion.isBlank() -> Unit
+                targetRegion.equals("Other Arabic Countries", ignoreCase = true) -> {
+                    whereClauses.add(
+                        "(c.isArabic = 1 AND (c.countryCode IS NULL OR UPPER(c.countryCode) NOT IN ('TN','MR','MA','DZ','EG','SA','IQ','KW','QA','AE')))"
+                    )
+                }
+                targetRegion.equals("International TV", ignoreCase = true) -> {
+                    whereClauses.add("c.isArabic = 0")
+                }
+                else -> {
+                    val code = when (targetRegion.lowercase(Locale.US)) {
+                        "tunisia" -> "TN"
+                        "mauritania" -> "MR"
+                        "morocco" -> "MA"
+                        "algeria" -> "DZ"
+                        "egypt" -> "EG"
+                        "saudi arabia" -> "SA"
+                        "iraq" -> "IQ"
+                        "kuwait" -> "KW"
+                        "qatar" -> "QA"
+                        "uae" -> "AE"
+                        else -> null
+                    }
+                    if (code != null) {
+                        whereClauses.add("(UPPER(COALESCE(c.countryCode,'')) = ? OR LOWER(COALESCE(c.countryName,'')) = LOWER(?))")
+                        args.add(code)
+                        args.add(targetRegion)
+                    } else {
+                        whereClauses.add("LOWER(COALESCE(c.countryName,'')) = LOWER(?)")
+                        args.add(targetRegion)
+                    }
+                }
+            }
+        }
+
+        when {
+            cat.isBlank() || cat.equals("All", ignoreCase = true) -> Unit
+            cat.equals("Arabic Sports", ignoreCase = true) -> {
+                whereClauses.add(
+                    "(c.isArabic = 1 AND (c.isSports = 1 OR c.isFootball = 1 OR LOWER(c.name) LIKE '%bein%' OR LOWER(c.name) LIKE '%thmany%' OR LOWER(c.name) LIKE '%thamany%' OR LOWER(c.name) LIKE '%aso%' OR LOWER(c.name) LIKE '%falcone%'))"
+                )
+            }
+            cat.equals("International Sports", ignoreCase = true) -> {
+                whereClauses.add("(c.isArabic = 0 AND (c.isSports = 1 OR c.isFootball = 1))")
+            }
+            cat.equals("Working", ignoreCase = true) -> {
+                whereClauses.add("c.playbackStatus = 'WORKING'")
+            }
+            cat.equals("Unavailable", ignoreCase = true) -> {
+                whereClauses.add("(c.playbackStatus = 'UNAVAILABLE' OR c.playbackStatus = 'UNSUPPORTED' OR UPPER(c.streamFormat) IN ('OFFICIAL_LINK','UNSUPPORTED'))")
+            }
+            cat.equals("Football", ignoreCase = true) -> {
+                whereClauses.add("c.isFootball = 1")
+            }
+            cat.equals("Sports", ignoreCase = true) -> {
+                whereClauses.add("(c.isSports = 1 OR c.isFootball = 1)")
+            }
+            cat.equals("Favorites", ignoreCase = true) -> {
+                whereClauses.add("c.isFavorite = 1")
+            }
+            cat.equals("Recent", ignoreCase = true) -> {
+                whereClauses.add("c.lastWatchedAtMs > 0")
+            }
+            ArabicSportsCatalog.COUNTRY_REGION_FILTERS.any { it.equals(cat, ignoreCase = true) } -> {
+                appendRegionSql(cat)
+            }
+            else -> {
+                whereClauses.add("LOWER(c.category) = LOWER(?)")
+                args.add(cat)
+            }
+        }
+
+        appendRegionSql(reg)
+
+        when {
+            lang.isBlank() || lang.equals("All Languages", ignoreCase = true) -> Unit
+            lang.equals("Arabic", ignoreCase = true) -> {
+                whereClauses.add("(c.isArabic = 1 OR LOWER(COALESCE(c.languageCode,'')) IN ('ara','ar') OR LOWER(COALESCE(c.languageName,'')) = 'arabic')")
+            }
+            lang.equals("English", ignoreCase = true) -> {
+                whereClauses.add("(LOWER(COALESCE(c.languageCode,'')) IN ('eng','en') OR LOWER(COALESCE(c.languageName,'')) = 'english')")
+            }
+            lang.equals("French", ignoreCase = true) -> {
+                whereClauses.add("(LOWER(COALESCE(c.languageCode,'')) IN ('fra','fre','fr') OR LOWER(COALESCE(c.languageName,'')) = 'french')")
+            }
+            lang.equals("Spanish", ignoreCase = true) -> {
+                whereClauses.add("(LOWER(COALESCE(c.languageCode,'')) IN ('spa','es') OR LOWER(COALESCE(c.languageName,'')) = 'spanish')")
+            }
+            else -> {
+                whereClauses.add("(LOWER(COALESCE(c.languageName,'')) = LOWER(?) OR LOWER(COALESCE(c.languageCode,'')) = LOWER(?))")
+                args.add(lang)
+                args.add(lang)
+            }
+        }
+
+        if (q.isNotEmpty()) {
+            val like = "%$q%"
+            whereClauses.add(
+                "(LOWER(c.name) LIKE ? OR LOWER(COALESCE(c.originalName,'')) LIKE ? OR LOWER(c.category) LIKE ? OR LOWER(COALESCE(c.countryName,'')) LIKE ? OR LOWER(COALESCE(c.languageName,'')) LIKE ? OR LOWER(c.sourceRepo) LIKE ? OR LOWER(COALESCE(c.tvgId,'')) LIKE ?)"
+            )
+            repeat(7) { args.add(like) }
+        }
+
+        val whereSql = whereClauses.joinToString(" AND ")
+        val countSql = "SELECT COUNT(*) FROM live_channels c INNER JOIN live_providers p ON c.providerId = p.id WHERE $whereSql"
+        val totalCount = channelDao.countChannelsRaw(SimpleSQLiteQuery(countSql, args.toTypedArray()))
+
+        val selectArgs = ArrayList<Any>(args.size + 6)
+        selectArgs.addAll(args)
+
+        val orderSql = when {
+            q.isNotEmpty() -> {
+                val prefixLike = "$q%"
+                val wordLike = "% $q%"
+                selectArgs.add(q)
+                selectArgs.add(q)
+                selectArgs.add(prefixLike)
+                selectArgs.add(prefixLike)
+                selectArgs.add(wordLike)
+                selectArgs.add(wordLike)
+                """
+                CASE
+                    WHEN LOWER(c.name) = ? OR LOWER(COALESCE(c.originalName,'')) = ? THEN 0
+                    WHEN LOWER(c.name) LIKE ? OR LOWER(COALESCE(c.originalName,'')) LIKE ? THEN 1
+                    WHEN LOWER(c.name) LIKE ? OR LOWER(COALESCE(c.originalName,'')) LIKE ? THEN 2
+                    ELSE 3
+                END ASC,
+                CASE c.providerId
+                    WHEN '${ImportedPriorityChannelsProvider.PROVIDER_ID}' THEN 0
+                    WHEN '${ExtendedLiveSportsProvider.PROVIDER_ID}' THEN 1
+                    ELSE 2
+                END ASC,
+                c.isFavorite DESC,
+                CASE c.playbackStatus WHEN 'WORKING' THEN 0 WHEN 'UNVERIFIED' THEN 1 WHEN 'UNAVAILABLE' THEN 2 ELSE 3 END ASC,
+                CASE WHEN c.logoUrl IS NOT NULL AND c.logoUrl != '' THEN 0 ELSE 1 END ASC,
+                c.name ASC
+                """.trimIndent()
+            }
+            cat.equals("Recent", ignoreCase = true) -> "c.lastWatchedAtMs DESC, c.name ASC"
+            cat.equals("Favorites", ignoreCase = true) -> "c.name ASC"
+            else -> {
+                """
+                CASE c.providerId
+                    WHEN '${ImportedPriorityChannelsProvider.PROVIDER_ID}' THEN 0
+                    WHEN '${ExtendedLiveSportsProvider.PROVIDER_ID}' THEN 1
+                    WHEN '${SupabaseRestClient.SUPABASE_PRIORITY_PROVIDER_ID}' THEN 2
+                    ELSE 3
+                END ASC,
+                c.isFavorite DESC,
+                CASE WHEN c.lastWatchedAtMs > 0 THEN 0 ELSE 1 END ASC,
+                CASE c.playbackStatus WHEN 'WORKING' THEN 0 WHEN 'UNVERIFIED' THEN 1 WHEN 'UNAVAILABLE' THEN 2 ELSE 3 END ASC,
+                c.isArabic DESC,
+                c.isFootball DESC,
+                c.isSports DESC,
+                CASE WHEN c.logoUrl IS NOT NULL AND c.logoUrl != '' THEN 0 ELSE 1 END ASC,
+                c.name ASC
+                """.trimIndent()
+            }
+        }
+
+        val clampedLimit = limit.coerceIn(1, 200)
+        val clampedOffset = offset.coerceAtLeast(0)
+        selectArgs.add(clampedLimit)
+        selectArgs.add(clampedOffset)
+
+        val selectSql = "SELECT c.* FROM live_channels c INNER JOIN live_providers p ON c.providerId = p.id WHERE $whereSql ORDER BY $orderSql LIMIT ? OFFSET ?"
+        val rawEntities = channelDao.queryChannelsRaw(SimpleSQLiteQuery(selectSql, selectArgs.toTypedArray()))
+        val mapped = rawEntities.map { it.toDomain() }
+
+        val ordered = if (clampedOffset == 0 && q.isEmpty() && mapped.isNotEmpty()) {
+            val priorityHead = mapped.filter {
+                it.providerId == ImportedPriorityChannelsProvider.PROVIDER_ID ||
+                    it.providerId == ExtendedLiveSportsProvider.PROVIDER_ID
+            }
+            if (priorityHead.isNotEmpty()) {
+                val tail = mapped.filterNot {
+                    it.providerId == ImportedPriorityChannelsProvider.PROVIDER_ID ||
+                        it.providerId == ExtendedLiveSportsProvider.PROVIDER_ID
+                }
+                ArabicSportsCatalog.sortHighlightedChannels(priorityHead) + tail
+            } else {
+                mapped
+            }
+        } else {
+            mapped
+        }
+
+        LocalDirectoryPage(
+            channels = ordered,
+            totalCount = totalCount,
+            hasMore = clampedOffset + ordered.size < totalCount
+        )
+    }
+
     suspend fun syncSupabasePriorityChannels(forceRefresh: Boolean = false): Result<Int> = withContext(Dispatchers.IO) {
         if (!supabaseClient.isConfigured()) {
             return@withContext Result.failure(IllegalStateException("Supabase is not configured"))
@@ -362,8 +617,10 @@ class IptvRepository(
         val freshEnough = !forceRefresh && existing != null && existing.channelCount > 0 &&
             (System.currentTimeMillis() - existing.lastRefreshedMs) < 3 * 60 * 60_000L
         if (freshEnough) {
-            refreshDirectoryStats()
-            return@withContext Result.success(existing!!.channelCount)
+            val stats = refreshDirectoryStats()
+            if ((stats?.totalActive ?: 0) > 0 || existing!!.channelCount > 0) {
+                return@withContext Result.success(existing!!.channelCount)
+            }
         }
 
         val res = supabaseClient.fetchPriorityChannels(limit = MAX_LOCAL_PRIORITY_CHANNELS)
@@ -372,8 +629,20 @@ class IptvRepository(
         }
         val payload = res.getOrThrow()
         val priorityChannels = payload.channels.map { it.channel }
+        val stats = supabaseClient.fetchDirectoryStats().getOrNull()
+        val hasRemoteDirectory = priorityChannels.isNotEmpty() || (stats?.totalActive ?: 0) > 0
 
-        // Remove legacy bloated local public dumps so device storage & memory remain cool
+        if (!hasRemoteDirectory) {
+            // Remote Supabase tables are empty (never populated) — preserve local ~31k directory cleanly
+            if (existing != null) {
+                channelDao.deleteChannelsForProvider(providerId)
+                providerDao.deleteProvider(providerId)
+            }
+            _directoryStats.value = null
+            return@withContext Result.failure(IllegalStateException("Supabase remote channel directory is empty"))
+        }
+
+        // Remote Supabase directory is actively populated — clear bloated local bulk copies
         channelDao.deleteChannelsForProvider(PublicIptvOrgProvider.PUBLIC_PROVIDER_ID)
         providerDao.deleteProvider(PublicIptvOrgProvider.PUBLIC_PROVIDER_ID)
         channelDao.deleteChannelsForProvider(GitHubIptvDiscoveryService.ARABIC_SPORTS_PROVIDER_ID)
@@ -408,7 +677,6 @@ class IptvRepository(
             _serverEpgMap.value = _serverEpgMap.value + serverEpg
         }
 
-        val stats = supabaseClient.fetchDirectoryStats().getOrNull()
         if (stats != null) {
             _directoryStats.value = stats
         }
@@ -477,9 +745,15 @@ class IptvRepository(
     suspend fun syncCuratedArabicAndSportsRepos(forceRefresh: Boolean = false): Result<Int> = withContext(Dispatchers.IO) {
         purgeDeprecatedGistData()
         if (supabaseClient.isConfigured()) {
-            return@withContext syncSupabasePriorityChannels(forceRefresh = forceRefresh)
+            val supRes = syncSupabasePriorityChannels(forceRefresh = forceRefresh)
+            if (supRes.isSuccess && (supRes.getOrDefault(0) > 0 || (_directoryStats.value?.totalActive ?: 0) > 0)) {
+                return@withContext supRes
+            }
         }
+        syncCuratedArabicAndSportsReposLocal(forceRefresh = forceRefresh)
+    }
 
+    private suspend fun syncCuratedArabicAndSportsReposLocal(forceRefresh: Boolean): Result<Int> {
         val existing = providerDao.getProvider(GitHubIptvDiscoveryService.ARABIC_SPORTS_PROVIDER_ID)
         val diagCount = diagnosticDao.getDiagnosticsSnapshot().size
         val catalogVersion = credentialVault.getLocalCatalogVersion()
@@ -488,7 +762,7 @@ class IptvRepository(
             catalogVersion < LOCAL_CATALOG_VERSION ||
             (System.currentTimeMillis() - existing.lastRefreshedMs) > 6 * 60 * 60_000L
         if (!forceRefresh && existing != null && existing.channelCount > 0 && !stale) {
-            return@withContext Result.success(existing.channelCount)
+            return Result.success(existing.channelCount)
         }
 
         val bundle = githubDiscoveryService.discoverAll()
@@ -549,7 +823,7 @@ class IptvRepository(
         if (healthPreservedChannels.isNotEmpty()) {
             credentialVault.setLocalCatalogVersion(LOCAL_CATALOG_VERSION)
         }
-        Result.success(healthPreservedChannels.size)
+        return Result.success(healthPreservedChannels.size)
     }
 
     suspend fun syncImportedPriorityChannels(validateStreams: Boolean = false): Result<Int> = withContext(Dispatchers.IO) {
@@ -673,6 +947,7 @@ class IptvRepository(
     }
 
     suspend fun ensurePublicIptvSourceIfNeeded(forceRestore: Boolean = false): Result<Int>? = withContext(Dispatchers.IO) {
+        purgeDeprecatedGistData()
         syncImportedPriorityChannels(validateStreams = false)
         syncExtendedLiveChannels(validateStreams = false)
         if (!forceRestore && credentialVault.isPublicIptvDismissed()) return@withContext null
@@ -680,22 +955,29 @@ class IptvRepository(
             credentialVault.setPublicIptvDismissed(false)
         }
         if (supabaseClient.isConfigured()) {
-            return@withContext syncSupabasePriorityChannels(forceRefresh = forceRestore)
-        }
-        val curatedResult = syncCuratedArabicAndSportsRepos(forceRefresh = forceRestore)
-        if (forceRestore) {
-            val pubId = PublicIptvOrgProvider.PUBLIC_PROVIDER_ID
-            val existingPub = providerDao.getProvider(pubId) ?: LiveProviderEntity(
-                id = pubId,
-                name = PublicIptvOrgProvider.PUBLIC_PROVIDER_NAME,
-                type = ProviderType.PUBLIC_API.name,
-                url = "https://iptv-org.github.io/iptv/index.m3u",
-                isEnabled = true
-            ).also { providerDao.upsertProvider(it) }
-            if (existingPub.isEnabled) {
-                val pubRes = refreshProvider(pubId)
-                if (pubRes.isSuccess) return@withContext pubRes
+            val supRes = syncSupabasePriorityChannels(forceRefresh = forceRestore)
+            if (supRes.isSuccess && (supRes.getOrDefault(0) > 0 || (_directoryStats.value?.totalActive ?: 0) > 0)) {
+                return@withContext supRes
             }
+        }
+
+        val curatedResult = syncCuratedArabicAndSportsReposLocal(forceRefresh = forceRestore)
+        val pubId = PublicIptvOrgProvider.PUBLIC_PROVIDER_ID
+        val existingPub = providerDao.getProvider(pubId) ?: LiveProviderEntity(
+            id = pubId,
+            name = PublicIptvOrgProvider.PUBLIC_PROVIDER_NAME,
+            type = ProviderType.PUBLIC_API.name,
+            url = "https://iptv-org.github.io/iptv/index.m3u",
+            isEnabled = true
+        ).also { providerDao.upsertProvider(it) }
+
+        val existingCount = channelDao.getProviderChannelCount(pubId)
+        val isStale = existingCount < 1_000 ||
+            (System.currentTimeMillis() - existingPub.lastRefreshedMs) > 24 * 60 * 60_000L
+
+        if (existingPub.isEnabled && (forceRestore || isStale)) {
+            val pubRes = refreshLocalPublicIptvProvider(existingPub)
+            if (pubRes.isSuccess) return@withContext pubRes
         }
         curatedResult
     }
@@ -714,7 +996,7 @@ class IptvRepository(
             ImportedPriorityChannelsProvider.SOURCE_REPO,
             ExtendedLiveSportsProvider.SOURCE_REPO
         )
-        val candidates = if (supabaseClient.isConfigured()) {
+        val candidates = if (supabaseClient.isConfigured() && isSupabaseRemoteDirectoryPopulated()) {
             // Hybrid mode handles external repo probes server-side, but imported local priority streams run locally
             allSources.filter { it.sourceRepo in priorityRepos }
         } else {
@@ -811,10 +1093,7 @@ class IptvRepository(
     }
 
     suspend fun refreshAllEnabledProviders() {
-        purgeDeprecatedGistData()
-        syncImportedPriorityChannels(validateStreams = false)
-        syncExtendedLiveChannels(validateStreams = false)
-        syncCuratedArabicAndSportsRepos(forceRefresh = false)
+        ensurePublicIptvSourceIfNeeded(forceRestore = false)
         providerDao.getEnabledProviders().forEach { provider ->
             val isPersonal = provider.type == ProviderType.XTREAM.name ||
                 (provider.type == ProviderType.M3U_URL.name &&
@@ -929,12 +1208,7 @@ class IptvRepository(
                 lastWatchedAtMs = historyMap[ch.id] ?: 0L
             ).toEntity()
         }
-        channelDao.deleteChannelsForProvider(provider.id)
-        if (merged.isNotEmpty()) {
-            merged.chunked(500).forEach { chunk ->
-                channelDao.insertChannels(chunk)
-            }
-        }
+        channelDao.replaceProviderChannels(provider.id, merged)
         providerDao.upsertProvider(
             provider.copy(
                 channelCount = merged.size,

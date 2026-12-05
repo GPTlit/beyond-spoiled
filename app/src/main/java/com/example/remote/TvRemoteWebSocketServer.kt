@@ -48,7 +48,8 @@ class TvRemoteWebSocketServer(
     private val devicesStore: PairedDevicesStore,
     private val onCommandReceived: (RemoteCommand) -> Unit,
     private val onAuthApprovalReceived: (AuthApprovalPacket) -> Pair<Boolean, String>,
-    private val onAuthRejectedReceived: (sessionId: String, challenge: String) -> Unit
+    private val onAuthRejectedReceived: (sessionId: String, challenge: String) -> Unit,
+    private val onAudioSubscribersChanged: (Boolean) -> Unit = {}
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val running = AtomicBoolean(false)
@@ -60,7 +61,8 @@ class TvRemoteWebSocketServer(
         val socket: Socket,
         val output: OutputStream,
         @Volatile var authenticatedClientId: String? = null,
-        @Volatile var authenticatedClientName: String? = null
+        @Volatile var authenticatedClientName: String? = null,
+        @Volatile var audioStreamSubscribed: Boolean = false
     ) {
         val writeLock = Any()
     }
@@ -201,12 +203,37 @@ class TvRemoteWebSocketServer(
         refreshAuthorizedClientsList()
     }
 
+    fun hasAudioSubscribers(): Boolean =
+        sessions.values.any { it.authenticatedClientId != null && it.audioStreamSubscribed }
+
+    fun setAllAuthenticatedAudioSubscribed(enabled: Boolean): Int {
+        var count = 0
+        sessions.values.forEach { session ->
+            if (session.authenticatedClientId != null) {
+                session.audioStreamSubscribed = enabled
+                count++
+            }
+        }
+        onAudioSubscribersChanged(hasAudioSubscribers())
+        return count
+    }
+
+    fun broadcastAudioFrame(frameBytes: ByteArray) {
+        if (!running.get() || frameBytes.isEmpty()) return
+        sessions.values.forEach { session ->
+            if (session.authenticatedClientId != null && session.audioStreamSubscribed) {
+                sendBinaryFrame(session, frameBytes)
+            }
+        }
+    }
+
     private fun refreshAuthorizedClientsList() {
         val onlineIds = sessions.values.mapNotNull { it.authenticatedClientId }.toSet()
         _connectedCount.value = onlineIds.size
         _authorizedClients.value = devicesStore.getAuthorizedClients().map {
             it.copy(isCurrentlyOnline = it.clientId in onlineIds)
         }
+        onAudioSubscribersChanged(hasAudioSubscribers())
     }
 
     private fun broadcastState(state: TvRemoteState) {
@@ -430,6 +457,10 @@ class TvRemoteWebSocketServer(
         }
 
         val cmd = RemoteCommand.fromWireJson(json) ?: return
+        if (cmd is RemoteCommand.SetAudioToPhone) {
+            session.audioStreamSubscribed = cmd.enabled
+            onAudioSubscribersChanged(hasAudioSubscribers())
+        }
         onCommandReceived(cmd)
     }
 
@@ -540,6 +571,10 @@ class TvRemoteWebSocketServer(
         sendFrame(session, 0x81, text.toByteArray(Charsets.UTF_8))
     }
 
+    private fun sendBinaryFrame(session: ClientSession, payload: ByteArray) {
+        sendFrame(session, 0x82, payload)
+    }
+
     private fun sendPongFrame(session: ClientSession, payload: ByteArray) {
         sendFrame(session, 0x8A, payload.take(125).toByteArray())
     }
@@ -578,7 +613,7 @@ class TvRemoteWebSocketServer(
 
     companion object {
         private const val WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
-        private const val MAX_FRAME_BYTES = 65536L
+        private const val MAX_FRAME_BYTES = 262_144L
         const val DEFAULT_PAIR_TTL_MS = 6 * 60_000L
 
         fun resolveLocalSiteIpv4(): String? {

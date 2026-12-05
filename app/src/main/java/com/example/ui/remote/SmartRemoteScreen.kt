@@ -44,6 +44,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeDown
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Mic
@@ -128,6 +129,8 @@ fun SmartRemoteScreen(
 
     val connectionState by BeyondRemoteCoordinator.connectionStateFlow(context).collectAsState()
     val tvState by BeyondRemoteCoordinator.phoneTvStateFlow(context).collectAsState()
+    val phoneAudioActive by BeyondRemoteCoordinator.phoneAudioBridgeActive.collectAsState()
+    val isAudioToPhoneActive = tvState.audioToPhoneActive || phoneAudioActive
 
     var searchQuery by remember { mutableStateOf(tvState.searchQuery) }
     var isVoiceListening by remember { mutableStateOf(false) }
@@ -304,8 +307,47 @@ fun SmartRemoteScreen(
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(if (isAudioToPhoneActive) Color.White else Color(0xFF161616))
+                        .border(
+                            width = 1.dp,
+                            color = if (isAudioToPhoneActive) Color.White else Color(0xFF323232),
+                            shape = RoundedCornerShape(999.dp)
+                        )
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            BeyondRemoteCoordinator.toggleAudioToPhoneFromPhone(
+                                context = context,
+                                enabled = !isAudioToPhoneActive,
+                                muteTvSpeakers = tvState.muteTvSpeakersForAudioBridge
+                            )
+                        }
+                        .padding(horizontal = 10.dp)
+                        .testTag("remote_audio_to_phone_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Headphones,
+                        contentDescription = stringResource(R.string.send_sound_to_phone_title),
+                        tint = if (isAudioToPhoneActive) Color.Black else Color.White,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = if (isAudioToPhoneActive) "Audio On" else "Phone Audio",
+                        color = if (isAudioToPhoneActive) Color.Black else Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
+
                 IconButton(
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -393,6 +435,65 @@ fun SmartRemoteScreen(
                         .clickable { onSwitchTvViaQr() }
                         .padding(horizontal = 6.dp, vertical = 4.dp)
                 )
+            }
+        }
+
+        if (isAudioToPhoneActive) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 2.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xFF141414))
+                    .border(1.dp, Color(0xFF333333), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .testTag("remote_audio_bridge_banner"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Headphones,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = "Playing on Phone · Bluetooth Ready",
+                        color = Color.White,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(if (tvState.muteTvSpeakersForAudioBridge) Color.White else Color(0xFF222222))
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            BeyondRemoteCoordinator.toggleAudioToPhoneFromPhone(
+                                context = context,
+                                enabled = true,
+                                muteTvSpeakers = !tvState.muteTvSpeakersForAudioBridge
+                            )
+                        }
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                        .testTag("remote_audio_mute_tv_pill")
+                ) {
+                    Text(
+                        text = if (tvState.muteTvSpeakersForAudioBridge) "TV Muted" else "TV + Phone",
+                        color = if (tvState.muteTvSpeakersForAudioBridge) Color.Black else Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
         }
 

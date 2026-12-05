@@ -1,8 +1,10 @@
 package com.example.ui
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.speech.RecognizerIntent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -62,6 +64,7 @@ import com.example.live.ui.screens.LiveSettingsScreen
 import com.example.live.ui.screens.MatchDetailScreen
 import com.example.performance.LocalAdaptiveRuntimeConfig
 import com.example.remote.BeyondRemoteCoordinator
+import com.example.remote.RemoteConnectionState
 import com.example.remote.RemoteSection
 import com.example.remote.TvRemoteAction
 import com.example.remote.TvTouchpadInputBridge
@@ -124,7 +127,8 @@ fun BeyondApp(
     isInPipMode: Boolean = false,
     requestedRoute: String? = null,
     requestedRouteNonce: Int = 0,
-    widgetMovieLaunchRequest: WidgetMovieLaunchRequest? = null
+    widgetMovieLaunchRequest: WidgetMovieLaunchRequest? = null,
+    voiceSearchTriggerNonce: Int = 0
 ) {
     val context = LocalContext.current
     val hostActivity = remember(context) { context.findHostActivity() }
@@ -151,6 +155,46 @@ fun BeyondApp(
             if (!granted) {
                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
+        }
+    }
+
+    val voiceSearchLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val spoken = result.data
+            ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+            ?.firstOrNull()
+            ?.trim()
+            .orEmpty()
+        if (spoken.isNotBlank()) {
+            tvSearchQuery = spoken
+            isSearchOpen = true
+        }
+    }
+
+    fun launchHardwareVoiceSearch() {
+        liveViewModel.dismissLivePlayer()
+        viewModel.dismissPlayer()
+        viewModel.dismissProfile()
+        isSearchOpen = true
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to search Beyond")
+        }
+        runCatching {
+            voiceSearchLauncher.launch(intent)
+        }.onFailure {
+            Toast.makeText(
+                context,
+                "Voice search ready — type or use paired phone mic",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    LaunchedEffect(voiceSearchTriggerNonce) {
+        if (voiceSearchTriggerNonce > 0) {
+            launchHardwareVoiceSearch()
         }
     }
 
@@ -230,7 +274,51 @@ fun BeyondApp(
     val activeLiveTab by liveViewModel.selectedTab.collectAsState()
 
     val osdFeedback by BeyondRemoteCoordinator.osdFeedback.collectAsState()
+    val tvRemoteState by BeyondRemoteCoordinator.currentTvState.collectAsState()
+    val tvConnectedClients by BeyondRemoteCoordinator.tvConnectedCountFlow(context).collectAsState()
+    val phoneConnectionState by BeyondRemoteCoordinator.connectionStateFlow(context).collectAsState()
+    val phoneRemoteTvState by BeyondRemoteCoordinator.phoneTvStateFlow(context).collectAsState()
+    val phoneAudioBridgeActive by BeyondRemoteCoordinator.phoneAudioBridgeActive.collectAsState()
     var visibleOsdText by remember { mutableStateOf<String?>(null) }
+
+    val isPhoneClientConnected = phoneConnectionState is RemoteConnectionState.Connected
+    val isAudioToPhoneActiveUi = if (isPhoneClientConnected) {
+        phoneRemoteTvState.audioToPhoneActive || phoneAudioBridgeActive
+    } else {
+        tvRemoteState.audioToPhoneActive
+    }
+    val muteTvForPhoneUi = if (isPhoneClientConnected) {
+        phoneRemoteTvState.muteTvSpeakersForAudioBridge
+    } else {
+        tvRemoteState.muteTvSpeakersForAudioBridge
+    }
+
+    fun handleToggleAudioToPhone(enabled: Boolean, muteTv: Boolean = muteTvForPhoneUi) {
+        if (isPhoneClientConnected) {
+            BeyondRemoteCoordinator.toggleAudioToPhoneFromPhone(
+                context = context,
+                enabled = enabled,
+                muteTvSpeakers = muteTv
+            )
+        } else {
+            val subs = BeyondRemoteCoordinator.setAudioToPhoneFromTv(
+                context = context,
+                enabled = enabled,
+                muteTvSpeakers = muteTv
+            )
+            if (enabled && subs == 0) {
+                Toast.makeText(
+                    context,
+                    "Sound bridge armed — open TV Remote on your phone to hear TV audio & AirPods",
+                    Toast.LENGTH_LONG
+                ).show()
+            } else if (enabled) {
+                Toast.makeText(context, "Sending TV sound to connected Phone", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(context, "TV sound returned to TV speakers", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     LaunchedEffect(osdFeedback?.nonce) {
         val fb = osdFeedback ?: return@LaunchedEffect
@@ -635,6 +723,16 @@ fun BeyondApp(
             onRefreshAll = { liveViewModel.refreshAll() },
             onClearCaches = { liveViewModel.clearAllCaches() },
             onRestorePublicIptv = { liveViewModel.restorePublicIptvSource() },
+            isAudioToPhoneEnabled = isAudioToPhoneActiveUi,
+            muteTvWhenSendingAudioToPhone = muteTvForPhoneUi,
+            isRemoteConnectedToTv = isPhoneClientConnected || tvConnectedClients > 0,
+            onToggleAudioToPhone = { enabled ->
+                handleToggleAudioToPhone(enabled = enabled)
+            },
+            onToggleMuteTvSpeakersForPhone = { mute ->
+                handleToggleAudioToPhone(enabled = isAudioToPhoneActiveUi, muteTv = mute)
+            },
+            onOpenBluetoothAudio = { isBluetoothAudioOpen = true },
             onBack = { liveViewModel.dismissSettings() }
         )
         } else if (club != null) {
@@ -985,6 +1083,7 @@ fun BeyondApp(
                         onPlayerClick = { playerResult -> liveViewModel.openPlayerProfileFromSearch(playerResult) },
                         externalQuery = tvSearchQuery,
                         onQueryChanged = { next -> tvSearchQuery = next },
+                        onVoiceSearchClick = { launchHardwareVoiceSearch() },
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -1035,7 +1134,11 @@ fun BeyondApp(
 
         if (isBluetoothAudioOpen) {
             BluetoothAudioDialog(
-                onDismiss = { isBluetoothAudioOpen = false }
+                onDismiss = { isBluetoothAudioOpen = false },
+                isAudioToPhoneActive = isAudioToPhoneActiveUi,
+                onToggleAudioToPhone = {
+                    handleToggleAudioToPhone(enabled = !isAudioToPhoneActiveUi)
+                }
             )
         }
 

@@ -114,6 +114,8 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
@@ -451,10 +453,34 @@ fun VideoPlayerScreen(
             .setPrioritizeTimeOverSizeThresholds(false)
             .build()
 
-        val renderersFactory = DefaultRenderersFactory(context).setEnableDecoderFallback(true)
+        val renderersFactory = object : DefaultRenderersFactory(context) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink {
+                return DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(false)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(arrayOf(BeyondRemoteCoordinator.createTvAudioProcessor()))
+                    .build()
+            }
+        }.setEnableDecoderFallback(true)
         ExoPlayer.Builder(context, renderersFactory)
             .setLoadControl(loadControl)
             .build()
+    }
+
+    val remoteTvAudioState by BeyondRemoteCoordinator.currentTvState.collectAsState()
+    LaunchedEffect(
+        exoPlayer,
+        remoteTvAudioState.audioToPhoneActive,
+        remoteTvAudioState.muteTvSpeakersForAudioBridge
+    ) {
+        if (!isPlayerReleasedRef.get() && !isPlayerReleased) {
+            val muteTv = remoteTvAudioState.audioToPhoneActive && remoteTvAudioState.muteTvSpeakersForAudioBridge
+            runCatching { exoPlayer.volume = if (muteTv) 0f else 1f }
+        }
     }
 
     LaunchedEffect(exoPlayer, runtimeConfig.maxVideoHeightPx, selectedQualityTier) {

@@ -484,11 +484,26 @@ private fun PitchPlayerNode(
     modifier: Modifier = Modifier
 ) {
     val shortName = rememberShortPlayerName(player.name)
+    val ratingValue = player.rating?.takeIf { it.isNotBlank() }
+    val ratingNumeric = ratingValue?.toDoubleOrNull()
+    val ratingBg = when {
+        ratingNumeric == null -> null
+        ratingNumeric >= 8.0 -> Color(0xFF22C55E)
+        ratingNumeric >= 7.0 -> ScoreCenterColors.AccentBlue
+        ratingNumeric >= 6.0 -> Color(0xFFF59E0B)
+        else -> Color(0xFF94A3B8)
+    }
+
     Column(
         modifier = modifier
             .clickable(onClick = onClick)
             .semantics {
-                contentDescription = "${player.position} ${player.jerseyNumber} ${player.name}"
+                contentDescription = listOfNotNull(
+                    player.position.takeIf { it.isNotBlank() },
+                    player.jerseyNumber.takeIf { it.isNotBlank() },
+                    player.name,
+                    ratingValue?.let { "rating $it" }
+                ).joinToString(" ")
             },
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -503,6 +518,26 @@ private fun PitchPlayerNode(
                 ringColor = Color.White,
                 ringWidth = 1.5.dp
             )
+
+            if (ratingValue != null && ratingBg != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = 8.dp, y = (-4).dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(ratingBg)
+                        .border(1.dp, Color(0xFF0B0E14), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 4.dp, vertical = 1.dp)
+                        .testTag("pitch_player_rating_${player.id}")
+                ) {
+                    Text(
+                        text = ratingValue,
+                        color = Color.Black,
+                        fontSize = 8.5.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+            }
 
             if (player.goals > 0) {
                 Box(

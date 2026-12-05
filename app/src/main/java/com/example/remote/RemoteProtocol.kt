@@ -45,6 +45,8 @@ data class TvRemoteState(
     val maxVolumeLevel: Int = 15,
     val connectedClientsCount: Int = 0,
     val signedInAccountName: String? = null,
+    val audioToPhoneActive: Boolean = false,
+    val muteTvSpeakersForAudioBridge: Boolean = true,
     val timestampMs: Long = System.currentTimeMillis()
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
@@ -64,6 +66,8 @@ data class TvRemoteState(
         if (!signedInAccountName.isNullOrBlank()) {
             put("signedInAccountName", signedInAccountName)
         }
+        put("audioToPhoneActive", audioToPhoneActive)
+        put("muteTvSpeakersForAudioBridge", muteTvSpeakersForAudioBridge)
         put("timestampMs", timestampMs)
     }
 
@@ -84,6 +88,8 @@ data class TvRemoteState(
                 maxVolumeLevel = json.optInt("maxVolumeLevel", 15).coerceAtLeast(1),
                 connectedClientsCount = json.optInt("connectedClientsCount", 0).coerceAtLeast(0),
                 signedInAccountName = json.optString("signedInAccountName", "").takeIf { it.isNotBlank() },
+                audioToPhoneActive = json.optBoolean("audioToPhoneActive", false),
+                muteTvSpeakersForAudioBridge = json.optBoolean("muteTvSpeakersForAudioBridge", true),
                 timestampMs = json.optLong("timestampMs", System.currentTimeMillis())
             )
         }
@@ -242,6 +248,7 @@ sealed interface RemoteCommand {
     data class MediaSetSpeed(val speed: Float) : RemoteCommand
     data class VolumeDelta(val deltaSteps: Int) : RemoteCommand
     data class VolumeFraction(val fraction: Float) : RemoteCommand
+    data class SetAudioToPhone(val enabled: Boolean, val muteTvSpeakers: Boolean = true) : RemoteCommand
 
     fun toWireJson(): JSONObject = JSONObject().apply {
         when (this@RemoteCommand) {
@@ -292,6 +299,11 @@ sealed interface RemoteCommand {
                 put("type", "volume_fraction")
                 put("fraction", fraction.toDouble())
             }
+            is SetAudioToPhone -> {
+                put("type", "set_audio_to_phone")
+                put("enabled", enabled)
+                put("muteTvSpeakers", muteTvSpeakers)
+            }
         }
     }
 
@@ -330,6 +342,10 @@ sealed interface RemoteCommand {
                 "media_speed" -> MediaSetSpeed(json.optDouble("speed", 1.0).toFloat().coerceIn(0.5f, 3.0f))
                 "volume_delta" -> VolumeDelta(json.optInt("deltaSteps", 0).coerceIn(-10, 10))
                 "volume_fraction" -> VolumeFraction(json.optDouble("fraction", 0.5).toFloat().coerceIn(0f, 1f))
+                "set_audio_to_phone" -> SetAudioToPhone(
+                    enabled = json.optBoolean("enabled", false),
+                    muteTvSpeakers = json.optBoolean("muteTvSpeakers", true)
+                )
                 else -> null
             }
         }

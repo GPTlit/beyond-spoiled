@@ -443,8 +443,8 @@ fun ProfileScreen(
                         if (onOpenBluetoothAudio != null) {
                             ProfileActionRow(
                                 icon = Icons.Default.Headphones,
-                                title = "AirPods & Bluetooth Audio",
-                                subtitle = "Scan, pair & connect AirPods or Bluetooth headphones to this TV",
+                                title = "All Bluetooth & Clone AirPods",
+                                subtitle = "Show all Classic & BLE devices, try dual audio & protect voice remotes",
                                 onClick = onOpenBluetoothAudio,
                                 modifier = Modifier.testTag("profile_bluetooth_audio_button")
                             )

@@ -5,6 +5,7 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -39,6 +40,7 @@ class MainActivity : ComponentActivity() {
     private var requestedRouteState by mutableStateOf<String?>(null)
     private var requestedRouteNonce by mutableIntStateOf(0)
     private var widgetMovieRequestState by mutableStateOf<WidgetMovieLaunchRequest?>(null)
+    private var voiceSearchTriggerNonce by mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -101,7 +103,8 @@ class MainActivity : ComponentActivity() {
                             isInPipMode = isInPipModeState,
                             requestedRoute = requestedRouteState,
                             requestedRouteNonce = requestedRouteNonce,
-                            widgetMovieLaunchRequest = widgetMovieRequestState
+                            widgetMovieLaunchRequest = widgetMovieRequestState,
+                            voiceSearchTriggerNonce = voiceSearchTriggerNonce
                         )
                     }
                 }
@@ -144,6 +147,28 @@ class MainActivity : ComponentActivity() {
                 nonce = requestedRouteNonce
             )
         }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_VOICE_ASSIST,
+                KeyEvent.KEYCODE_ASSIST -> {
+                    voiceSearchTriggerNonce += 1
+                    return true
+                }
+                KeyEvent.KEYCODE_SEARCH -> {
+                    voiceSearchTriggerNonce += 1
+                    return true
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun onSearchRequested(): Boolean {
+        voiceSearchTriggerNonce += 1
+        return true
     }
 
     override fun onPictureInPictureModeChanged(

@@ -24,7 +24,10 @@ data class BluetoothAudioDeviceItem(
     val bondState: BtBondState,
     val isConnectedAudio: Boolean,
     val source: BtDiscoverySource,
-    val deviceTypeLabel: String
+    val deviceTypeLabel: String,
+    val isBleDevice: Boolean = false,
+    val isDualMode: Boolean = false,
+    val isVoiceRemoteOrHid: Boolean = false
 )
 
 data class BluetoothAudioUiState(
@@ -35,6 +38,9 @@ data class BluetoothAudioUiState(
     val scanPhaseLabel: String = "",
     val activeAudioRouteLabel: String = "TV Speaker",
     val activeBluetoothProductName: String? = null,
+    val connectedAudioCount: Int = 0,
+    val connectedDeviceNames: List<String> = emptyList(),
+    val dualAudioHint: String? = null,
     val statusMessage: String? = null,
     val pairedDevices: List<BluetoothAudioDeviceItem> = emptyList(),
     val nearbyDevices: List<BluetoothAudioDeviceItem> = emptyList()
@@ -45,9 +51,30 @@ object BluetoothAudioClassifier {
 
     private val appleNameKeywords = listOf("airpods", "beats", "powerbeats", "studio buds", "solo")
     private val audioNameKeywords = listOf(
-        "airpods", "pods", "buds", "headphone", "headset", "earphone", "earbud",
-        "speaker", "soundbar", "sony", "bose", "jbl", "marshall", "sennheiser",
-        "ankersoundcore", "soundcore", "skullcandy", "audio", "wh-", "wf-"
+        "airpods", "pods", "buds", "tws", "pro 2", "pro2", "pro 3", "i12", "i99", "a6s", "f9",
+        "headphone", "headset", "earphone", "earbud", "speaker", "soundbar", "soundcore",
+        "sony", "bose", "jbl", "marshall", "sennheiser", "skullcandy", "audio", "wh-", "wf-",
+        "qcy", "haylou", "edifier", "baseus", "ugreen", "anker", "xiaomi", "redmi", "realme",
+        "lenovo", "tozo", "jabra", "oneplus", "galaxy buds", "freebuds", "wireless", "bt-"
+    )
+    private val voiceRemoteKeywords = listOf(
+        "remote", "voice", "rcu", "controller", "gamepad", "keyboard", "mouse", "mi rc", "shield"
+    )
+    private val audioServiceUuidPrefixes = listOf(
+        "0000110b", // A2DP Audio Sink
+        "0000110d", // Advanced Audio Distribution
+        "00001108", // Headset
+        "0000111e", // Handsfree
+        "0000184e", // ASCS LE Audio
+        "0000184d", // PACS LE Audio
+        "00001850", // BASS LE Audio
+        "00001853", // TMAP LE Audio
+        "00001846", // CSIS Coordinated Set (Dual earbuds)
+        "00001844"  // Volume Control Service
+    )
+    private val hidServiceUuidPrefixes = listOf(
+        "00001124", // Classic HID
+        "00001812"  // BLE HID over GATT (Voice Remotes)
     )
 
     fun isLikelyAirPodsOrAppleAudio(
@@ -72,7 +99,8 @@ object BluetoothAudioClassifier {
         deviceName: String?,
         majorDeviceClass: Int?,
         deviceClass: Int?,
-        appleManufacturerData: ByteArray?
+        appleManufacturerData: ByteArray?,
+        serviceUuids: List<String> = emptyList()
     ): Boolean {
         if (isLikelyAirPodsOrAppleAudio(deviceName, appleManufacturerData)) return true
         if (majorDeviceClass == BluetoothClass.Device.Major.AUDIO_VIDEO) return true
@@ -85,8 +113,32 @@ object BluetoothAudioClassifier {
         ) {
             return true
         }
+        if (serviceUuids.any { uuid ->
+                val norm = uuid.lowercase()
+                audioServiceUuidPrefixes.any { norm.startsWith(it) }
+            }
+        ) {
+            return true
+        }
         val lower = deviceName?.lowercase().orEmpty()
         return audioNameKeywords.any { lower.contains(it) }
+    }
+
+    fun isLikelyVoiceRemoteOrHid(
+        deviceName: String?,
+        majorDeviceClass: Int?,
+        serviceUuids: List<String> = emptyList()
+    ): Boolean {
+        if (majorDeviceClass == BluetoothClass.Device.Major.PERIPHERAL) return true
+        if (serviceUuids.any { uuid ->
+                val norm = uuid.lowercase()
+                hidServiceUuidPrefixes.any { norm.startsWith(it) }
+            }
+        ) {
+            return true
+        }
+        val lower = deviceName?.lowercase().orEmpty()
+        return voiceRemoteKeywords.any { lower.contains(it) }
     }
 
     fun classifyDisplayItem(
@@ -98,22 +150,34 @@ object BluetoothAudioClassifier {
         rssi: Int?,
         bondState: BtBondState,
         isConnectedAudio: Boolean,
-        source: BtDiscoverySource
+        source: BtDiscoverySource,
+        serviceUuids: List<String> = emptyList(),
+        deviceType: Int? = null
     ): BluetoothAudioDeviceItem {
         val isAirPods = isLikelyAirPodsOrAppleAudio(rawName, appleManufacturerData)
-        val isAudio = isLikelyAudioDevice(rawName, majorDeviceClass, deviceClass, appleManufacturerData)
+        val isAudio = isLikelyAudioDevice(rawName, majorDeviceClass, deviceClass, appleManufacturerData, serviceUuids)
+        val isVoiceRemote = !isAudio && isLikelyVoiceRemoteOrHid(rawName, majorDeviceClass, serviceUuids)
+        val isBle = source == BtDiscoverySource.BLE ||
+            deviceType == BluetoothDevice.DEVICE_TYPE_LE
+        val isDual = deviceType == BluetoothDevice.DEVICE_TYPE_DUAL
         val macTail = address.takeLast(5)
         val cleanName = rawName?.trim()?.takeIf { it.isNotBlank() } ?: when {
             isAirPods -> "AirPods ($macTail)"
-            isAudio -> "Bluetooth Audio ($macTail)"
+            isAudio -> "Wireless Earbuds ($macTail)"
+            isVoiceRemote -> "Voice Remote ($macTail)"
+            isBle -> "BLE Device ($macTail)"
             else -> "Bluetooth Device ($macTail)"
         }
         val label = when {
             isAirPods -> "AirPods / Apple Audio"
             majorDeviceClass == BluetoothClass.Device.Major.AUDIO_VIDEO &&
                 deviceClass == BluetoothClass.Device.AUDIO_VIDEO_LOUDSPEAKER -> "Bluetooth Speaker"
-            isAudio -> "Headphones / Audio"
-            majorDeviceClass == BluetoothClass.Device.Major.PERIPHERAL -> "Remote / Accessory"
+            isAudio && isDual -> "Dual-Mode Buds / Audio"
+            isAudio && isBle -> "BLE Audio / Earbuds"
+            isAudio -> "Headphones / Earbuds"
+            isVoiceRemote -> "Voice Remote / HID"
+            isDual -> "Dual-Mode Bluetooth"
+            isBle -> "BLE Accessory / Buds"
             else -> "Bluetooth Device"
         }
         return BluetoothAudioDeviceItem(
@@ -125,7 +189,10 @@ object BluetoothAudioClassifier {
             bondState = bondState,
             isConnectedAudio = isConnectedAudio,
             source = source,
-            deviceTypeLabel = label
+            deviceTypeLabel = label,
+            isBleDevice = isBle,
+            isDualMode = isDual,
+            isVoiceRemoteOrHid = isVoiceRemote
         )
     }
 
@@ -140,6 +207,8 @@ object BluetoothAudioClassifier {
             compareByDescending<BluetoothAudioDeviceItem> { it.isConnectedAudio }
                 .thenByDescending { it.isLikelyAirPods }
                 .thenByDescending { it.isAudioDevice }
+                .thenByDescending { !it.name.startsWith("BLE Device") && !it.name.startsWith("Bluetooth Device") }
+                .thenBy { it.isVoiceRemoteOrHid }
                 .thenByDescending { it.rssi ?: -120 }
                 .thenBy { it.name.lowercase() }
         )

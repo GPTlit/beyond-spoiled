@@ -3,10 +3,14 @@ package com.example.live.data.repositories
 import com.example.live.data.api.FootballApiResult
 import com.example.live.data.api.FootballRateLimitStatus
 import com.example.live.data.api.FotMobLiveApiProvider
+import com.example.live.data.api.HighlightlyFootballProvider
 import com.example.live.data.api.LivescoreClubSummaryItem
 import com.example.live.data.api.LivescoreFootballProvider
 import com.example.live.data.api.LivescorePlaySignal
 import com.example.live.data.api.LivescoreStandingsResult
+import com.example.live.data.api.OneXApiStreamingProvider
+import com.example.live.data.api.RyzellxApiParsers
+import com.example.live.data.api.RyzellxStandingsSplit
 import com.example.live.data.api.SupabaseRestClient
 import com.example.live.data.api.TimonFootballApiProvider
 import com.example.live.data.database.CachedFixtureDao
@@ -24,7 +28,9 @@ import com.example.live.data.models.LeagueCatalogItem
 import com.example.live.data.models.MatchDateFilter
 import com.example.live.data.models.MatchDetailBundle
 import com.example.live.data.models.MatchStatus
+import com.example.live.data.models.StandingZoneType
 import com.example.live.data.models.TeamInfo
+import com.example.live.data.models.TeamStandingRow
 import com.example.live.data.models.UpcomingRangeFilter
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -59,6 +65,12 @@ class FootballRepository(
     private val fotMobProvider: FotMobLiveApiProvider = FotMobLiveApiProvider(),
     private val timonProvider: TimonFootballApiProvider = TimonFootballApiProvider(
         baseUrlProvider = { credentialVault.getFootballApiBaseUrl() }
+    ),
+    private val highlightlyProvider: HighlightlyFootballProvider = HighlightlyFootballProvider(
+        apiKeyProvider = { credentialVault.getHighlightlyApiKey() }
+    ),
+    private val oneXApiProvider: OneXApiStreamingProvider = OneXApiStreamingProvider(
+        apiKeyProvider = { credentialVault.getOneXApiKey() }
     )
 ) {
     companion object {
@@ -831,7 +843,7 @@ class FootballRepository(
     }
 
     private suspend fun fetchSecondaryEnrichments(match: FootballMatch): List<MatchDetailBundle> {
-        return withTimeoutOrNull(2_800L) {
+        return withTimeoutOrNull(3_200L) {
             coroutineScope {
                 val fotMobDeferred = async(Dispatchers.IO) {
                     runCatching {
@@ -856,7 +868,57 @@ class FootballRepository(
                         timonProvider.fetchMatchDetail(matched.id, match)
                     }.getOrNull()
                 }
-                listOfNotNull(fotMobDeferred.await(), timonDeferred.await())
+                val highlightlyDeferred = async(Dispatchers.IO) {
+                    if (!highlightlyProvider.isConfigured()) return@async null
+                    runCatching {
+                        val candidates = highlightlyProvider.fetchCandidateFixtures(
+                            dateKey = match.dateKey,
+                            isLive = match.isLive
+                        )
+                        val matched = FootballMatchEnricher.findBestFixtureMatch(match, candidates)
+                            ?: return@runCatching null
+                        highlightlyProvider.fetchMatchDetail(matched.id, match)
+                    }.getOrNull()
+                }
+                val oneXApiDeferred = async(Dispatchers.IO) {
+                    if (!oneXApiProvider.isConfigured()) return@async null
+                    runCatching {
+                        val candidates = oneXApiProvider.fetchCandidateFixtures(
+                            dateKey = match.dateKey,
+                            isLive = match.isLive
+                        )
+                        val matched = FootballMatchEnricher.findBestFixtureMatch(match, candidates)
+                            ?: return@runCatching null
+                        oneXApiProvider.fetchMatchStreamsBundle(matched.id, match)
+                    }.getOrNull()
+                }
+                val standingsSplitDeferred = async(Dispatchers.IO) {
+                    runCatching {
+                        val split = fetchStandingsSplitCached(
+                            category = match.competitionCategory,
+                            competitionName = match.competitionName,
+                            leagueSlug = resolveLeagueSlugForMatch(match),
+                            forceRefresh = false
+                        )
+                        if (split.overall.isEmpty() && split.home.isEmpty() && split.away.isEmpty()) {
+                            null
+                        } else {
+                            MatchDetailBundle(
+                                matchId = match.id,
+                                overallStandings = split.overall,
+                                homeStandings = split.home,
+                                awayStandings = split.away
+                            )
+                        }
+                    }.getOrNull()
+                }
+                listOfNotNull(
+                    fotMobDeferred.await(),
+                    timonDeferred.await(),
+                    highlightlyDeferred.await(),
+                    oneXApiDeferred.await(),
+                    standingsSplitDeferred.await()
+                )
             }
         }.orEmpty()
     }
@@ -880,19 +942,35 @@ class FootballRepository(
 
         val leagues = getAvailableLeagues(forceRefresh = false)
         val catalogItem = leagues.firstOrNull { it.slug == slug }
-        val standingsRes = fetchStandingsCached(slug, forceRefresh = false)
+        val (standingsRes, split) = coroutineScope {
+            val resDef = async(Dispatchers.IO) { fetchStandingsCached(slug, forceRefresh = false) }
+            val splitDef = async(Dispatchers.IO) {
+                runCatching {
+                    fetchStandingsSplitCached(
+                        category = category,
+                        competitionName = catalogItem?.name ?: category.displayName,
+                        leagueSlug = slug,
+                        forceRefresh = false
+                    )
+                }.getOrDefault(RyzellxStandingsSplit())
+            }
+            resDef.await() to splitDef.await()
+        }
 
+        val overallRows = if (standingsRes.rows.isNotEmpty()) standingsRes.rows else split.overall
         return CompetitionOverviewBundle(
             category = category,
             competitionName = catalogItem?.name ?: standingsRes.leagueName ?: category.displayName,
             logoUrl = catalogItem?.logoUrl ?: cachedMatches.firstNotNullOfOrNull { it.competitionLogoUrl },
-            standings = standingsRes.rows,
+            standings = overallRows,
             topScorers = emptyList(),
             topAssists = emptyList(),
             upcomingMatches = cachedMatches,
             leagueSlug = slug,
             lastSyncedAt = standingsRes.lastSyncedAt ?: catalogItem?.lastSyncedAt,
-            availabilityNote = "League-wide top scorers & assist leaderboards are unavailable for this competition."
+            availabilityNote = "League-wide top scorers & assist leaderboards are unavailable for this competition.",
+            homeStandings = split.home,
+            awayStandings = split.away
         )
     }
 
@@ -1017,6 +1095,88 @@ class FootballRepository(
                 is FootballApiResult.MissingApiKey -> LivescoreStandingsResult(emptyList())
             }
         }
+    }
+
+    private suspend fun fetchStandingsSplitCached(
+        category: CompetitionCategory,
+        competitionName: String,
+        leagueSlug: String?,
+        forceRefresh: Boolean
+    ): RyzellxStandingsSplit {
+        if (category == CompetitionCategory.ALL && competitionName.isBlank()) {
+            return RyzellxStandingsSplit()
+        }
+        val slugPart = leagueSlug.orEmpty().ifBlank { category.name.lowercase(Locale.US) }
+        val cacheKey = "standings_split_${category.name}_$slugPart"
+        return coalesce(cacheKey) {
+            val now = clockMs()
+            val cached = footballCacheDao.getPayload(cacheKey)
+            if (!forceRefresh && cached != null && cached.expiresAtMs > now) {
+                val parsed = RyzellxApiParsers.parseStandingsSplitFromJson(cached.jsonPayload)
+                if (parsed.overall.isNotEmpty() || parsed.home.isNotEmpty() || parsed.away.isNotEmpty()) {
+                    return@coalesce parsed
+                }
+            }
+
+            val split = fotMobProvider.fetchLeagueStandingsSplit(
+                category = category,
+                competitionName = competitionName,
+                leagueSlug = leagueSlug
+            )
+            if (split.overall.isNotEmpty() || split.home.isNotEmpty() || split.away.isNotEmpty()) {
+                footballCacheDao.upsertPayload(
+                    CachedFootballPayloadEntity(
+                        cacheKey = cacheKey,
+                        payloadType = "STANDINGS_SPLIT",
+                        jsonPayload = serializeStandingsSplit(split),
+                        lastSyncedAt = null,
+                        fetchedAtMs = now,
+                        expiresAtMs = now + STANDINGS_TTL_MS
+                    )
+                )
+                split
+            } else {
+                cached?.let { RyzellxApiParsers.parseStandingsSplitFromJson(it.jsonPayload) }
+                    ?: RyzellxStandingsSplit()
+            }
+        }
+    }
+
+    private fun serializeStandingsSplit(split: RyzellxStandingsSplit): String {
+        fun rowsToArray(rows: List<TeamStandingRow>): org.json.JSONArray {
+            val arr = org.json.JSONArray()
+            rows.forEach { r ->
+                arr.put(
+                    org.json.JSONObject().apply {
+                        put("rank", r.rank)
+                        put("id", r.teamId)
+                        put("name", r.teamName)
+                        if (!r.teamLogoUrl.isNullOrBlank()) put("logo", r.teamLogoUrl)
+                        put("played", r.played)
+                        put("wins", r.wins)
+                        put("draws", r.draws)
+                        put("losses", r.losses)
+                        put("goalsFor", r.goalsFor)
+                        put("goalsAgainst", r.goalsAgainst)
+                        put("goalDifference", r.goalDiff)
+                        put("pts", r.points)
+                        if (!r.zoneLabel.isNullOrBlank()) put("zoneLabel", r.zoneLabel)
+                        if (!r.form.isNullOrBlank()) put("form", r.form)
+                    }
+                )
+            }
+            return arr
+        }
+        return org.json.JSONObject().apply {
+            put(
+                "table",
+                org.json.JSONObject().apply {
+                    put("all", rowsToArray(split.overall))
+                    put("home", rowsToArray(split.home))
+                    put("away", rowsToArray(split.away))
+                }
+            )
+        }.toString()
     }
 
     private suspend fun fetchClubsListCached(leagueSlug: String): List<LivescoreClubSummaryItem> {

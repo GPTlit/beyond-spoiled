@@ -166,6 +166,14 @@ class LiveCredentialVault(private val context: Context) {
 
     fun getFootballApiBaseUrl(): String = sanitizeSecretValue(BuildConfig.FOOTBALL_API_BASE_URL)
 
+    fun getRapidApiKey(): String = sanitizeSecretValue(BuildConfig.RAPIDAPI_KEY)
+
+    fun getOneXApiKey(): String =
+        sanitizeSecretValue(BuildConfig.ONEXAPI_STREAM_API_KEY).ifBlank { getRapidApiKey() }
+
+    fun getHighlightlyApiKey(): String =
+        sanitizeSecretValue(BuildConfig.HIGHLIGHTLY_API_KEY).ifBlank { getRapidApiKey() }
+
     val hasTheSportsDbKeyFlow: Flow<Boolean> = context.liveVaultDataStore.data.map { prefs ->
         !prefs[KEY_THESPORTSDB_KEY].isNullOrBlank() || sanitizeSecretValue(BuildConfig.THESPORTSDB_API_KEY).isNotBlank()
     }

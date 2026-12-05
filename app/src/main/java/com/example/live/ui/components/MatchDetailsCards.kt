@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -20,6 +22,7 @@ import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SportsSoccer
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.HorizontalDivider
@@ -48,6 +51,7 @@ import com.example.live.data.models.FootballMatch
 import com.example.live.data.models.HeadToHeadSummary
 import com.example.live.data.models.KeyPlayerComparison
 import com.example.live.data.models.LiveChannel
+import com.example.live.data.models.MatchHighlightClip
 import com.example.live.data.models.PredictionChoice
 import com.example.live.data.models.TeamFormSummary
 import java.text.SimpleDateFormat
@@ -888,5 +892,100 @@ private fun H2HMetricColumn(value: String, label: String) {
             color = ScoreCenterColors.TextMuted,
             fontSize = 11.5.sp
         )
+    }
+}
+
+@Composable
+fun MatchHighlightsCard(
+    highlights: List<MatchHighlightClip>,
+    onPlayHighlight: (MatchHighlightClip) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (highlights.isEmpty()) return
+
+    ScoreSectionCard(
+        title = "Highlights & Goal Replays",
+        modifier = modifier.testTag("match_highlights_card")
+    ) {
+        LazyRow(
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            items(highlights, key = { it.id }) { clip ->
+                Column(
+                    modifier = Modifier
+                        .width(206.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(ScoreCenterColors.CardHeaderBg)
+                        .border(1.dp, ScoreCenterColors.Divider, RoundedCornerShape(12.dp))
+                        .minimumInteractiveComponentSize()
+                        .clickable { onPlayHighlight(clip) }
+                        .testTag("match_highlight_item_${clip.id}")
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(112.dp)
+                            .background(Color(0xFF10131C)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (!clip.thumbnailUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = clip.thumbnailUrl,
+                                contentDescription = clip.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.matchParentSize()
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .background(Color.Black.copy(alpha = 0.28f))
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.92f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = "Play ${clip.title}",
+                                tint = Color.Black,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                        if (!clip.minute.isNullOrBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(8.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(ScoreCenterColors.AccentBlue)
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = clip.minute,
+                                    color = Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = clip.title,
+                        color = ScoreCenterColors.TextWhite,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp)
+                    )
+                }
+            }
+        }
     }
 }

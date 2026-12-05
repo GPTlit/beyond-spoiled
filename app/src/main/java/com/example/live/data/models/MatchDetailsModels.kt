@@ -60,7 +60,15 @@ data class MatchPlayer(
     val teamName: String? = null,
     val rating: String? = null,
     val minutesPlayed: Int? = null,
-    val portraitAttribution: String? = null
+    val portraitAttribution: String? = null,
+    val shots: Int = 0,
+    val chancesCreated: Int = 0,
+    val passesCompleted: Int = 0,
+    val tackles: Int = 0,
+    val interceptions: Int = 0,
+    val recoveries: Int = 0,
+    val dribbles: Int = 0,
+    val saves: Int = 0
 )
 
 data class TeamLineup(
@@ -85,12 +93,49 @@ data class TeamLineup(
     val teamId: Int = 0
 )
 
+enum class StatCategory(val label: String) {
+    OVERVIEW("Overview"),
+    SHOOTING("Attacking & xG"),
+    PASSING("Passing"),
+    DEFENDING("Defending & Duels"),
+    DISCIPLINE("Goalkeeping & Discipline")
+}
+
+enum class ShotOutcome {
+    GOAL,
+    ON_TARGET,
+    OFF_TARGET,
+    BLOCKED,
+    POST
+}
+
+data class MatchShotEvent(
+    val id: String,
+    val teamSide: TeamSide,
+    val playerId: String? = null,
+    val playerName: String,
+    val minute: String,
+    val x: Float,
+    val y: Float,
+    val expectedGoals: Double? = null,
+    val expectedGoalsOnTarget: Double? = null,
+    val outcome: ShotOutcome,
+    val situation: String? = null,
+    val bodyPart: String? = null
+)
+
+data class MatchMomentumPoint(
+    val minute: Int,
+    val value: Float
+)
+
 data class MatchStatRow(
     val label: String,
     val homeValue: String,
     val awayValue: String,
     val homeRatio: Float = 0.5f,
-    val awayRatio: Float = 0.5f
+    val awayRatio: Float = 0.5f,
+    val category: StatCategory = StatCategory.OVERVIEW
 )
 
 data class MatchTimelineEvent(
@@ -205,7 +250,9 @@ data class CompetitionOverviewBundle(
     val upcomingMatches: List<FootballMatch> = emptyList(),
     val leagueSlug: String? = null,
     val lastSyncedAt: String? = null,
-    val availabilityNote: String? = null
+    val availabilityNote: String? = null,
+    val homeStandings: List<TeamStandingRow> = emptyList(),
+    val awayStandings: List<TeamStandingRow> = emptyList()
 )
 
 data class ClubOverviewBundle(
@@ -220,6 +267,29 @@ data class ClubOverviewBundle(
     val upcomingMatches: List<FootballMatch> = emptyList(),
     val stadiumName: String? = null,
     val lastSyncedAt: String? = null
+)
+
+data class MatchHighlightClip(
+    val id: String,
+    val title: String,
+    val videoUrl: String,
+    val thumbnailUrl: String? = null,
+    val minute: String? = null,
+    val isEmbedOnly: Boolean = false,
+    val headers: Map<String, String> = emptyMap()
+)
+
+data class MatchLiveStreamSource(
+    val id: String,
+    val label: String,
+    val streamUrl: String,
+    val streamType: String = "HLS",
+    val userAgent: String? = null,
+    val referer: String? = null,
+    val origin: String? = null,
+    val headers: Map<String, String> = emptyMap(),
+    val drmLicenseUrl: String? = null,
+    val drmScheme: String? = null
 )
 
 data class MatchDetailBundle(
@@ -242,8 +312,13 @@ data class MatchDetailBundle(
     val attendance: String? = null,
     val topScorers: List<PlayerStatLeader> = emptyList(),
     val topAssists: List<PlayerStatLeader> = emptyList(),
+    val highlights: List<MatchHighlightClip> = emptyList(),
+    val liveStreams: List<MatchLiveStreamSource> = emptyList(),
     val dataProviders: List<String> = emptyList(),
     val broadcasts: List<String> = emptyList(),
     val lastSyncedAt: String? = null,
-    val availabilityNote: String? = null
+    val availabilityNote: String? = null,
+    val shotMap: List<MatchShotEvent> = emptyList(),
+    val momentum: List<MatchMomentumPoint> = emptyList(),
+    val playerOfTheMatchId: String? = null
 )

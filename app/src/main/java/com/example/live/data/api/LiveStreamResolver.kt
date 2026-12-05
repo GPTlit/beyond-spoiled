@@ -25,7 +25,9 @@ sealed class LiveStreamResolveResult {
         val referer: String? = null,
         val origin: String? = null,
         val headers: Map<String, String> = emptyMap(),
-        val latencyMs: Long = 0L
+        val latencyMs: Long = 0L,
+        val drmScheme: String? = null,
+        val drmLicenseUrl: String? = null
     ) : LiveStreamResolveResult()
 
     data class PlayableDirect(
@@ -145,7 +147,24 @@ class LiveStreamResolver(
         headers: Map<String, String> = emptyMap(),
         depth: Int = 0
     ): LiveStreamResolveResult {
-        val cleanUrl = url.trim()
+        val rawTrimmed = url.trim()
+        val pipeIdx = rawTrimmed.indexOf('|')
+        val cleanUrl = if (pipeIdx > 0) rawTrimmed.substring(0, pipeIdx).trim() else rawTrimmed
+        var drmScheme: String? = headers.entries.firstOrNull { it.key.equals("X-Beyond-Drm-Scheme", ignoreCase = true) }?.value
+        var drmLicense: String? = headers.entries.firstOrNull { it.key.equals("X-Beyond-Drm-License", ignoreCase = true) }?.value
+        if (pipeIdx > 0) {
+            rawTrimmed.substring(pipeIdx + 1).split('&').forEach { pair ->
+                val eq = pair.indexOf('=')
+                if (eq > 0) {
+                    val pk = pair.substring(0, eq).trim().lowercase(Locale.US)
+                    val pv = pair.substring(eq + 1).trim()
+                    when (pk) {
+                        "drmscheme" -> if (pv.isNotBlank()) drmScheme = pv.lowercase(Locale.US)
+                        "drmlicense" -> if (pv.isNotBlank()) drmLicense = pv
+                    }
+                }
+            }
+        }
         val lower = cleanUrl.lowercase(Locale.US)
         if (lower.startsWith("official://")) {
             return LiveStreamResolveResult.Unsupported("Metadata-only listing without direct stream URL")
@@ -165,7 +184,11 @@ class LiveStreamResolver(
         val startMs = System.currentTimeMillis()
         val mergedHeaders = LinkedHashMap<String, String>().apply {
             headers.forEach { (k, v) ->
-                if (!k.equals("User-Agent", ignoreCase = true) && v.isNotBlank()) {
+                if (!k.equals("User-Agent", ignoreCase = true) &&
+                    !k.equals("X-Beyond-Drm-Scheme", ignoreCase = true) &&
+                    !k.equals("X-Beyond-Drm-License", ignoreCase = true) &&
+                    v.isNotBlank()
+                ) {
                     put(k, v)
                 }
             }
@@ -243,7 +266,9 @@ class LiveStreamResolver(
                         referer = referer,
                         origin = mergedHeaders.entries.firstOrNull { it.key.equals("Origin", ignoreCase = true) }?.value,
                         headers = nextHeaders,
-                        latencyMs = latency
+                        latencyMs = latency,
+                        drmScheme = drmScheme,
+                        drmLicenseUrl = drmLicense
                     )
                 }
 

@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.BluetoothAudio
 import androidx.compose.material.icons.filled.BluetoothConnected
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
@@ -70,7 +71,9 @@ import com.example.ui.tv.tvFocusable
 @Composable
 fun BluetoothAudioDialog(
     onDismiss: () -> Unit,
-    controllerOverride: BluetoothAudioController? = null
+    controllerOverride: BluetoothAudioController? = null,
+    isAudioToPhoneActive: Boolean = false,
+    onToggleAudioToPhone: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -142,7 +145,9 @@ fun BluetoothAudioDialog(
         onForget = { controller.forgetDevice(it.address) },
         onOpenSystemSettings = {
             runCatching { context.startActivity(controller.systemBluetoothSettingsIntent()) }
-        }
+        },
+        isAudioToPhoneActive = isAudioToPhoneActive,
+        onToggleAudioToPhone = onToggleAudioToPhone
     )
 }
 
@@ -156,7 +161,9 @@ fun BluetoothAudioDialogContent(
     onPairOrConnect: (BluetoothAudioDeviceItem) -> Unit,
     onDisconnect: (BluetoothAudioDeviceItem) -> Unit,
     onForget: (BluetoothAudioDeviceItem) -> Unit,
-    onOpenSystemSettings: () -> Unit
+    onOpenSystemSettings: () -> Unit,
+    isAudioToPhoneActive: Boolean = false,
+    onToggleAudioToPhone: (() -> Unit)? = null
 ) {
     Box(
         modifier = Modifier
@@ -273,6 +280,24 @@ fun BluetoothAudioDialogContent(
                     fontSize = 12.5.sp,
                     lineHeight = 18.sp
                 )
+                if (uiState.connectedAudioCount >= 2) {
+                    Text(
+                        text = "Dual Bluetooth Audio Active (${uiState.connectedAudioCount} headsets connected)",
+                        color = Color(0xFF4ADE80),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.testTag("bt_dual_audio_active_label")
+                    )
+                }
+                if (!uiState.dualAudioHint.isNullOrBlank()) {
+                    Text(
+                        text = uiState.dualAudioHint,
+                        color = Color(0xFFFBBF24),
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        modifier = Modifier.testTag("bt_dual_audio_hint_label")
+                    )
+                }
                 if (!uiState.statusMessage.isNullOrBlank()) {
                     Text(
                         text = uiState.statusMessage,
@@ -281,6 +306,40 @@ fun BluetoothAudioDialogContent(
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier.padding(top = 2.dp)
                     )
+                }
+                if (onToggleAudioToPhone != null) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Button(
+                        onClick = onToggleAudioToPhone,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isAudioToPhoneActive) Color(0xFF4ADE80) else Color(0xFF222228),
+                            contentColor = if (isAudioToPhoneActive) Color.Black else Color.White
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .tvFocusable(shape = RoundedCornerShape(12.dp))
+                            .testTag("bt_send_sound_to_phone_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PhoneAndroid,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (isAudioToPhoneActive) {
+                                "Sending Sound to Phone (Wi-Fi) · Tap to Stop"
+                            } else {
+                                "Send Sound to Phone (Wi-Fi) for AirPods"
+                            },
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
 
@@ -424,7 +483,7 @@ fun BluetoothAudioDialogContent(
                 if (uiState.pairedDevices.isNotEmpty()) {
                     item(key = "header_paired") {
                         Text(
-                            text = "PAIRED DEVICES (${uiState.pairedDevices.size})",
+                            text = "PAIRED & PROTECTED DEVICES (${uiState.pairedDevices.size})",
                             color = Color(0xFF9C9C9C),
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold,
@@ -444,7 +503,7 @@ fun BluetoothAudioDialogContent(
                 item(key = "header_nearby") {
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "NEARBY AIRPODS & AUDIO (${uiState.nearbyDevices.size})",
+                        text = "ALL NEARBY BLUETOOTH DEVICES (${uiState.nearbyDevices.size})",
                         color = Color(0xFF9C9C9C),
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.Bold,
@@ -464,9 +523,9 @@ fun BluetoothAudioDialogContent(
                         ) {
                             Text(
                                 text = if (uiState.isScanning) {
-                                    "Searching for AirPods and Bluetooth audio devices nearby…"
+                                    "Scanning Classic & BLE for all earbuds, clone AirPods, speakers & remotes…"
                                 } else {
-                                    "Tap Scan Devices with your AirPods case open & LED flashing white."
+                                    "Tap Scan Devices with your AirPods or Bluetooth buds case open in pairing mode."
                                 },
                                 color = Color(0xFF9E9E9E),
                                 fontSize = 13.sp
@@ -540,6 +599,8 @@ private fun BluetoothDeviceCard(
             )
             val meta = buildList {
                 add(item.deviceTypeLabel)
+                if (item.isVoiceRemoteOrHid) add("Voice Remote Protected")
+                else if (item.isBleDevice) add("BLE")
                 if (item.isConnectedAudio) add("Connected")
                 else if (item.bondState == BtBondState.BONDING) add("Pairing…")
                 else if (item.bondState == BtBondState.BONDED) add("Paired")
@@ -597,7 +658,7 @@ private fun BluetoothDeviceCard(
                 }
             }
 
-            if (item.bondState == BtBondState.BONDED) {
+            if (item.bondState == BtBondState.BONDED && !item.isVoiceRemoteOrHid) {
                 TextButton(
                     onClick = onForget,
                     modifier = Modifier

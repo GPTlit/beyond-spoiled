@@ -21,17 +21,20 @@
     <string name="tv_auth_approve_title">Approve TV Sign-In</string>
     <string name="tv_auth_approve_button">Approve Sign-In</string>
     <string name="tv_auth_reject_button">Reject</string>
-    <string name="bt_audio_title">AirPods &amp; Bluetooth Audio</string>
-    <string name="bt_audio_subtitle">Pair &amp; connect AirPods, earbuds, or Bluetooth speakers to this TV</string>
-    <string name="bt_audio_airpods_tip">Open your AirPods case next to the TV and hold the setup button until the light flashes white.</string>
+    <string name="bt_audio_title">All Bluetooth &amp; Audio</string>
+    <string name="bt_audio_subtitle">Shows every nearby Bluetooth device including clone AirPods, dual audio &amp; voice remotes</string>
+    <string name="bt_audio_airpods_tip">Open your AirPods or wireless earbuds case in pairing mode. If TV hardware allows only one headset, send TV sound to your phone over Wi-Fi.</string>
     <string name="bt_audio_scan">Scan Devices</string>
     <string name="bt_audio_stop_scan">Stop Scan</string>
     <string name="bt_audio_system_settings">System Bluetooth Settings</string>
     <string name="bt_audio_grant_permission">Allow Nearby Devices</string>
     <string name="bt_audio_enable_bt">Turn On Bluetooth</string>
     <string name="bt_audio_connect">Connect</string>
-    <string name="bt_audio_pair_connect">Pair &amp; Connect</string>
+    <string name="bt_audio_pair_connect">Force Pair</string>
     <string name="bt_audio_disconnect">Disconnect</string>
     <string name="bt_audio_forget">Forget</string>
     <string name="profile_tv_audio_section">TV REMOTE &amp; BLUETOOTH AUDIO</string>
+    <string name="send_sound_to_phone_title">Send Sound to Phone</string>
+    <string name="send_sound_to_phone_on">Audio Streaming to Phone</string>
+    <string name="send_sound_to_phone_subtitle">Stream Beyond TV sound over local Wi-Fi into your phone and AirPods</string>
 </resources>

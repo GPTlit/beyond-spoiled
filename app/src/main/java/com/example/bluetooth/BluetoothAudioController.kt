@@ -33,8 +33,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 /**
- * Manages Classic BR/EDR discovery, BLE AirPods beacon scanning, bonding, and A2DP/Headset
- * audio profile connections for Android TV devices where the stock accessory UI skips AirPods.
+ * Manages Classic BR/EDR discovery, unfiltered BLE scanning (so clone/generic earbuds and all
+ * nearby Bluetooth accessories appear), aggressive hardware bonding, A2DP/Headset/LE-Audio profile
+ * connections, and Dual-Bluetooth vs Wi-Fi-to-Phone routing for Android TV.
  */
 class BluetoothAudioController(context: Context) {
     private val appContext = context.applicationContext
@@ -48,7 +49,9 @@ class BluetoothAudioController(context: Context) {
 
     private var a2dpProxy: BluetoothA2dp? = null
     private var headsetProxy: BluetoothHeadset? = null
+    private var leAudioProxy: BluetoothProfile? = null
     private var pendingConnectAddress: String? = null
+    private var countBeforeConnectAttempt: Int = 0
 
     private val discoveredMap = LinkedHashMap<String, BluetoothAudioDeviceItem>()
 
@@ -57,17 +60,23 @@ class BluetoothAudioController(context: Context) {
 
     private val profileListener = object : BluetoothProfile.ServiceListener {
         override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
-            when (profile) {
-                BluetoothProfile.A2DP -> a2dpProxy = proxy as? BluetoothA2dp
-                BluetoothProfile.HEADSET -> headsetProxy = proxy as? BluetoothHeadset
+            when {
+                profile == BluetoothProfile.A2DP -> a2dpProxy = proxy as? BluetoothA2dp
+                profile == BluetoothProfile.HEADSET -> headsetProxy = proxy as? BluetoothHeadset
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && profile == BluetoothProfile.LE_AUDIO -> {
+                    leAudioProxy = proxy
+                }
             }
             refreshDevicesAndRoutes()
         }
 
         override fun onServiceDisconnected(profile: Int) {
-            when (profile) {
-                BluetoothProfile.A2DP -> a2dpProxy = null
-                BluetoothProfile.HEADSET -> headsetProxy = null
+            when {
+                profile == BluetoothProfile.A2DP -> a2dpProxy = null
+                profile == BluetoothProfile.HEADSET -> headsetProxy = null
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && profile == BluetoothProfile.LE_AUDIO -> {
+                    leAudioProxy = null
+                }
             }
             refreshDevicesAndRoutes()
         }
@@ -94,14 +103,15 @@ class BluetoothAudioController(context: Context) {
     }
 
     private val btReceiver = object : BroadcastReceiver() {
+        @SuppressLint("MissingPermission")
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
                 BluetoothAdapter.ACTION_STATE_CHANGED -> {
                     refreshDevicesAndRoutes()
                 }
                 BluetoothAdapter.ACTION_DISCOVERY_FINISHED -> {
-                    if (_uiState.value.scanPhaseLabel == "Scanning Bluetooth Audio…") {
-                        _uiState.value = _uiState.value.copy(scanPhaseLabel = "Scanning AirPods / BLE…")
+                    if (_uiState.value.scanPhaseLabel == "Scanning Classic Bluetooth…") {
+                        _uiState.value = _uiState.value.copy(scanPhaseLabel = "Scanning All BLE Devices…")
                     }
                 }
                 BluetoothDevice.ACTION_FOUND -> {
@@ -109,6 +119,26 @@ class BluetoothAudioController(context: Context) {
                     val rssi = intent.getShortExtra(BluetoothDevice.EXTRA_RSSI, Short.MIN_VALUE)
                         .takeIf { it != Short.MIN_VALUE }?.toInt()
                     recordClassicDevice(device, rssi)
+                }
+                BluetoothDevice.ACTION_NAME_CHANGED -> {
+                    val device = getParcelableDevice(intent) ?: return
+                    recordClassicDevice(device, null)
+                }
+                BluetoothDevice.ACTION_PAIRING_REQUEST -> {
+                    val device = getParcelableDevice(intent) ?: return
+                    val variant = intent.getIntExtra(BluetoothDevice.EXTRA_PAIRING_VARIANT, -1)
+                    val devName = safeName(device) ?: safeAddress(device) ?: "Device"
+                    // Attempt automatic consent confirmation when permitted on device OEM builds
+                    if (variant == PAIRING_VARIANT_CONSENT) {
+                        runCatching {
+                            val confirm = BluetoothDevice::class.java.getMethod(
+                                "setPairingConfirmation",
+                                Boolean::class.javaPrimitiveType
+                            )
+                            confirm.invoke(device, true)
+                        }
+                    }
+                    setStatus("Confirm pairing for $devName if a TV dialog appears.")
                 }
                 BluetoothDevice.ACTION_BOND_STATE_CHANGED -> {
                     val device = getParcelableDevice(intent) ?: return
@@ -123,12 +153,13 @@ class BluetoothAudioController(context: Context) {
                         }
                     } else if (bondState == BluetoothDevice.BOND_NONE && pendingConnectAddress == addr) {
                         pendingConnectAddress = null
-                        setStatus("Pairing timed out. Ensure AirPods are flashing white and retry.")
+                        setStatus("Pairing timed out. Put your earbuds in pairing mode and retry.")
                     }
                     refreshDevicesAndRoutes()
                 }
                 BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED,
-                BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED -> {
+                BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED,
+                ACTION_LE_AUDIO_CONNECTION_STATE_CHANGED -> {
                     refreshDevicesAndRoutes()
                 }
             }
@@ -146,9 +177,12 @@ class BluetoothAudioController(context: Context) {
             addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
             addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED)
             addAction(BluetoothDevice.ACTION_FOUND)
+            addAction(BluetoothDevice.ACTION_NAME_CHANGED)
+            addAction(BluetoothDevice.ACTION_PAIRING_REQUEST)
             addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
             addAction(BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED)
             addAction(BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED)
+            addAction(ACTION_LE_AUDIO_CONNECTION_STATE_CHANGED)
         }
         ContextCompat.registerReceiver(appContext, btReceiver, filter, ContextCompat.RECEIVER_EXPORTED)
         audioManager?.registerAudioDeviceCallback(audioDeviceCallback, null)
@@ -157,6 +191,9 @@ class BluetoothAudioController(context: Context) {
             runCatching {
                 bluetoothAdapter?.getProfileProxy(appContext, profileListener, BluetoothProfile.A2DP)
                 bluetoothAdapter?.getProfileProxy(appContext, profileListener, BluetoothProfile.HEADSET)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    bluetoothAdapter?.getProfileProxy(appContext, profileListener, BluetoothProfile.LE_AUDIO)
+                }
             }
         }
         refreshDevicesAndRoutes()
@@ -171,9 +208,13 @@ class BluetoothAudioController(context: Context) {
         runCatching {
             a2dpProxy?.let { bluetoothAdapter?.closeProfileProxy(BluetoothProfile.A2DP, it) }
             headsetProxy?.let { bluetoothAdapter?.closeProfileProxy(BluetoothProfile.HEADSET, it) }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                leAudioProxy?.let { bluetoothAdapter?.closeProfileProxy(BluetoothProfile.LE_AUDIO, it) }
+            }
         }
         a2dpProxy = null
         headsetProxy = null
+        leAudioProxy = null
     }
 
     fun hasRequiredPermissions(): Boolean = hasScanPermission() && hasConnectPermission()
@@ -207,12 +248,12 @@ class BluetoothAudioController(context: Context) {
         }
         if (!hasRequiredPermissions()) {
             refreshDevicesAndRoutes()
-            setStatus("Grant Nearby Devices access so Beyond can find AirPods.")
+            setStatus("Grant Nearby Devices access so Beyond can list every Bluetooth device.")
             return
         }
         if (!adapter.isEnabled) {
             refreshDevicesAndRoutes()
-            setStatus("Turn on Bluetooth first to scan for AirPods.")
+            setStatus("Turn on Bluetooth first to scan nearby devices.")
             return
         }
 
@@ -220,14 +261,14 @@ class BluetoothAudioController(context: Context) {
         discoveredMap.clear()
         refreshDevicesAndRoutes()
 
-        // Sequential discovery required by Android Connectivity docs:
-        // Phase 1: Classic BR/EDR inquiry (finds AirPods A2DP headset profile in pairing mode)
-        // Phase 2: BLE scan (finds Apple 0x004C AirPods proximity beacons & LE Audio devices)
+        // Sequential discovery:
+        // Phase 1: Classic BR/EDR inquiry (discovers headphones, clone earbuds, speakers, controllers)
+        // Phase 2: Unfiltered BLE scan (shows every BLE peripheral including clone AirPods without filtering)
         scanJob = scope.launch {
             _uiState.value = _uiState.value.copy(
                 isScanning = true,
-                scanPhaseLabel = "Scanning Bluetooth Audio…",
-                statusMessage = "Keep AirPods case open and hold setup button until LED flashes white."
+                scanPhaseLabel = "Scanning Classic Bluetooth…",
+                statusMessage = "Showing every Classic & BLE Bluetooth device in pairing mode."
             )
             val classicStarted = runCatching {
                 if (adapter.isDiscovering) adapter.cancelDiscovery()
@@ -240,7 +281,7 @@ class BluetoothAudioController(context: Context) {
                 if (adapter.isDiscovering) adapter.cancelDiscovery()
             }
 
-            _uiState.value = _uiState.value.copy(scanPhaseLabel = "Scanning AirPods / BLE…")
+            _uiState.value = _uiState.value.copy(scanPhaseLabel = "Scanning All BLE Devices…")
             val scanner = runCatching { adapter.bluetoothLeScanner }.getOrNull()
             val settings = ScanSettings.Builder()
                 .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
@@ -288,22 +329,48 @@ class BluetoothAudioController(context: Context) {
         }
         stopScan()
         val device = runCatching { adapter.getRemoteDevice(address) }.getOrNull() ?: return
-        val displayName = safeName(device) ?: address
+        val knownItem = discoveredMap[address] ?: _uiState.value.pairedDevices.firstOrNull { it.address == address }
+        val displayName = knownItem?.name ?: safeName(device) ?: address
         val bondState = runCatching { device.bondState }.getOrDefault(BluetoothDevice.BOND_NONE)
+        countBeforeConnectAttempt = resolveConnectedProfileAddresses().size
 
         if (bondState != BluetoothDevice.BOND_BONDED) {
             pendingConnectAddress = address
-            val started = runCatching { device.createBond() }.getOrDefault(false)
+            val started = initiateHardwareBond(device, preferBle = knownItem?.isBleDevice == true)
             if (started) {
-                setStatus("Pairing with $displayName… Check TV prompt if shown.")
+                setStatus("Force-pairing $displayName in hardware… Keep buds out of case or flashing.")
             } else {
                 pendingConnectAddress = null
-                setStatus("TV firmware blocked app-initiated pairing. Tap System Bluetooth Settings below.")
+                setStatus("TV firmware blocked direct pairing. Tap System Bluetooth Settings below.")
             }
             refreshDevicesAndRoutes()
         } else {
             connectAudioProfiles(device)
         }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun initiateHardwareBond(device: BluetoothDevice, preferBle: Boolean): Boolean {
+        if (runCatching { device.createBond() }.getOrDefault(false)) {
+            return true
+        }
+        // Hardware transport fallback reflection: BREDR <-> LE <-> AUTO for third-party clone chips
+        val transports = if (preferBle) {
+            listOf(BluetoothDevice.TRANSPORT_LE, BluetoothDevice.TRANSPORT_AUTO, BluetoothDevice.TRANSPORT_BREDR)
+        } else {
+            listOf(BluetoothDevice.TRANSPORT_BREDR, BluetoothDevice.TRANSPORT_AUTO, BluetoothDevice.TRANSPORT_LE)
+        }
+        for (transport in transports) {
+            val ok = runCatching {
+                val method = BluetoothDevice::class.java.getMethod(
+                    "createBond",
+                    Int::class.javaPrimitiveType
+                )
+                (method.invoke(device, transport) as? Boolean) ?: false
+            }.getOrDefault(false)
+            if (ok) return true
+        }
+        return false
     }
 
     @SuppressLint("MissingPermission")
@@ -313,8 +380,9 @@ class BluetoothAudioController(context: Context) {
         val device = runCatching { adapter.getRemoteDevice(address) }.getOrNull() ?: return
         val a2dpOk = invokeProfileMethod(a2dpProxy, "disconnect", device)
         val headsetOk = invokeProfileMethod(headsetProxy, "disconnect", device)
-        if (a2dpOk || headsetOk) {
-            setStatus("Disconnecting ${safeName(device) ?: "device"}…")
+        val leAudioOk = invokeProfileMethod(leAudioProxy, "disconnect", device)
+        if (a2dpOk || headsetOk || leAudioOk) {
+            setStatus("Disconnecting audio from ${safeName(device) ?: "device"} (voice remotes kept active)…")
         } else {
             setStatus("Use System Bluetooth Settings to disconnect this TV accessory.")
         }
@@ -325,6 +393,11 @@ class BluetoothAudioController(context: Context) {
     fun forgetDevice(address: String) {
         val adapter = bluetoothAdapter ?: return
         if (!hasConnectPermission()) return
+        val item = _uiState.value.pairedDevices.firstOrNull { it.address == address }
+        if (item?.isVoiceRemoteOrHid == true) {
+            setStatus("Protected: ${item.name} is your Bluetooth Voice Remote. Use System Settings to unpair.")
+            return
+        }
         val device = runCatching { adapter.getRemoteDevice(address) }.getOrNull() ?: return
         disconnectDevice(address)
         val removed = runCatching {
@@ -333,7 +406,7 @@ class BluetoothAudioController(context: Context) {
         }.getOrDefault(false)
         if (removed) {
             discoveredMap.remove(address)
-            setStatus("Forgot ${safeName(device) ?: "device"}. Put AirPods back in pairing mode to re-pair.")
+            setStatus("Forgot ${safeName(device) ?: "device"}. Put it back in pairing mode to re-pair.")
         } else {
             setStatus("Open System Bluetooth Settings to forget ${safeName(device) ?: "device"}.")
         }
@@ -355,6 +428,8 @@ class BluetoothAudioController(context: Context) {
             bonded.forEach { dev ->
                 val addr = safeAddress(dev) ?: return@forEach
                 val btClass = runCatching { dev.bluetoothClass }.getOrNull()
+                val uuids = runCatching { dev.uuids?.map { it.uuid.toString() }.orEmpty() }.getOrDefault(emptyList())
+                val devType = runCatching { dev.type }.getOrNull()
                 val item = BluetoothAudioClassifier.classifyDisplayItem(
                     address = addr,
                     rawName = safeName(dev),
@@ -364,7 +439,9 @@ class BluetoothAudioController(context: Context) {
                     rssi = null,
                     bondState = BtBondState.BONDED,
                     isConnectedAudio = connectedAddresses.contains(addr),
-                    source = BtDiscoverySource.BONDED
+                    source = BtDiscoverySource.BONDED,
+                    serviceUuids = uuids,
+                    deviceType = devType
                 )
                 pairedList.add(item)
                 discoveredMap.remove(addr)
@@ -375,7 +452,18 @@ class BluetoothAudioController(context: Context) {
             item.copy(isConnectedAudio = connectedAddresses.contains(item.address))
         }
 
-        val (routeLabel, activeProduct) = resolveActiveAudioRoute()
+        val connectedItems = (pairedList + nearbyList).filter { it.isConnectedAudio }
+        val connectedCount = connectedItems.size
+        val connectedNames = connectedItems.map { it.name }.distinct()
+        val (routeLabel, activeProduct) = resolveActiveAudioRoute(connectedNames)
+
+        val dualHint = when {
+            connectedCount >= 2 ->
+                "Dual Bluetooth Active ($connectedCount connected simultaneously)."
+            connectedCount == 1 && countBeforeConnectAttempt >= 1 ->
+                "This TV hardware only allows 1 Bluetooth audio sink at a time. Tap 'Send Sound to Phone' to stream TV audio to Phone + AirPods over Wi-Fi!"
+            else -> _uiState.value.dualAudioHint
+        }
 
         _uiState.value = _uiState.value.copy(
             isBluetoothSupported = supported,
@@ -383,6 +471,9 @@ class BluetoothAudioController(context: Context) {
             hasPermissions = permissionsOk,
             activeAudioRouteLabel = routeLabel,
             activeBluetoothProductName = activeProduct,
+            connectedAudioCount = connectedCount,
+            connectedDeviceNames = connectedNames,
+            dualAudioHint = dualHint,
             pairedDevices = BluetoothAudioClassifier.sortDevicesForAudioUi(pairedList),
             nearbyDevices = BluetoothAudioClassifier.sortDevicesForAudioUi(nearbyList)
         )
@@ -390,16 +481,33 @@ class BluetoothAudioController(context: Context) {
 
     @SuppressLint("MissingPermission")
     private fun connectAudioProfiles(device: BluetoothDevice) {
-        val name = safeName(device) ?: "Audio Device"
+        val name = safeName(device) ?: safeAddress(device) ?: "Audio Device"
+        // Allow policy/priority on hardware before connecting WITHOUT disconnecting other active headsets
+        setConnectionPolicyAllowed(a2dpProxy, device)
+        setConnectionPolicyAllowed(headsetProxy, device)
+        setConnectionPolicyAllowed(leAudioProxy, device)
+
         val a2dpOk = invokeProfileMethod(a2dpProxy, "connect", device)
         val headsetOk = invokeProfileMethod(headsetProxy, "connect", device)
-        if (a2dpOk || headsetOk) {
-            setStatus("Connecting audio to $name…")
-        } else {
-            setStatus("$name paired! If TV doesn't switch audio automatically, tap System Bluetooth Settings.")
+        val leAudioOk = invokeProfileMethod(leAudioProxy, "connect", device)
+
+        // Request active route when no other audio headset was already connected (preserving Dual BT attempts)
+        if (countBeforeConnectAttempt == 0) {
+            invokeProfileMethod(a2dpProxy, "setActiveDevice", device)
+            invokeProfileMethod(leAudioProxy, "setActiveDevice", device)
         }
+
+        if (a2dpOk || headsetOk || leAudioOk) {
+            val dualNote = if (countBeforeConnectAttempt >= 1) " (attempting Dual Bluetooth)" else ""
+            setStatus("Force-connecting audio profiles to $name$dualNote…")
+        } else {
+            setStatus("$name paired! Tap System Bluetooth Settings if TV doesn't route audio automatically.")
+        }
+
         scope.launch {
-            delay(1_200L)
+            delay(1_400L)
+            refreshDevicesAndRoutes()
+            delay(1_600L)
             refreshDevicesAndRoutes()
         }
     }
@@ -412,6 +520,8 @@ class BluetoothAudioController(context: Context) {
             runCatching { device.bondState }.getOrDefault(BluetoothDevice.BOND_NONE)
         )
         val btClass = runCatching { device.bluetoothClass }.getOrNull()
+        val uuids = runCatching { device.uuids?.map { it.uuid.toString() }.orEmpty() }.getOrDefault(emptyList())
+        val devType = runCatching { device.type }.getOrNull()
         val item = BluetoothAudioClassifier.classifyDisplayItem(
             address = addr,
             rawName = safeName(device),
@@ -421,7 +531,9 @@ class BluetoothAudioController(context: Context) {
             rssi = rssi,
             bondState = bondState,
             isConnectedAudio = resolveConnectedProfileAddresses().contains(addr),
-            source = BtDiscoverySource.CLASSIC
+            source = BtDiscoverySource.CLASSIC,
+            serviceUuids = uuids,
+            deviceType = devType
         )
         discoveredMap[addr] = mergeDevice(discoveredMap[addr], item)
         refreshDevicesAndRoutes()
@@ -436,6 +548,10 @@ class BluetoothAudioController(context: Context) {
         val devName = if (hasConnectPermission()) safeName(device) else null
         val bestName = devName ?: recordName
         val btClass = if (hasConnectPermission()) runCatching { device.bluetoothClass }.getOrNull() else null
+        val uuids = runCatching {
+            result.scanRecord?.serviceUuids?.map { it.uuid.toString() }.orEmpty()
+        }.getOrDefault(emptyList())
+        val devType = if (hasConnectPermission()) runCatching { device.type }.getOrNull() else BluetoothDevice.DEVICE_TYPE_LE
         val bondState = if (hasConnectPermission()) {
             BluetoothAudioClassifier.mapBondState(
                 runCatching { device.bondState }.getOrDefault(BluetoothDevice.BOND_NONE)
@@ -453,14 +569,13 @@ class BluetoothAudioController(context: Context) {
             rssi = result.rssi,
             bondState = bondState,
             isConnectedAudio = resolveConnectedProfileAddresses().contains(addr),
-            source = BtDiscoverySource.BLE
+            source = BtDiscoverySource.BLE,
+            serviceUuids = uuids,
+            deviceType = devType
         )
-        // Prioritize audio / AirPods beacons and named BLE devices to avoid cluttering with unnamed TV remotes
-        val existing = discoveredMap[addr]
-        if (existing != null || item.isAudioDevice || item.isLikelyAirPods || bestName != null) {
-            discoveredMap[addr] = mergeDevice(existing, item)
-            refreshDevicesAndRoutes()
-        }
+        // Record EVERY BLE device (including generic/Chinese clone AirPods & unnamed accessories)
+        discoveredMap[addr] = mergeDevice(discoveredMap[addr], item)
+        refreshDevicesAndRoutes()
     }
 
     private fun mergeDevice(
@@ -468,14 +583,20 @@ class BluetoothAudioController(context: Context) {
         incoming: BluetoothAudioDeviceItem
     ): BluetoothAudioDeviceItem {
         if (existing == null) return incoming
+        val existingHasRealName = !existing.name.startsWith("Bluetooth Device") &&
+            !existing.name.startsWith("BLE Device") &&
+            !existing.name.startsWith("Bluetooth Audio") &&
+            !existing.name.startsWith("Wireless Earbuds")
+        val incomingHasRealName = !incoming.name.startsWith("Bluetooth Device") &&
+            !incoming.name.startsWith("BLE Device") &&
+            !incoming.name.startsWith("Bluetooth Audio") &&
+            !incoming.name.startsWith("Wireless Earbuds")
         return incoming.copy(
-            name = if (!existing.name.startsWith("Bluetooth Device") && !existing.name.startsWith("Bluetooth Audio")) {
-                existing.name
-            } else {
-                incoming.name
-            },
+            name = if (incomingHasRealName) incoming.name else if (existingHasRealName) existing.name else incoming.name,
             isLikelyAirPods = existing.isLikelyAirPods || incoming.isLikelyAirPods,
             isAudioDevice = existing.isAudioDevice || incoming.isAudioDevice,
+            isDualMode = existing.isDualMode || incoming.isDualMode,
+            isVoiceRemoteOrHid = (existing.isVoiceRemoteOrHid || incoming.isVoiceRemoteOrHid) && !(existing.isAudioDevice || incoming.isAudioDevice),
             rssi = incoming.rssi ?: existing.rssi
         )
     }
@@ -494,26 +615,61 @@ class BluetoothAudioController(context: Context) {
                 safeAddress(dev)?.let(connected::add)
             }
         }
+        runCatching {
+            leAudioProxy?.connectedDevices?.forEach { dev ->
+                safeAddress(dev)?.let(connected::add)
+            }
+        }
         return connected
     }
 
-    private fun resolveActiveAudioRoute(): Pair<String, String?> {
+    private fun resolveActiveAudioRoute(connectedNames: List<String>): Pair<String, String?> {
         val outputs = runCatching {
             audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS).orEmpty()
         }.getOrDefault(emptyArray())
 
-        val btOutput = outputs.firstOrNull { info ->
+        val btOutputs = outputs.filter { info ->
             val t = info.type
             t == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
                 t == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
                 (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                     (t == AudioDeviceInfo.TYPE_BLE_HEADSET || t == AudioDeviceInfo.TYPE_BLE_SPEAKER))
         }
-        return if (btOutput != null) {
-            val product = btOutput.productName?.toString()?.trim()?.takeIf { it.isNotBlank() } ?: "Bluetooth Audio"
-            "Audio Output: $product (Bluetooth)" to product
-        } else {
-            "Audio Output: TV Speaker" to null
+        val namesFromAudio = btOutputs.mapNotNull {
+            it.productName?.toString()?.trim()?.takeIf { n -> n.isNotBlank() }
+        }.distinct()
+        val displayNames = if (connectedNames.isNotEmpty()) connectedNames else namesFromAudio
+        return when {
+            displayNames.size >= 2 -> {
+                "Dual Bluetooth Audio: ${displayNames.take(2).joinToString(" + ")}" to displayNames.joinToString(" + ")
+            }
+            btOutputs.isNotEmpty() || displayNames.isNotEmpty() -> {
+                val product = displayNames.firstOrNull() ?: "Bluetooth Audio"
+                "Audio Output: $product (Bluetooth)" to product
+            }
+            else -> "Audio Output: TV Speaker" to null
+        }
+    }
+
+    private fun setConnectionPolicyAllowed(proxy: Any?, device: BluetoothDevice) {
+        if (proxy == null) return
+        // CONNECTION_POLICY_ALLOWED = 100 (API 30+), PRIORITY_ON = 100 (legacy)
+        runCatching {
+            val policyMethod = proxy.javaClass.getMethod(
+                "setConnectionPolicy",
+                BluetoothDevice::class.java,
+                Int::class.javaPrimitiveType
+            )
+            policyMethod.invoke(proxy, device, 100)
+        }.onFailure {
+            runCatching {
+                val prioMethod = proxy.javaClass.getMethod(
+                    "setPriority",
+                    BluetoothDevice::class.java,
+                    Int::class.javaPrimitiveType
+                )
+                prioMethod.invoke(proxy, device, 100)
+            }
         }
     }
 
@@ -565,5 +721,11 @@ class BluetoothAudioController(context: Context) {
 
     private fun setStatus(msg: String) {
         _uiState.value = _uiState.value.copy(statusMessage = msg)
+    }
+
+    companion object {
+        private const val PAIRING_VARIANT_CONSENT = 3
+        private const val ACTION_LE_AUDIO_CONNECTION_STATE_CHANGED =
+            "android.bluetooth.action.LE_AUDIO_CONNECTION_STATE_CHANGED"
     }
 }
