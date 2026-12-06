@@ -51,6 +51,7 @@ class LiveRefreshWorker(
 
             footballRepo.refreshFixturesForDate(MatchDateFilter.TODAY, forceRefresh = false)
             footballRepo.refreshLiveFixtures(forceRefresh = false)
+            footballRepo.retryMissingHighlightsForRecentFinished(maxMatches = 6)
             iptvRepo.syncImportedPriorityChannels(validateStreams = false)
             iptvRepo.syncExtendedLiveChannels(validateStreams = false)
             if (supabaseClient.isConfigured()) {

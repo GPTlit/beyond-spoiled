@@ -276,7 +276,11 @@ data class MatchHighlightClip(
     val thumbnailUrl: String? = null,
     val minute: String? = null,
     val isEmbedOnly: Boolean = false,
-    val headers: Map<String, String> = emptyMap()
+    val headers: Map<String, String> = emptyMap(),
+    val durationLabel: String? = null,
+    val descriptionSummary: String? = null,
+    val publishedAtMs: Long? = null,
+    val youtubeVideoId: String? = null
 )
 
 data class MatchLiveStreamSource(

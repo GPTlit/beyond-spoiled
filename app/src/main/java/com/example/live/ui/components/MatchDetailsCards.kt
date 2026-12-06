@@ -904,7 +904,7 @@ fun MatchHighlightsCard(
     if (highlights.isEmpty()) return
 
     ScoreSectionCard(
-        title = "Highlights & Goal Replays",
+        title = "Match Highlights",
         modifier = modifier.testTag("match_highlights_card")
     ) {
         LazyRow(
@@ -915,7 +915,7 @@ fun MatchHighlightsCard(
             items(highlights, key = { it.id }) { clip ->
                 Column(
                     modifier = Modifier
-                        .width(206.dp)
+                        .width(226.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(ScoreCenterColors.CardHeaderBg)
                         .border(1.dp, ScoreCenterColors.Divider, RoundedCornerShape(12.dp))
@@ -926,7 +926,7 @@ fun MatchHighlightsCard(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(112.dp)
+                            .height(120.dp)
                             .background(Color(0xFF10131C)),
                         contentAlignment = Alignment.Center
                     ) {
@@ -941,20 +941,20 @@ fun MatchHighlightsCard(
                         Box(
                             modifier = Modifier
                                 .matchParentSize()
-                                .background(Color.Black.copy(alpha = 0.28f))
+                                .background(Color.Black.copy(alpha = 0.26f))
                         )
                         Box(
                             modifier = Modifier
-                                .size(42.dp)
+                                .size(44.dp)
                                 .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.92f)),
+                                .background(Color.White.copy(alpha = 0.94f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.PlayArrow,
-                                contentDescription = "Play ${clip.title}",
+                                contentDescription = "Watch ${clip.title}",
                                 tint = Color.Black,
-                                modifier = Modifier.size(24.dp)
+                                modifier = Modifier.size(26.dp)
                             )
                         }
                         if (!clip.minute.isNullOrBlank()) {
@@ -964,7 +964,7 @@ fun MatchHighlightsCard(
                                     .padding(8.dp)
                                     .clip(RoundedCornerShape(6.dp))
                                     .background(ScoreCenterColors.AccentBlue)
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    .padding(horizontal = 7.dp, vertical = 2.dp)
                             ) {
                                 Text(
                                     text = clip.minute,
@@ -974,16 +974,65 @@ fun MatchHighlightsCard(
                                 )
                             }
                         }
+                        if (!clip.durationLabel.isNullOrBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(8.dp)
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(Color.Black.copy(alpha = 0.82f))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    .testTag("highlight_duration_${clip.id}")
+                            ) {
+                                Text(
+                                    text = clip.durationLabel,
+                                    color = Color.White,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum")
+                                )
+                            }
+                        }
                     }
-                    Text(
-                        text = clip.title,
-                        color = ScoreCenterColors.TextWhite,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp)
-                    )
+                    Column(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Text(
+                            text = clip.title,
+                            color = ScoreCenterColors.TextWhite,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (!clip.descriptionSummary.isNullOrBlank()) {
+                            Text(
+                                text = clip.descriptionSummary,
+                                color = ScoreCenterColors.TextMuted,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                tint = ScoreCenterColors.AccentBlue,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Watch Highlights",
+                                color = ScoreCenterColors.AccentBlue,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
                 }
             }
         }

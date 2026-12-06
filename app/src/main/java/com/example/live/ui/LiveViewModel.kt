@@ -169,6 +169,13 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
     private val _selectedScheduleDateKey = MutableStateFlow<String?>(null)
     val selectedScheduleDateKey: StateFlow<String?> = _selectedScheduleDateKey.asStateFlow()
 
+    private val _loadedHistoryDaysBack = MutableStateFlow(3)
+    private val _isLoadingOlderFixtures = MutableStateFlow(false)
+    val isLoadingOlderFixtures: StateFlow<Boolean> = _isLoadingOlderFixtures.asStateFlow()
+
+    private val _hasMoreOlderFixtures = MutableStateFlow(true)
+    val hasMoreOlderFixtures: StateFlow<Boolean> = _hasMoreOlderFixtures.asStateFlow()
+
     private val _selectedMatchId = MutableStateFlow<String?>(null)
     val selectedMatchId: StateFlow<String?> = _selectedMatchId.asStateFlow()
 
@@ -499,6 +506,19 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private val rawContinuousHistoryFixtures: StateFlow<List<FootballMatch>> = _loadedHistoryDaysBack
+        .flatMapLatest { daysBack ->
+            val startKey = footballRepository.continuousHistoryStartDateKey(daysBack)
+            val todayKey = footballRepository.dateKeyFor(MatchDateFilter.TODAY)
+            footballRepository.observeFixturesInRange(startKey, todayKey)
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+
     private val broadcastContextFlow = combine(
         allChannels,
         mappings,
@@ -675,27 +695,14 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
     private val continuousRawMatches: kotlinx.coroutines.flow.Flow<List<FootballMatch>> = combine(
         rawLiveFixtures,
         rawDateFixtures,
-        rawTwoMonthFixtures,
+        rawContinuousHistoryFixtures,
         favoriteCompetitions
-    ) { liveList, dateList, upcomingList, favorites ->
+    ) { liveList, dateList, historyList, favorites ->
         val todayKey = footballRepository.dateKeyFor(MatchDateFilter.TODAY)
-        val merged = (liveList + dateList + upcomingList)
-            .distinctBy { it.id }
-            .filter { match -> match.dateKey >= todayKey || match.isLive }
-        merged.sortedWith(
-            compareBy<FootballMatch> { it.dateKey }
-                .thenBy {
-                    when (it.status) {
-                        MatchStatus.LIVE -> 0
-                        MatchStatus.UPCOMING -> 1
-                        MatchStatus.FINISHED -> 2
-                        MatchStatus.POSTPONED -> 3
-                    }
-                }
-                .thenByDescending { favorites.contains(it.competitionCategory) }
-                .thenByDescending { it.involvesSaudiClub }
-                .thenBy { it.competitionCategory.priorityRank }
-                .thenBy { it.kickoffEpochSeconds }
+        sortContinuousFixtures(
+            matches = (liveList + dateList + historyList).distinctBy { it.id },
+            todayKey = todayKey,
+            favorites = favorites
         )
     }.flowOn(Dispatchers.Default)
 
@@ -725,11 +732,13 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
         _selectedMatchId,
         allDateMatchesWithChannels,
         liveMatchesWithChannels,
-        twoMonthFixturesWithChannels
-    ) { matchId, dateMatches, liveMatches, upcomingMatches ->
+        twoMonthFixturesWithChannels,
+        continuousFixtures
+    ) { matchId, dateMatches, liveMatches, upcomingMatches, continuousList ->
         if (matchId == null) null
         else liveMatches.firstOrNull { it.match.id == matchId }
             ?: dateMatches.firstOrNull { it.match.id == matchId }
+            ?: continuousList.firstOrNull { it.match.id == matchId }
             ?: upcomingMatches.firstOrNull { it.match.id == matchId }
     }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
@@ -753,6 +762,14 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
             footballRepository.refreshLiveFixtures(forceRefresh = false)
             runCatching { com.example.widget.BeyondAppWidgetProvider.requestUpdate(getApplication()) }
             delay(startupCfg.staggerStartupDelayMs)
+            val (daysLoaded, hasMore) = footballRepository.loadPreviousFixtureDays(
+                currentDaysBack = 0,
+                batchDays = 3
+            )
+            if (daysLoaded > _loadedHistoryDaysBack.value) {
+                _loadedHistoryDaysBack.value = daysLoaded
+            }
+            _hasMoreOlderFixtures.value = hasMore
             footballRepository.refreshUpcomingTwoMonths(forceRefresh = false)
         }
         launchSafely {
@@ -896,8 +913,39 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
         launchSafely {
             footballRepository.refreshFixturesForDate(MatchDateFilter.TODAY, forceRefresh = false)
             footballRepository.refreshLiveFixtures(forceRefresh = false)
+            val (daysLoaded, hasMore) = footballRepository.loadPreviousFixtureDays(
+                currentDaysBack = 0,
+                batchDays = 3
+            )
+            if (daysLoaded > _loadedHistoryDaysBack.value) {
+                _loadedHistoryDaysBack.value = daysLoaded
+            }
+            if (!_hasMoreOlderFixtures.value && hasMore) {
+                _hasMoreOlderFixtures.value = true
+            }
             footballRepository.refreshUpcomingTwoMonths(forceRefresh = false)
             runCatching { com.example.widget.BeyondAppWidgetProvider.requestUpdate(getApplication()) }
+        }
+    }
+
+    fun loadOlderFixtures() {
+        if (_isLoadingOlderFixtures.value || !_hasMoreOlderFixtures.value) return
+        viewModelScope.launch(safeCoroutineHandler) {
+            _isLoadingOlderFixtures.value = true
+            try {
+                val (nextDaysBack, hasMore) = footballRepository.loadPreviousFixtureDays(
+                    currentDaysBack = _loadedHistoryDaysBack.value,
+                    batchDays = 3
+                )
+                _loadedHistoryDaysBack.value = nextDaysBack
+                _hasMoreOlderFixtures.value = hasMore
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Keep existing cached days untouched on transient error
+            } finally {
+                _isLoadingOlderFixtures.value = false
+            }
         }
     }
 
@@ -1033,9 +1081,11 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
         _matchDetailError.value = null
         val match = liveMatchesWithChannels.value.firstOrNull { it.match.id == matchId }?.match
             ?: allDateMatchesWithChannels.value.firstOrNull { it.match.id == matchId }?.match
+            ?: continuousFixtures.value.firstOrNull { it.match.id == matchId }?.match
             ?: twoMonthFixturesWithChannels.value.firstOrNull { it.match.id == matchId }?.match
             ?: rawLiveFixtures.value.firstOrNull { it.id == matchId }
             ?: rawDateFixtures.value.firstOrNull { it.id == matchId }
+            ?: rawContinuousHistoryFixtures.value.firstOrNull { it.id == matchId }
             ?: rawTwoMonthFixtures.value.firstOrNull { it.id == matchId }
         if (match != null) {
             loadMatchDetails(match)
@@ -1846,4 +1896,56 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 }
+
+internal fun sortContinuousFixtures(
+    matches: List<FootballMatch>,
+    todayKey: String,
+    favorites: Set<CompetitionCategory>
+): List<FootballMatch> {
+    return matches
+        .asSequence()
+        .filter { match -> match.dateKey <= todayKey || match.isLive }
+        .sortedWith { a, b ->
+            val aTodayOrLive = a.dateKey >= todayKey || a.isLive
+            val bTodayOrLive = b.dateKey >= todayKey || b.isLive
+            if (aTodayOrLive != bTodayOrLive) {
+                return@sortedWith if (aTodayOrLive) -1 else 1
+            }
+            if (!aTodayOrLive) {
+                // Historical section: most recent matchdays first (Yesterday -> 2 Days Ago -> older)
+                val dateCmp = b.dateKey.compareTo(a.dateKey)
+                if (dateCmp != 0) return@sortedWith dateCmp
+            } else {
+                // Today section: Live -> Upcoming -> Finished -> Postponed
+                val aStatusRank = when (a.status) {
+                    MatchStatus.LIVE -> 0
+                    MatchStatus.UPCOMING -> 1
+                    MatchStatus.FINISHED -> 2
+                    MatchStatus.POSTPONED -> 3
+                }
+                val bStatusRank = when (b.status) {
+                    MatchStatus.LIVE -> 0
+                    MatchStatus.UPCOMING -> 1
+                    MatchStatus.FINISHED -> 2
+                    MatchStatus.POSTPONED -> 3
+                }
+                val statusCmp = aStatusRank.compareTo(bStatusRank)
+                if (statusCmp != 0) return@sortedWith statusCmp
+            }
+
+            val favCmp = favorites.contains(b.competitionCategory)
+                .compareTo(favorites.contains(a.competitionCategory))
+            if (favCmp != 0) return@sortedWith favCmp
+
+            val saudiCmp = b.involvesSaudiClub.compareTo(a.involvesSaudiClub)
+            if (saudiCmp != 0) return@sortedWith saudiCmp
+
+            val compCmp = a.competitionCategory.priorityRank.compareTo(b.competitionCategory.priorityRank)
+            if (compCmp != 0) return@sortedWith compCmp
+
+            a.kickoffEpochSeconds.compareTo(b.kickoffEpochSeconds)
+        }
+        .toList()
+}
+
 

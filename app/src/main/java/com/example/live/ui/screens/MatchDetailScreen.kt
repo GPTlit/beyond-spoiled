@@ -3,7 +3,9 @@ package com.example.live.ui.screens
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.view.ViewGroup
+import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -71,6 +73,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.live.data.api.ArabicSportsCatalog
+import com.example.live.data.api.YouTubeHighlightsProvider
 import com.example.live.data.models.FootballMatch
 import com.example.live.data.models.LiveChannel
 import com.example.live.data.models.MatchDetailBundle
@@ -139,6 +142,8 @@ fun MatchDetailScreen(
     onClubClick: (teamId: Int, teamName: String, teamLogoUrl: String?, com.example.live.data.models.CompetitionCategory) -> Unit = { _, _, _, _ -> },
     onCompetitionClick: (com.example.live.data.models.CompetitionCategory) -> Unit = {},
     onSearchChannels: (suspend (String) -> List<LiveChannel>)? = null,
+    isFollowingMatch: Boolean? = null,
+    onToggleFollowMatch: ((FootballMatch) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -281,21 +286,26 @@ fun MatchDetailScreen(
                     }
                 }
 
+                val alertsActive = isFollowingMatch ?: reminderEnabled
                 IconButton(
                     onClick = {
-                        reminderEnabled = !reminderEnabled
-                        Toast.makeText(
-                            context,
-                            if (reminderEnabled) "Match alerts enabled" else "Match alerts turned off",
-                            Toast.LENGTH_SHORT
-                        ).show()
+                        if (onToggleFollowMatch != null) {
+                            onToggleFollowMatch(match)
+                        } else {
+                            reminderEnabled = !reminderEnabled
+                            Toast.makeText(
+                                context,
+                                if (reminderEnabled) "Match alerts enabled" else "Match alerts turned off",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
                     },
-                    modifier = Modifier.minimumInteractiveComponentSize()
+                    modifier = Modifier.minimumInteractiveComponentSize().testTag("match_detail_alert_button")
                 ) {
                     Icon(
-                        imageVector = if (reminderEnabled) Icons.Rounded.NotificationsActive else Icons.Outlined.Notifications,
+                        imageVector = if (alertsActive) Icons.Rounded.NotificationsActive else Icons.Outlined.Notifications,
                         contentDescription = "Match Alerts",
-                        tint = if (reminderEnabled) ScoreCenterColors.AccentBlue else ScoreCenterColors.TextWhite,
+                        tint = if (alertsActive) ScoreCenterColors.AccentBlue else ScoreCenterColors.TextWhite,
                         modifier = Modifier.size(21.dp)
                     )
                 }
@@ -1450,6 +1460,20 @@ private fun HighlightEmbedPlayerDialog(
     clip: MatchHighlightClip,
     onDismiss: () -> Unit
 ) {
+    val youtubeVideoId = remember(clip.id, clip.videoUrl, clip.youtubeVideoId) {
+        clip.youtubeVideoId?.takeIf { it.isNotBlank() }
+            ?: YouTubeHighlightsProvider.extractYouTubeVideoId(clip.videoUrl)
+    }
+    val hasPlayableEmbed = youtubeVideoId != null ||
+        clip.videoUrl.trim().startsWith("http", ignoreCase = true)
+    var isPlayerLoading by remember(clip.id) { mutableStateOf(hasPlayableEmbed) }
+    var embedErrorText by remember(clip.id) {
+        mutableStateOf(
+            if (hasPlayableEmbed) null
+            else "Unable to load this highlight clip right now."
+        )
+    }
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -1470,7 +1494,9 @@ private fun HighlightEmbedPlayerDialog(
             ) {
                 IconButton(
                     onClick = onDismiss,
-                    modifier = Modifier.minimumInteractiveComponentSize()
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("highlight_embed_close_button")
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
@@ -1479,50 +1505,211 @@ private fun HighlightEmbedPlayerDialog(
                     )
                 }
                 Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = clip.title,
-                    color = Color.White,
-                    fontSize = 14.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            AndroidView(
-                factory = { ctx ->
-                    WebView(ctx).apply {
-                        layoutParams = ViewGroup.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = clip.title,
+                        color = Color.White,
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!clip.durationLabel.isNullOrBlank()) {
+                        Text(
+                            text = clip.durationLabel,
+                            color = ScoreCenterColors.TextMuted,
+                            fontSize = 11.sp,
+                            maxLines = 1
                         )
-                        setBackgroundColor(android.graphics.Color.BLACK)
-                        settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = true
-                        settings.mediaPlaybackRequiresUserGesture = false
-                        settings.loadWithOverviewMode = true
-                        settings.useWideViewPort = true
-                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                        webChromeClient = WebChromeClient()
-                        webViewClient = object : WebViewClient() {
-                            override fun shouldOverrideUrlLoading(
-                                view: WebView?,
-                                request: WebResourceRequest?
-                            ): Boolean {
-                                val nextUrl = request?.url?.toString().orEmpty()
-                                return !nextUrl.startsWith("http://", ignoreCase = true) &&
-                                    !nextUrl.startsWith("https://", ignoreCase = true)
-                            }
-                        }
-                        loadUrl(clip.videoUrl)
                     }
-                },
+                }
+            }
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-            )
+                    .background(Color.Black),
+                contentAlignment = Alignment.Center
+            ) {
+                if (embedErrorText != null) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(ScoreCenterColors.CardBg)
+                            .padding(20.dp)
+                            .testTag("highlight_embed_unavailable"),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Highlight Clip Unavailable",
+                            color = ScoreCenterColors.TextWhite,
+                            fontSize = 15.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = embedErrorText.orEmpty(),
+                            color = ScoreCenterColors.TextMuted,
+                            fontSize = 13.sp,
+                            textAlign = TextAlign.Center
+                        )
+                        Button(
+                            onClick = onDismiss,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color.White,
+                                contentColor = Color.Black
+                            )
+                        ) {
+                            Text("Close", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                } else {
+                    AndroidView(
+                        factory = { ctx ->
+                            WebView(ctx).apply {
+                                layoutParams = ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                                setBackgroundColor(android.graphics.Color.BLACK)
+                                settings.javaScriptEnabled = true
+                                settings.domStorageEnabled = true
+                                settings.mediaPlaybackRequiresUserGesture = false
+                                settings.loadWithOverviewMode = true
+                                settings.useWideViewPort = true
+                                settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                                webChromeClient = WebChromeClient()
+
+                                val jsBridge = object {
+                                    @JavascriptInterface
+                                    fun onPlayerReady() {
+                                        post { isPlayerLoading = false }
+                                    }
+
+                                    @JavascriptInterface
+                                    fun onPlayerError(code: Int) {
+                                        post {
+                                            isPlayerLoading = false
+                                            embedErrorText = when (code) {
+                                                100 -> "This highlight video has been removed or made private."
+                                                101, 150 -> "Embedded playback is restricted in this region or disabled for this video."
+                                                else -> "Unable to play this highlight clip inside the player right now."
+                                            }
+                                        }
+                                    }
+                                }
+                                addJavascriptInterface(jsBridge, "BeyondYtBridge")
+
+                                webViewClient = object : WebViewClient() {
+                                    override fun onPageFinished(view: WebView?, url: String?) {
+                                        if (youtubeVideoId == null) {
+                                            isPlayerLoading = false
+                                        }
+                                    }
+
+                                    override fun onReceivedError(
+                                        view: WebView?,
+                                        request: WebResourceRequest?,
+                                        error: WebResourceError?
+                                    ) {
+                                        if (request?.isForMainFrame == true) {
+                                            isPlayerLoading = false
+                                            embedErrorText = "Connection failed while loading highlight video."
+                                        }
+                                    }
+
+                                    override fun shouldOverrideUrlLoading(
+                                        view: WebView?,
+                                        request: WebResourceRequest?
+                                    ): Boolean {
+                                        val nextUrl = request?.url?.toString().orEmpty()
+                                        // Stay inside embedded player; never launch external browser or app
+                                        return !nextUrl.contains("/embed/", ignoreCase = true)
+                                    }
+                                }
+
+                                if (youtubeVideoId != null) {
+                                    loadDataWithBaseURL(
+                                        "https://www.youtube.com",
+                                        buildYouTubeIFrameHtml(youtubeVideoId),
+                                        "text/html",
+                                        "utf-8",
+                                        null
+                                    )
+                                } else {
+                                    loadUrl(clip.videoUrl)
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    if (isPlayerLoading) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = 0.6f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            BeyondWaveLoader(
+                                subtitle = "Loading highlight video...",
+                                tint = Color.White,
+                                subtitleColor = ScoreCenterColors.TextMuted
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
+}
+
+private fun buildYouTubeIFrameHtml(videoId: String): String {
+    val safeId = videoId.replace(Regex("[^A-Za-z0-9_-]"), "")
+    return """
+        <!DOCTYPE html>
+        <html>
+        <head>
+          <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+          <style>
+            html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+            #player { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
+          </style>
+        </head>
+        <body>
+          <div id="player"></div>
+          <script src="https://www.youtube.com/iframe_api"></script>
+          <script>
+            var player;
+            function onYouTubeIframeAPIReady() {
+              player = new YT.Player('player', {
+                videoId: '$safeId',
+                width: '100%',
+                height: '100%',
+                playerVars: {
+                  autoplay: 1,
+                  controls: 1,
+                  fs: 1,
+                  playsinline: 1,
+                  rel: 0
+                },
+                events: {
+                  onReady: function() {
+                    if (window.BeyondYtBridge) { window.BeyondYtBridge.onPlayerReady(); }
+                  },
+                  onError: function(e) {
+                    if (window.BeyondYtBridge) { window.BeyondYtBridge.onPlayerError(e ? e.data : -1); }
+                  }
+                }
+              });
+            }
+          </script>
+        </body>
+        </html>
+    """.trimIndent()
 }
 
 @Composable

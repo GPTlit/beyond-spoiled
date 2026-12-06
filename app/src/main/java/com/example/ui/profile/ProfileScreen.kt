@@ -54,10 +54,15 @@ import androidx.compose.material.icons.filled.PersonSearch
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SettingsRemote
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material.icons.filled.Widgets
+import androidx.compose.material.icons.rounded.CardGiftcard
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -161,7 +166,11 @@ fun ProfileScreen(
     onOpenTvRemote: (() -> Unit)? = null,
     onOpenPairPhoneQr: (() -> Unit)? = null,
     onOpenSignInQr: (() -> Unit)? = null,
-    onOpenBluetoothAudio: (() -> Unit)? = null
+    onOpenBluetoothAudio: (() -> Unit)? = null,
+    businessState: com.example.beyond.business.BeyondBootstrapState = com.example.beyond.business.BeyondBootstrapState(),
+    onOpenSubscription: ((initialTab: Int) -> Unit)? = null,
+    onOpenNotificationSettings: (() -> Unit)? = null,
+    onOpenAdminPanel: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val strings = LocalAppStrings.current
@@ -408,6 +417,112 @@ fun ProfileScreen(
                                     fontSize = 14.sp
                                 )
                             }
+                        }
+                    }
+                }
+            }
+
+            // 1a. Beyond Premium, Bankily, Codes, Referrals & Notifications + Server-Verified Admin Control Centre
+            if (onOpenSubscription != null || onOpenNotificationSettings != null || (businessState.adminAccess.isAdmin && onOpenAdminPanel != null)) {
+                item(key = "profile_business_and_membership") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(colorScheme.surfaceVariant)
+                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                            .testTag("profile_membership_card"),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val isPrem = businessState.entitlements.effectiveIsPremium()
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Rounded.WorkspacePremium,
+                                    contentDescription = null,
+                                    tint = if (isPrem) Color(0xFF4ADE80) else colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = if (isPrem) "BEYOND PREMIUM ACTIVE" else "BEYOND MEMBERSHIP",
+                                    color = if (isPrem) Color(0xFF4ADE80) else colorScheme.onSurfaceVariant,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.8.sp
+                                )
+                            }
+                            if (isPrem) {
+                                Text(
+                                    text = "${businessState.entitlements.daysRemaining}d left",
+                                    color = Color(0xFF4ADE80),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+
+                        if (onOpenSubscription != null) {
+                            ProfileActionRow(
+                                icon = Icons.Rounded.WorkspacePremium,
+                                title = if (isPrem) "Manage Subscription & Billing" else "Upgrade to Beyond Premium",
+                                subtitle = if (isPrem) {
+                                    "Plan: ${businessState.entitlements.activePlanKey ?: "Premium"} · Bankily & Card billing"
+                                } else {
+                                    "Unlock offline downloads, batch episodes & 4K streams (Bankily / Card)"
+                                },
+                                onClick = { onOpenSubscription(0) },
+                                modifier = Modifier.testTag("profile_subscription_button")
+                            )
+                            ProfileActionRow(
+                                icon = Icons.Rounded.Key,
+                                title = "Redeem Single-Use Code",
+                                subtitle = "Activate Premium using a promo or Bankily code",
+                                onClick = { onOpenSubscription(1) },
+                                modifier = Modifier.testTag("profile_redeem_code_button")
+                            )
+                            if (businessState.globalConfig.referralsEnabled) {
+                                ProfileActionRow(
+                                    icon = Icons.Rounded.CardGiftcard,
+                                    title = "Referrals & Free Months",
+                                    subtitle = if (businessState.myReferralCode.isNotBlank()) {
+                                        "Your code: ${businessState.myReferralCode} · Track invites & rewards"
+                                    } else {
+                                        "Invite friends to unlock bonus months & discounts"
+                                    },
+                                    onClick = { onOpenSubscription(2) },
+                                    modifier = Modifier.testTag("profile_referrals_button")
+                                )
+                            }
+                        }
+
+                        if (onOpenNotificationSettings != null) {
+                            ProfileActionRow(
+                                icon = Icons.Rounded.NotificationsActive,
+                                title = "Notifications & Match Alerts",
+                                subtitle = if (businessState.notificationPreferences.pushEnabled) {
+                                    "Push active · Reminders ${businessState.notificationPreferences.reminderMinutesBefore}m before kickoff"
+                                } else {
+                                    "Push paused · Tap to configure alerts"
+                                },
+                                onClick = onOpenNotificationSettings,
+                                modifier = Modifier.testTag("profile_notifications_button")
+                            )
+                        }
+
+                        if (businessState.adminAccess.isAdmin && onOpenAdminPanel != null) {
+                            HorizontalDivider(color = colorScheme.outlineVariant)
+                            ProfileActionRow(
+                                icon = Icons.Default.Security,
+                                title = "Beyond Control Centre (${businessState.adminAccess.roleName})",
+                                subtitle = "Manage users, Bankily proofs, plans, referrals, codes, push campaigns & config",
+                                onClick = onOpenAdminPanel,
+                                modifier = Modifier.testTag("profile_admin_panel_button")
+                            )
                         }
                     }
                 }

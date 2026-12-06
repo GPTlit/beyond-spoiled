@@ -40,6 +40,7 @@ class MainActivity : ComponentActivity() {
     private var requestedRouteState by mutableStateOf<String?>(null)
     private var requestedRouteNonce by mutableIntStateOf(0)
     private var widgetMovieRequestState by mutableStateOf<WidgetMovieLaunchRequest?>(null)
+    private var notificationDeepLinkState by mutableStateOf<com.example.beyond.notifications.BeyondNotificationDeepLink?>(null)
     private var voiceSearchTriggerNonce by mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -82,6 +83,7 @@ class MainActivity : ComponentActivity() {
                 mutableStateOf(
                     requestedRouteState == null &&
                         widgetMovieRequestState == null &&
+                        notificationDeepLinkState == null &&
                         !Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
                 )
             }
@@ -104,6 +106,7 @@ class MainActivity : ComponentActivity() {
                             requestedRoute = requestedRouteState,
                             requestedRouteNonce = requestedRouteNonce,
                             widgetMovieLaunchRequest = widgetMovieRequestState,
+                            notificationDeepLink = notificationDeepLinkState,
                             voiceSearchTriggerNonce = voiceSearchTriggerNonce
                         )
                     }
@@ -144,6 +147,16 @@ class MainActivity : ComponentActivity() {
                 posterUrl = intent.getStringExtra(BeyondMovieWidgetProvider.EXTRA_WATCH_MOVIE_POSTER),
                 year = intent.getStringExtra(BeyondMovieWidgetProvider.EXTRA_WATCH_MOVIE_YEAR).orEmpty(),
                 overview = intent.getStringExtra(BeyondMovieWidgetProvider.EXTRA_WATCH_MOVIE_OVERVIEW).orEmpty(),
+                nonce = requestedRouteNonce
+            )
+        }
+        val notifType = intent?.getStringExtra(com.example.beyond.notifications.BeyondFirebaseMessagingService.EXTRA_NOTIF_TYPE)
+        if (!notifType.isNullOrBlank()) {
+            requestedRouteNonce += 1
+            notificationDeepLinkState = com.example.beyond.notifications.BeyondNotificationDeepLink(
+                type = notifType,
+                targetId = intent.getStringExtra(com.example.beyond.notifications.BeyondFirebaseMessagingService.EXTRA_NOTIF_TARGET_ID).orEmpty(),
+                category = intent.getStringExtra(com.example.beyond.notifications.BeyondFirebaseMessagingService.EXTRA_NOTIF_CATEGORY).orEmpty(),
                 nonce = requestedRouteNonce
             )
         }

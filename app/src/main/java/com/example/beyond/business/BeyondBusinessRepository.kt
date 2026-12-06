@@ -1,0 +1,1013 @@
+package com.example.beyond.business
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.Base64
+import com.example.BuildConfig
+import com.example.live.data.database.LiveCredentialVault
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.util.Locale
+import java.util.TimeZone
+
+class BeyondBusinessRepository(
+    private val context: Context,
+    private val client: SupabaseBusinessClient = SupabaseBusinessClient(LiveCredentialVault(context))
+) {
+    private val prefs = context.getSharedPreferences("beyond_business_snapshot", Context.MODE_PRIVATE)
+
+    private val _state = MutableStateFlow(BeyondBootstrapState())
+    val state: StateFlow<BeyondBootstrapState> = _state.asStateFlow()
+
+    val isBackendConfigured: Boolean
+        get() = client.isConfigured()
+
+    fun currentCountryCode(): String {
+        val saved = prefs.getString("user_country_code", null)?.takeIf { it.isNotBlank() }
+        if (saved != null) return saved.uppercase(Locale.US)
+        val localeCountry = Locale.getDefault().country.takeIf { it.length == 2 }
+        return localeCountry?.uppercase(Locale.US) ?: "MR"
+    }
+
+    fun setCountryOverride(countryCode: String) {
+        val clean = countryCode.trim().uppercase(Locale.US).ifBlank { "MR" }
+        prefs.edit().putString("user_country_code", clean).apply()
+        _state.value = _state.value.copy(userCountryCode = clean)
+    }
+
+    fun hasFeatureAccess(featureKey: String, defaultIfUnknown: Boolean = true): Boolean {
+        val current = _state.value
+        val secDisabled = current.globalConfig.sectionsConfig[featureKey] == false
+        if (secDisabled) return false
+        return current.entitlements.canUseFeature(featureKey, defaultIfUnknown = defaultIfUnknown)
+    }
+
+    fun clearSessionStateOnSignOut() {
+        _state.value = BeyondBootstrapState(
+            userCountryCode = currentCountryCode(),
+            plans = _state.value.plans,
+            regionalPricing = _state.value.regionalPricing,
+            globalConfig = _state.value.globalConfig,
+            versionPolicy = _state.value.versionPolicy
+        )
+    }
+
+    suspend fun refreshBootstrap(isSignedIn: Boolean): Result<BeyondBootstrapState> = withContext(Dispatchers.IO) {
+        if (!client.isConfigured()) {
+            return@withContext Result.success(_state.value.copy(userCountryCode = currentCountryCode()))
+        }
+        _state.value = _state.value.copy(isLoading = true, lastError = null)
+        val payload = JSONObject().apply {
+            put("countryCode", currentCountryCode())
+            put("timezone", TimeZone.getDefault().id)
+        }
+        val action = if (isSignedIn) "get_bootstrap" else "get_public_bootstrap"
+        val res = client.invokeClientApi(action, payload, requireUserToken = isSignedIn)
+        res.fold(
+            onSuccess = { json ->
+                val next = parseBootstrapResponse(json, isSignedIn)
+                _state.value = next
+                Result.success(next)
+            },
+            onFailure = { err ->
+                _state.value = _state.value.copy(isLoading = false, lastError = err.message)
+                Result.failure(err)
+            }
+        )
+    }
+
+    private fun parseBootstrapResponse(json: JSONObject, isSignedIn: Boolean): BeyondBootstrapState {
+        val plans = SupabaseBusinessClient.parsePlans(json.optJSONArray("plans"))
+            .ifEmpty { BeyondBootstrapState.defaultSeedPlans() }
+        val regPricing = SupabaseBusinessClient.parseRegionalPricing(json.optJSONArray("regionalPricing"))
+            .ifEmpty { BeyondBootstrapState.defaultSeedRegionalPricing() }
+        val globalCfg = SupabaseBusinessClient.parseGlobalConfig(json.optJSONObject("globalConfig"))
+        val versionPolicy = SupabaseBusinessClient.parseVersionPolicy(json.optJSONObject("versionPolicy"))
+
+        val announcementsArr = json.optJSONArray("announcements")
+        val announcements = buildList {
+            if (announcementsArr != null) {
+                for (i in 0 until announcementsArr.length()) {
+                    val o = announcementsArr.optJSONObject(i) ?: continue
+                    add(
+                        AppAnnouncement(
+                            id = o.optString("id"),
+                            title = o.optString("title"),
+                            body = o.optString("body"),
+                            ctaLabel = o.optString("cta_label").takeIf { it.isNotBlank() && it != "null" },
+                            ctaRoute = o.optString("cta_route").takeIf { it.isNotBlank() && it != "null" },
+                            targetTier = o.optString("target_tier", "ALL"),
+                            isActive = o.optBoolean("is_active", true),
+                            createdAt = o.optString("created_at")
+                        )
+                    )
+                }
+            }
+        }
+
+        val refRules = parseReferralConfigs(json.optJSONArray("referralConfig"))
+        val cardProviders = parseCardProviders(json.optJSONArray("cardProviders"))
+
+        if (!isSignedIn) {
+            return _state.value.copy(
+                isLoading = false,
+                isLoadedFromServer = true,
+                userId = null,
+                userEmail = null,
+                userCountryCode = currentCountryCode(),
+                adminAccess = AdminAccessState(),
+                entitlements = UserEntitlements(),
+                plans = plans,
+                regionalPricing = regPricing,
+                globalConfig = globalCfg,
+                versionPolicy = versionPolicy,
+                announcements = announcements,
+                referralConfigs = refRules,
+                cardProviders = cardProviders,
+                lastError = null
+            )
+        }
+
+        val userObj = json.optJSONObject("user")
+        val adminAccess = SupabaseBusinessClient.parseAdminAccess(json.optJSONObject("adminAccess"))
+        val entitlements = SupabaseBusinessClient.parseEntitlements(json.optJSONObject("entitlements"))
+        val notifPrefs = SupabaseBusinessClient.parseNotificationPreferences(json.optJSONObject("notificationPreferences"))
+        val follows = SupabaseBusinessClient.parseFollows(json.optJSONArray("follows"))
+
+        val paymentsArr = json.optJSONArray("myPayments")
+        val myPayments = buildList {
+            if (paymentsArr != null) {
+                for (i in 0 until paymentsArr.length()) {
+                    paymentsArr.optJSONObject(i)?.let { add(SupabaseBusinessClient.parseBankilyPayment(it)) }
+                }
+            }
+        }
+
+        val referrals = parseReferrals(json.optJSONArray("referrals"))
+        val rewards = parseReferralRewards(json.optJSONArray("referralRewards"))
+        val notifHist = parseNotifHistory(json.optJSONArray("notificationHistory"))
+
+        return BeyondBootstrapState(
+            isLoading = false,
+            isLoadedFromServer = true,
+            userId = userObj?.optString("user_id"),
+            userEmail = userObj?.optString("email"),
+            userCountryCode = currentCountryCode(),
+            accountStatus = userObj?.optString("account_status", "ACTIVE") ?: "ACTIVE",
+            suspensionReason = userObj?.optString("suspension_reason")?.takeIf { it.isNotBlank() && it != "null" },
+            myReferralCode = userObj?.optString("referral_code").orEmpty(),
+            referredByUserId = userObj?.optString("referred_by_user_id")?.takeIf { it.isNotBlank() && it != "null" },
+            adminAccess = adminAccess,
+            entitlements = entitlements,
+            plans = plans,
+            regionalPricing = regPricing,
+            globalConfig = globalCfg,
+            versionPolicy = versionPolicy,
+            announcements = announcements,
+            referralConfigs = refRules,
+            referrals = referrals,
+            referralRewards = rewards,
+            myPayments = myPayments,
+            notificationPreferences = notifPrefs,
+            follows = follows,
+            notificationHistory = notifHist,
+            cardProviders = cardProviders,
+            lastError = null
+        )
+    }
+
+    suspend fun registerDeviceToken(fcmToken: String): Result<Unit> {
+        if (fcmToken.isBlank() || !client.isConfigured()) return Result.success(Unit)
+        val payload = JSONObject().apply {
+            put("fcmToken", fcmToken)
+            put("appVersionCode", BuildConfig.VERSION_CODE)
+            put("timezone", TimeZone.getDefault().id)
+        }
+        return client.invokeClientApi("register_device_token", payload).map { }
+    }
+
+    suspend fun applyReferralCode(code: String): Result<String> {
+        val payload = JSONObject().apply { put("referralCode", code.trim().uppercase(Locale.US)) }
+        return client.invokeClientApi("apply_referral_code", payload).map { json ->
+            json.optString("message", "Referral code linked!")
+        }.onSuccess {
+            refreshBootstrap(isSignedIn = true)
+        }
+    }
+
+    suspend fun redeemCode(code: String): Result<String> {
+        val payload = JSONObject().apply { put("code", code.trim().uppercase(Locale.US)) }
+        return client.invokeClientApi("redeem_code", payload).map { json ->
+            val days = json.optJSONObject("redemption")?.optInt("duration_days", 30) ?: 30
+            "Premium activated for $days days!"
+        }.also {
+            refreshBootstrap(isSignedIn = true)
+        }
+    }
+
+    suspend fun encodeImageUriToBase64Jpeg(uri: Uri): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val stream = context.contentResolver.openInputStream(uri)
+                ?: throw IllegalStateException("Unable to read selected receipt image")
+            val original = stream.use { BitmapFactory.decodeStream(it) }
+                ?: throw IllegalStateException("Unsupported image format")
+            val maxDim = 1280
+            val scale = minOf(maxDim.toFloat() / original.width, maxDim.toFloat() / original.height, 1f)
+            val targetW = (original.width * scale).toInt().coerceAtLeast(1)
+            val targetH = (original.height * scale).toInt().coerceAtLeast(1)
+            val resized = if (scale < 1f) Bitmap.createScaledBitmap(original, targetW, targetH, true) else original
+            val out = ByteArrayOutputStream()
+            resized.compress(Bitmap.CompressFormat.JPEG, 82, out)
+            if (resized !== original) resized.recycle()
+            original.recycle()
+            val bytes = out.toByteArray()
+            if (bytes.size > 4_800_000) {
+                throw IllegalStateException("Receipt image is too large even after compression.")
+            }
+            "data:image/jpeg;base64," + Base64.encodeToString(bytes, Base64.NO_WRAP)
+        }
+    }
+
+    suspend fun submitBankilyPayment(
+        planKey: String,
+        paymentMethod: String = "bankily",
+        senderPhone: String,
+        transactionReference: String,
+        activationMode: String,
+        screenshotUri: Uri?,
+        clientReference: String,
+        preferredWhatsapp: String? = null
+    ): Result<BankilySubmitResult> {
+        val b64 = if (screenshotUri != null) {
+            encodeImageUriToBase64Jpeg(screenshotUri).getOrElse { return Result.failure(it) }
+        } else {
+            ""
+        }
+
+        val payload = JSONObject().apply {
+            put("planKey", planKey)
+            put("paymentMethod", paymentMethod.trim().lowercase(Locale.US))
+            put("countryCode", currentCountryCode())
+            put("senderPhone", senderPhone.trim())
+            put("transactionReference", transactionReference.trim())
+            put("activationMode", activationMode)
+            put("clientReference", clientReference)
+            if (!preferredWhatsapp.isNullOrBlank()) put("preferredWhatsapp", preferredWhatsapp.trim())
+            if (b64.isNotBlank()) put("screenshotBase64", b64)
+        }
+
+        return client.invokeClientApi("submit_bankily_payment", payload).map { json ->
+            val pObj = json.getJSONObject("payment")
+            BankilySubmitResult(
+                payment = SupabaseBusinessClient.parseBankilyPayment(pObj),
+                whatsappAutoSent = json.optBoolean("whatsappAutoSent", false),
+                whatsappShareText = json.optString("whatsappShareText"),
+                whatsappTargetNumber = json.optString("whatsappTargetNumber", "+22226749039")
+            )
+        }.also {
+            refreshBootstrap(isSignedIn = true)
+        }
+    }
+
+    suspend fun initiateCardCheckout(planKey: String, providerKey: String = "stripe"): Result<String> {
+        val payload = JSONObject().apply {
+            put("planKey", planKey)
+            put("providerKey", providerKey)
+        }
+        val remote = client.invokeClientApi("initiate_card_checkout", payload).map { json ->
+            json.optString("checkoutUrl")
+        }
+        if (remote.isSuccess && !remote.getOrNull().isNullOrBlank()) {
+            return remote
+        }
+        val directLink = _state.value.globalConfig.cardPaymentLink.trim()
+        if (_state.value.globalConfig.cardPaymentsEnabled && directLink.isNotBlank()) {
+            val uid = _state.value.userId.orEmpty()
+            val email = _state.value.userEmail.orEmpty()
+            val url = directLink
+                .replace("{plan_key}", Uri.encode(planKey))
+                .replace("{plan}", Uri.encode(planKey))
+                .replace("{user_id}", Uri.encode(uid))
+                .replace("{email}", Uri.encode(email))
+            return Result.success(url)
+        }
+        return remote
+    }
+
+    suspend fun updateNotificationPreferences(prefsModel: NotificationPreferences): Result<NotificationPreferences> {
+        val pObj = JSONObject().apply {
+            put("push_enabled", prefsModel.pushEnabled)
+            put("new_movies", prefsModel.newMovies)
+            put("new_tv_shows", prefsModel.newTvShows)
+            put("personalized_recs", prefsModel.personalizedRecs)
+            put("match_reminders", prefsModel.matchReminders)
+            put("reminder_minutes_before", prefsModel.reminderMinutesBefore)
+            put("morning_schedule", prefsModel.morningSchedule)
+            put("morning_hour_local", prefsModel.morningHourLocal)
+            put("lineup_alerts", prefsModel.lineupAlerts)
+            put("highlights_alerts", prefsModel.highlightsAlerts)
+            put("live_goals_cards", prefsModel.liveGoalsCards)
+            put("live_halftime_fulltime", prefsModel.liveHalftimeFulltime)
+            put("quiet_hours_enabled", prefsModel.quietHoursEnabled)
+            put("quiet_start_hour", prefsModel.quietStartHour)
+            put("quiet_end_hour", prefsModel.quietEndHour)
+            put("daily_cap", prefsModel.dailyCap)
+            put("timezone", TimeZone.getDefault().id)
+        }
+        return client.invokeClientApi("update_notification_preferences", JSONObject().apply {
+            put("preferences", pObj)
+        }).map { json ->
+            val parsed = SupabaseBusinessClient.parseNotificationPreferences(json.optJSONObject("preferences"))
+            _state.value = _state.value.copy(notificationPreferences = parsed)
+            parsed
+        }
+    }
+
+    suspend fun toggleFollow(
+        followType: String,
+        entityId: String,
+        entityName: String
+    ): Result<Boolean> {
+        val payload = JSONObject().apply {
+            put("followType", followType)
+            put("entityId", entityId)
+            put("entityName", entityName)
+        }
+        return client.invokeClientApi("toggle_follow", payload).map { json ->
+            val follows = SupabaseBusinessClient.parseFollows(json.optJSONArray("follows"))
+            _state.value = _state.value.copy(follows = follows)
+            json.optBoolean("following", false)
+        }
+    }
+
+    // =========================================================================
+    // Owner & Delegated Staff Admin Control Centre APIs (All server RBAC checked)
+    // =========================================================================
+
+    suspend fun adminFetchOverview(): Result<AdminOverviewAnalytics> {
+        return client.invokeAdminApi("get_overview").map { json ->
+            val o = json.optJSONObject("overview") ?: JSONObject()
+            AdminOverviewAnalytics(
+                totalUsers = o.optInt("totalUsers"),
+                activeUsers7d = o.optInt("activeUsers7d"),
+                activePremiumUsers = o.optInt("activePremiumUsers"),
+                freeOrExpiredUsers = o.optInt("freeOrExpiredUsers"),
+                suspendedUsers = o.optInt("suspendedUsers"),
+                confirmedRevenueMru = o.optDouble("confirmedRevenueMru", 0.0),
+                confirmedRevenueUsd = o.optDouble("confirmedRevenueUsd", 0.0),
+                pendingBankilyCount = o.optInt("pendingBankilyCount"),
+                pendingBankilyMru = o.optDouble("pendingBankilyMru", 0.0),
+                totalRedemptions = o.optInt("totalRedemptions"),
+                totalReferrals = o.optInt("totalReferrals"),
+                successfulReferrals = o.optInt("successfulReferrals"),
+                notificationsDelivered = o.optInt("notificationsDelivered"),
+                activeAnnouncements = o.optInt("activeAnnouncements")
+            )
+        }
+    }
+
+    suspend fun adminListUsers(query: String = ""): Result<List<AdminUserSummary>> {
+        val payload = JSONObject().apply { put("query", query.trim()) }
+        return client.invokeAdminApi("list_users", payload).map { json ->
+            val arr = json.optJSONArray("users") ?: JSONArray()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val u = arr.optJSONObject(i) ?: continue
+                    add(parseAdminUser(u))
+                }
+            }
+        }
+    }
+
+    suspend fun adminGetUserDetail(userId: String): Result<AdminUserDetail> {
+        return client.invokeAdminApi("get_user_detail", JSONObject().apply { put("userId", userId) }).map { json ->
+            val u = parseAdminUser(json.getJSONObject("user"))
+            val paysArr = json.optJSONArray("payments") ?: JSONArray()
+            val payments = buildList {
+                for (i in 0 until paysArr.length()) {
+                    paysArr.optJSONObject(i)?.let { add(SupabaseBusinessClient.parseBankilyPayment(it)) }
+                }
+            }
+            val refs = parseReferrals(json.optJSONArray("referralsMade"))
+            val ovArr = json.optJSONArray("featureOverrides") ?: JSONArray()
+            val overrides = buildMap {
+                for (i in 0 until ovArr.length()) {
+                    val ov = ovArr.optJSONObject(i) ?: continue
+                    put(ov.optString("feature_key"), ov.optBoolean("granted"))
+                }
+            }
+            AdminUserDetail(
+                user = u,
+                payments = payments,
+                referralsMade = refs,
+                featureOverrides = overrides
+            )
+        }
+    }
+
+    suspend fun adminManageUserStatus(userId: String, suspend: Boolean, reason: String?): Result<Unit> {
+        return client.invokeAdminApi("manage_user_status", JSONObject().apply {
+            put("userId", userId)
+            put("suspend", suspend)
+            put("reason", reason ?: "")
+        }).map { }
+    }
+
+    suspend fun adminManageUserSubscription(
+        userId: String,
+        operation: String,
+        planKey: String,
+        days: Int,
+        reason: String,
+        countsAsPaid: Boolean = false
+    ): Result<Unit> {
+        return client.invokeAdminApi("manage_user_subscription", JSONObject().apply {
+            put("userId", userId)
+            put("operation", operation)
+            put("planKey", planKey)
+            put("days", days)
+            put("reason", reason)
+            put("countsAsPaid", countsAsPaid)
+        }).map { }
+    }
+
+    suspend fun adminListPlans(): Result<Pair<List<SubscriptionPlan>, List<RegionalPrice>>> {
+        return client.invokeAdminApi("list_plans_admin").map { json ->
+            SupabaseBusinessClient.parsePlans(json.optJSONArray("plans")) to
+                SupabaseBusinessClient.parseRegionalPricing(json.optJSONArray("regionalPricing"))
+        }
+    }
+
+    suspend fun adminUpsertPlan(plan: SubscriptionPlan): Result<Unit> {
+        return client.invokeAdminApi("upsert_plan", JSONObject().apply {
+            put("planKey", plan.planKey)
+            put("title", plan.title)
+            put("durationMonths", plan.durationMonths)
+            put("durationDays", plan.durationDays)
+            put("priceUsd", plan.priceUsd)
+            put("priceMru", plan.priceMru)
+            put("discountPercent", plan.discountPercent)
+            put("promoLabel", plan.promoLabel ?: "")
+            put("trialDays", plan.trialDays)
+            put("isActive", plan.isActive)
+            put("sortOrder", plan.sortOrder)
+        }).map { }
+    }
+
+    suspend fun adminUpsertRegionalPrice(
+        countryCode: String,
+        currencyCode: String,
+        planKey: String,
+        amount: Double,
+        isActive: Boolean = true
+    ): Result<Unit> {
+        return client.invokeAdminApi("upsert_regional_pricing", JSONObject().apply {
+            put("countryCode", countryCode)
+            put("currencyCode", currencyCode)
+            put("planKey", planKey)
+            put("amount", amount)
+            put("isActive", isActive)
+        }).map { }
+    }
+
+    suspend fun adminListPayments(statusFilter: String = "ALL"): Result<Triple<List<BankilyPaymentSubmission>, List<CardProviderConfig>, Int>> {
+        return client.invokeAdminApi("list_payments", JSONObject().apply {
+            put("status", statusFilter)
+        }).map { json ->
+            val arr = json.optJSONArray("bankilyPayments") ?: JSONArray()
+            val payments = buildList {
+                for (i in 0 until arr.length()) {
+                    arr.optJSONObject(i)?.let { add(SupabaseBusinessClient.parseBankilyPayment(it)) }
+                }
+            }
+            val cards = parseCardProviders(json.optJSONArray("cardProviders"))
+            val cardTxCount = json.optJSONArray("cardTransactions")?.length() ?: 0
+            Triple(payments, cards, cardTxCount)
+        }
+    }
+
+    suspend fun adminReviewBankilyPayment(
+        paymentId: String,
+        decision: String, // APPROVE_DIRECT | APPROVE_CODE | REJECT | REQUEST_MORE_PROOF
+        adminNote: String?
+    ): Result<String?> {
+        return client.invokeAdminApi("review_bankily_payment", JSONObject().apply {
+            put("paymentId", paymentId)
+            put("decision", decision)
+            put("adminNote", adminNote.orEmpty())
+        }).map { json ->
+            json.optString("generatedCode").takeIf { it.isNotBlank() && it != "null" }
+        }
+    }
+
+    suspend fun adminUpsertCardProvider(config: CardProviderConfig): Result<Unit> {
+        return client.invokeAdminApi("upsert_card_provider", JSONObject().apply {
+            put("providerKey", config.providerKey)
+            put("displayName", config.displayName)
+            put("isEnabled", config.isEnabled)
+            put("mode", config.mode)
+            put("checkoutUrlTemplate", config.checkoutUrlTemplate ?: "")
+        }).map { }
+    }
+
+    suspend fun adminListReferrals(): Result<Triple<List<ReferralConfigRule>, List<ReferralEntry>, List<ReferralRewardEntry>>> {
+        return client.invokeAdminApi("list_referrals_admin").map { json ->
+            Triple(
+                parseReferralConfigs(json.optJSONArray("referralConfigs")),
+                parseReferrals(json.optJSONArray("referrals")),
+                parseReferralRewards(json.optJSONArray("rewards"))
+            )
+        }
+    }
+
+    suspend fun adminUpdateReferralConfig(rule: ReferralConfigRule): Result<Unit> {
+        return client.invokeAdminApi("update_referral_config", JSONObject().apply {
+            put("planKey", rule.planKey)
+            put("inviterRewardType", rule.inviterRewardType)
+            put("inviterRewardValue", rule.inviterRewardValue)
+            put("milestoneThreshold", rule.milestoneThreshold)
+            put("invitedDiscountPercent", rule.invitedDiscountPercent)
+            put("invitedBonusDays", rule.invitedBonusDays)
+            put("isActive", rule.isActive)
+        }).map { }
+    }
+
+    suspend fun adminReverseReferral(referralId: String, flagFraud: Boolean, reason: String): Result<Unit> {
+        return client.invokeAdminApi("reverse_referral", JSONObject().apply {
+            put("referralId", referralId)
+            put("flagFraud", flagFraud)
+            put("reason", reason)
+        }).map { }
+    }
+
+    suspend fun adminListCodes(query: String = ""): Result<List<RedemptionCodeEntry>> {
+        return client.invokeAdminApi("list_codes", JSONObject().apply { put("query", query) }).map { json ->
+            parseCodes(json.optJSONArray("codes"))
+        }
+    }
+
+    suspend fun adminGenerateCodes(
+        planKey: String,
+        count: Int,
+        codeType: String,
+        campaignName: String?,
+        expiresInDays: Int
+    ): Result<List<RedemptionCodeEntry>> {
+        return client.invokeAdminApi("generate_codes", JSONObject().apply {
+            put("planKey", planKey)
+            put("count", count)
+            put("codeType", codeType)
+            put("campaignName", campaignName.orEmpty())
+            put("expiresInDays", expiresInDays)
+        }).map { json ->
+            parseCodes(json.optJSONArray("codes"))
+        }
+    }
+
+    suspend fun adminRevokeCode(code: String): Result<Unit> {
+        return client.invokeAdminApi("revoke_code", JSONObject().apply { put("code", code) }).map { }
+    }
+
+    suspend fun adminListFeatures(): Result<List<FeaturePermissionRule>> {
+        return client.invokeAdminApi("list_features").map { json ->
+            val arr = json.optJSONArray("features") ?: JSONArray()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    add(
+                        FeaturePermissionRule(
+                            featureKey = o.optString("feature_key"),
+                            label = o.optString("label"),
+                            description = o.optString("description"),
+                            accessTier = o.optString("access_tier", "FREE"),
+                            isGloballyEnabled = o.optBoolean("is_globally_enabled", true),
+                            rolloutPercent = o.optInt("rollout_percent", 100)
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    suspend fun adminUpdateFeature(rule: FeaturePermissionRule): Result<Unit> {
+        return client.invokeAdminApi("update_feature_permission", JSONObject().apply {
+            put("featureKey", rule.featureKey)
+            put("label", rule.label)
+            put("description", rule.description)
+            put("accessTier", rule.accessTier)
+            put("isGloballyEnabled", rule.isGloballyEnabled)
+            put("rolloutPercent", rule.rolloutPercent)
+        }).map { }
+    }
+
+    suspend fun adminSetUserFeatureOverride(
+        userId: String,
+        featureKey: String,
+        granted: Boolean?,
+        reason: String = ""
+    ): Result<Unit> {
+        return client.invokeAdminApi("set_user_feature_override", JSONObject().apply {
+            put("userId", userId)
+            put("featureKey", featureKey)
+            if (granted == null) {
+                put("clear", true)
+            } else {
+                put("clear", false)
+                put("granted", granted)
+                put("reason", reason)
+            }
+        }).map { }
+    }
+
+    suspend fun adminListNotifications(): Result<Triple<List<NotificationCampaign>, List<AutomationCategoryConfig>, List<NotificationHistoryEntry>>> {
+        return client.invokeAdminApi("list_notifications_admin").map { json ->
+            val campArr = json.optJSONArray("campaigns") ?: JSONArray()
+            val camps = buildList {
+                for (i in 0 until campArr.length()) {
+                    val o = campArr.optJSONObject(i) ?: continue
+                    add(
+                        NotificationCampaign(
+                            id = o.optString("id"),
+                            title = o.optString("title"),
+                            body = o.optString("body"),
+                            targetAudience = o.optString("target_audience", "ALL"),
+                            targetUserId = o.optString("target_user_id").takeIf { it.isNotBlank() && it != "null" },
+                            deepLinkType = o.optString("deep_link_type", "HOME"),
+                            deepLinkId = o.optString("deep_link_id").takeIf { it.isNotBlank() && it != "null" },
+                            scheduledFor = o.optString("scheduled_for").takeIf { it.isNotBlank() && it != "null" },
+                            status = o.optString("status", "DRAFT"),
+                            sentCount = o.optInt("sent_count"),
+                            failedCount = o.optInt("failed_count"),
+                            createdAt = o.optString("created_at")
+                        )
+                    )
+                }
+            }
+            val autoArr = json.optJSONArray("automationConfig") ?: JSONArray()
+            val autos = buildList {
+                for (i in 0 until autoArr.length()) {
+                    val o = autoArr.optJSONObject(i) ?: continue
+                    add(
+                        AutomationCategoryConfig(
+                            categoryKey = o.optString("category_key"),
+                            label = o.optString("label"),
+                            isEnabled = o.optBoolean("is_enabled", true),
+                            defaultLeadMinutes = o.optInt("default_lead_minutes", 45),
+                            maxPerDay = o.optInt("max_per_day", 3),
+                            cooldownMinutes = o.optInt("cooldown_minutes", 60)
+                        )
+                    )
+                }
+            }
+            Triple(camps, autos, parseNotifHistory(json.optJSONArray("recentHistory")))
+        }
+    }
+
+    suspend fun adminUpdateNotificationAutomation(cfg: AutomationCategoryConfig): Result<Unit> {
+        return client.invokeAdminApi("update_notification_automation", JSONObject().apply {
+            put("categoryKey", cfg.categoryKey)
+            put("isEnabled", cfg.isEnabled)
+            put("defaultLeadMinutes", cfg.defaultLeadMinutes)
+            put("maxPerDay", cfg.maxPerDay)
+            put("cooldownMinutes", cfg.cooldownMinutes)
+        }).map { }
+    }
+
+    suspend fun adminCreateAndSendCampaign(
+        title: String,
+        body: String,
+        targetAudience: String,
+        targetUserId: String?,
+        deepLinkType: String,
+        deepLinkId: String?,
+        sendNow: Boolean,
+        scheduledForIso: String?
+    ): Result<String> {
+        return client.invokeAdminApi("create_and_send_campaign", JSONObject().apply {
+            put("title", title)
+            put("body", body)
+            put("targetAudience", targetAudience)
+            if (!targetUserId.isNullOrBlank()) put("targetUserId", targetUserId)
+            put("deepLinkType", deepLinkType)
+            if (!deepLinkId.isNullOrBlank()) put("deepLinkId", deepLinkId)
+            put("sendNow", sendNow)
+            if (!scheduledForIso.isNullOrBlank()) put("scheduledFor", scheduledForIso)
+        }).map { json ->
+            val st = json.optJSONObject("deliveryStats")
+            if (sendNow && st != null) {
+                "Sent to ${st.optInt("sent")} device(s), skipped ${st.optInt("skipped")}."
+            } else {
+                "Campaign saved."
+            }
+        }
+    }
+
+    suspend fun adminCancelCampaign(campaignId: String): Result<Unit> {
+        return client.invokeAdminApi("cancel_campaign", JSONObject().apply { put("campaignId", campaignId) }).map { }
+    }
+
+    suspend fun adminUpdateGlobalConfig(cfg: GlobalAppConfig): Result<Unit> {
+        val sectionsJson = JSONObject().apply {
+            cfg.sectionsConfig.forEach { (k, v) -> put(k, v) }
+        }
+        val methodsArr = SupabaseBusinessClient.serializePaymentMethods(cfg.paymentMethods)
+        return client.invokeAdminApi("update_global_config", JSONObject().apply {
+            put("maintenance_mode", cfg.maintenanceMode)
+            put("maintenance_message", cfg.maintenanceMessage)
+            put("bankily_enabled", cfg.bankilyEnabled)
+            put("bankily_phone", cfg.bankilyPhone)
+            put("bankily_account_name", cfg.bankilyAccountName)
+            put("bankily_instructions", cfg.bankilyInstructions)
+            put("whatsapp_number", cfg.whatsappNumber)
+            put("whatsapp_business_enabled", cfg.whatsappBusinessEnabled)
+            put("card_payments_enabled", cfg.cardPaymentsEnabled)
+            put("card_payment_link", cfg.cardPaymentLink.trim())
+            put("payment_methods_config", methodsArr)
+            put("referrals_enabled", cfg.referralsEnabled)
+            put("promo_banner_enabled", cfg.promoBannerEnabled)
+            put("promo_banner_title", cfg.promoBannerTitle)
+            put("promo_banner_subtitle", cfg.promoBannerSubtitle)
+            put("sections_config", sectionsJson)
+        }).map { json ->
+            json.optJSONObject("globalConfig")?.let { updatedObj ->
+                _state.value = _state.value.copy(globalConfig = SupabaseBusinessClient.parseGlobalConfig(updatedObj))
+            }
+        }
+    }
+
+    suspend fun adminUpdatePaymentSettings(
+        bankilyEnabled: Boolean,
+        cardPaymentsEnabled: Boolean,
+        cardPaymentLink: String,
+        whatsappNumber: String,
+        paymentMethods: List<LocalBankMethodConfig>
+    ): Result<Unit> {
+        val methodsArr = SupabaseBusinessClient.serializePaymentMethods(paymentMethods)
+        return client.invokeAdminApi("update_payment_settings", JSONObject().apply {
+            put("bankily_enabled", bankilyEnabled)
+            put("card_payments_enabled", cardPaymentsEnabled)
+            put("card_payment_link", cardPaymentLink.trim())
+            put("whatsapp_number", whatsappNumber.trim())
+            put("payment_methods_config", methodsArr)
+        }).map { json ->
+            json.optJSONObject("globalConfig")?.let { updatedObj ->
+                _state.value = _state.value.copy(globalConfig = SupabaseBusinessClient.parseGlobalConfig(updatedObj))
+            }
+        }
+    }
+
+    suspend fun adminCreateAnnouncement(
+        title: String,
+        body: String,
+        targetTier: String = "ALL",
+        ctaLabel: String? = null
+    ): Result<Unit> {
+        return client.invokeAdminApi("upsert_announcement", JSONObject().apply {
+            put("title", title)
+            put("body", body)
+            put("targetTier", targetTier)
+            if (!ctaLabel.isNullOrBlank()) put("ctaLabel", ctaLabel)
+        }).map { }
+    }
+
+    suspend fun adminUpdateVersionPolicy(policy: AppVersionPolicy): Result<Unit> {
+        return client.invokeAdminApi("update_app_version_policy", JSONObject().apply {
+            put("minSupportedVersionCode", policy.minSupportedVersionCode)
+            put("minSupportedVersionName", policy.minSupportedVersionName)
+            put("latestVersionCode", policy.latestVersionCode)
+            put("latestVersionName", policy.latestVersionName)
+            put("updateTitle", policy.updateTitle)
+            put("updateNotes", policy.updateNotes)
+            put("downloadUrl", policy.downloadUrl ?: "")
+            put("forceUpdate", policy.forceUpdate)
+        }).map { }
+    }
+
+    suspend fun adminListRoles(): Result<List<AdminRoleRecord>> {
+        return client.invokeAdminApi("list_admin_roles").map { json ->
+            val arr = json.optJSONArray("roles") ?: JSONArray()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val pObj = o.optJSONObject("permissions")
+                    val pMap = buildMap {
+                        if (pObj != null) {
+                            val keys = pObj.keys()
+                            while (keys.hasNext()) {
+                                val k = keys.next()
+                                put(k, pObj.optBoolean(k, false))
+                            }
+                        }
+                    }
+                    add(
+                        AdminRoleRecord(
+                            email = o.optString("email"),
+                            displayName = o.optString("display_name").takeIf { it.isNotBlank() && it != "null" },
+                            whatsappNumber = o.optString("whatsapp_number").takeIf { it.isNotBlank() && it != "null" },
+                            notes = o.optString("notes").takeIf { it.isNotBlank() && it != "null" },
+                            roleName = o.optString("role_name"),
+                            permissions = pMap,
+                            isActive = o.optBoolean("is_active", true)
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    suspend fun adminUpsertStaffRole(
+        email: String,
+        roleName: String,
+        permissions: Map<String, Boolean>,
+        isActive: Boolean,
+        displayName: String = "",
+        whatsappNumber: String = "",
+        notes: String = ""
+    ): Result<Unit> {
+        val pObj = JSONObject().apply { permissions.forEach { (k, v) -> put(k, v) } }
+        return client.invokeAdminApi("upsert_admin_role", JSONObject().apply {
+            put("email", email.trim().lowercase(Locale.US))
+            put("roleName", roleName)
+            put("permissions", pObj)
+            put("isActive", isActive)
+            put("displayName", displayName.trim())
+            put("whatsappNumber", whatsappNumber.trim())
+            put("notes", notes.trim())
+        }).map { }
+    }
+
+    suspend fun adminRemoveStaffRole(email: String): Result<Unit> {
+        return client.invokeAdminApi("remove_admin_role", JSONObject().apply { put("email", email) }).map { }
+    }
+
+    suspend fun adminListAuditLogs(): Result<List<AuditLogEntry>> {
+        return client.invokeAdminApi("list_audit_logs").map { json ->
+            val arr = json.optJSONArray("auditLogs") ?: JSONArray()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    add(
+                        AuditLogEntry(
+                            id = o.optString("id"),
+                            actorEmail = o.optString("actor_email"),
+                            actorRole = o.optString("actor_role"),
+                            action = o.optString("action"),
+                            targetType = o.optString("target_type").takeIf { it.isNotBlank() && it != "null" },
+                            targetId = o.optString("target_id").takeIf { it.isNotBlank() && it != "null" },
+                            detailsJson = o.optJSONObject("details")?.toString() ?: "{}",
+                            createdAt = o.optString("created_at")
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    // Internal parsers
+    private fun parseAdminUser(u: JSONObject): AdminUserSummary = AdminUserSummary(
+        userId = u.optString("user_id"),
+        email = u.optString("email").takeIf { it.isNotBlank() && it != "null" },
+        displayName = u.optString("display_name").takeIf { it.isNotBlank() && it != "null" },
+        handle = u.optString("handle").takeIf { it.isNotBlank() && it != "null" },
+        countryCode = u.optString("country_code", "US"),
+        accountStatus = u.optString("account_status", "ACTIVE"),
+        referralCode = u.optString("referral_code"),
+        isPremium = u.optBoolean("isPremium", false),
+        activePlanKey = u.optString("activePlanKey").takeIf { it.isNotBlank() && it != "null" },
+        premiumExpiresAt = u.optString("premiumExpiresAt").takeIf { it.isNotBlank() && it != "null" },
+        lastActiveAt = u.optString("last_active_at")
+    )
+
+    private fun parseReferralConfigs(arr: JSONArray?): List<ReferralConfigRule> {
+        if (arr == null) return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                add(
+                    ReferralConfigRule(
+                        planKey = o.optString("plan_key"),
+                        inviterRewardType = o.optString("inviter_reward_type"),
+                        inviterRewardValue = o.optDouble("inviter_reward_value", 0.0),
+                        milestoneThreshold = o.optInt("milestone_threshold", 1),
+                        invitedDiscountPercent = o.optDouble("invited_discount_percent", 0.0),
+                        invitedBonusDays = o.optInt("invited_bonus_days", 0),
+                        isActive = o.optBoolean("is_active", true)
+                    )
+                )
+            }
+        }
+    }
+
+    private fun parseReferrals(arr: JSONArray?): List<ReferralEntry> {
+        if (arr == null) return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                add(
+                    ReferralEntry(
+                        id = o.optString("id"),
+                        inviterUserId = o.optString("inviter_user_id"),
+                        invitedUserId = o.optString("invited_user_id"),
+                        referralCodeUsed = o.optString("referral_code_used"),
+                        qualifyingPlanKey = o.optString("qualifying_plan_key").takeIf { it.isNotBlank() && it != "null" },
+                        status = o.optString("status"),
+                        fraudReason = o.optString("fraud_reason").takeIf { it.isNotBlank() && it != "null" },
+                        createdAt = o.optString("created_at")
+                    )
+                )
+            }
+        }
+    }
+
+    private fun parseReferralRewards(arr: JSONArray?): List<ReferralRewardEntry> {
+        if (arr == null) return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                add(
+                    ReferralRewardEntry(
+                        id = o.optString("id"),
+                        userId = o.optString("user_id"),
+                        rewardType = o.optString("reward_type"),
+                        rewardValue = o.optDouble("reward_value", 0.0),
+                        planKey = o.optString("plan_key"),
+                        status = o.optString("status"),
+                        createdAt = o.optString("created_at")
+                    )
+                )
+            }
+        }
+    }
+
+    private fun parseCardProviders(arr: JSONArray?): List<CardProviderConfig> {
+        if (arr == null) return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                add(
+                    CardProviderConfig(
+                        providerKey = o.optString("provider_key"),
+                        displayName = o.optString("display_name"),
+                        isEnabled = o.optBoolean("is_enabled", false),
+                        mode = o.optString("mode", "TEST"),
+                        checkoutUrlTemplate = o.optString("checkout_url_template").takeIf { it.isNotBlank() && it != "null" }
+                    )
+                )
+            }
+        }
+    }
+
+    private fun parseCodes(arr: JSONArray?): List<RedemptionCodeEntry> {
+        if (arr == null) return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                add(
+                    RedemptionCodeEntry(
+                        code = o.optString("code"),
+                        planKey = o.optString("plan_key"),
+                        durationDays = o.optInt("duration_days", 30),
+                        codeType = o.optString("code_type", "PROMO"),
+                        isRevoked = o.optBoolean("is_revoked", false),
+                        usesCount = o.optInt("uses_count", 0),
+                        maxUses = o.optInt("max_uses", 1),
+                        expiresAt = o.optString("expires_at").takeIf { it.isNotBlank() && it != "null" },
+                        campaignName = o.optString("campaign_name").takeIf { it.isNotBlank() && it != "null" },
+                        redeemedByUserId = o.optString("redeemed_by_user_id").takeIf { it.isNotBlank() && it != "null" },
+                        redeemedAt = o.optString("redeemed_at").takeIf { it.isNotBlank() && it != "null" },
+                        createdAt = o.optString("created_at")
+                    )
+                )
+            }
+        }
+    }
+
+    private fun parseNotifHistory(arr: JSONArray?): List<NotificationHistoryEntry> {
+        if (arr == null) return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                add(
+                    NotificationHistoryEntry(
+                        id = o.optString("id"),
+                        categoryKey = o.optString("category_key"),
+                        title = o.optString("title"),
+                        body = o.optString("body"),
+                        deepLinkType = o.optString("deep_link_type").takeIf { it.isNotBlank() && it != "null" },
+                        deepLinkId = o.optString("deep_link_id").takeIf { it.isNotBlank() && it != "null" },
+                        status = o.optString("status", "SENT"),
+                        sentAt = o.optString("sent_at")
+                    )
+                )
+            }
+        }
+    }
+}

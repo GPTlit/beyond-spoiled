@@ -22,3 +22,16 @@ verify_jwt = false
 
 [functions.get-match-detail]
 verify_jwt = false
+
+[functions.beyond-client-api]
+verify_jwt = false
+
+[functions.beyond-admin-api]
+verify_jwt = false
+
+[functions.payment-webhook]
+verify_jwt = false
+
+[functions.dispatch-notifications]
+verify_jwt = false
+

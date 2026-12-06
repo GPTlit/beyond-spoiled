@@ -22,7 +22,9 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,6 +40,7 @@ import com.example.live.domain.models.MatchWithChannels
 import com.example.live.ui.components.FootballMatchCard
 import com.example.prefs.LocalAppStrings
 import com.example.ui.components.BeyondInfinityLoader
+import com.example.ui.components.BeyondWaveLoader
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
@@ -53,14 +56,15 @@ fun LazyListScope.continuousFootballFixturesItems(
     onRefresh: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenCompetitionOverview: (CompetitionCategory) -> Unit,
-    onOpenClubOverview: (Int, String, String?, CompetitionCategory) -> Unit
+    onOpenClubOverview: (Int, String, String?, CompetitionCategory) -> Unit,
+    isLoadingOlder: Boolean = false,
+    hasMoreOlder: Boolean = false,
+    onLoadOlder: () -> Unit = {}
 ) {
     @Suppress("UNUSED_VARIABLE")
     val unusedFavorites = favoriteCompetitions
     @Suppress("UNUSED_VARIABLE")
     val unusedOpenSettings = onOpenSettings
-    @Suppress("UNUSED_VARIABLE")
-    val unusedIsLoading = isLoading
 
     if (!errorMessage.isNullOrBlank() && matches.isNotEmpty()) {
         item(key = "fixtures_error_banner") {
@@ -108,7 +112,7 @@ fun LazyListScope.continuousFootballFixturesItems(
                 BeyondInfinityLoader(
                     subtitle = strings.searchingFixtures
                 )
-                if (!errorMessage.isNullOrBlank()) {
+                if (!isLoading && !errorMessage.isNullOrBlank()) {
                     Spacer(modifier = Modifier.height(16.dp))
                     Text(
                         text = strings.connectionBeyondError,
@@ -163,6 +167,44 @@ fun LazyListScope.continuousFootballFixturesItems(
                 }
             }
         }
+
+        if (isLoadingOlder) {
+            item(key = "fixtures_loading_older_footer", contentType = "loading_footer") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                        .testTag("fixtures_loading_older_footer"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    BeyondWaveLoader(subtitle = "Loading earlier matchdays…")
+                }
+            }
+        } else if (hasMoreOlder) {
+            item(key = "fixtures_load_older_button", contentType = "load_more_footer") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    OutlinedButton(
+                        onClick = onLoadOlder,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .testTag("fixtures_load_older_button")
+                    ) {
+                        Text(
+                            text = "Load Earlier Matchdays",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -207,17 +249,28 @@ fun formatFixtureDateHeaderLabel(dateKey: String, kickoffEpochSeconds: Long): St
     val keyFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = tz }
     val todayCal = Calendar.getInstance(tz)
     val todayKey = keyFmt.format(todayCal.time)
-    val tomorrowCal = (todayCal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }
-    val tomorrowKey = keyFmt.format(tomorrowCal.time)
+    val tomorrowKey = (todayCal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }.let { keyFmt.format(it.time) }
+    val yesterdayKey = (todayCal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -1) }.let { keyFmt.format(it.time) }
+    val twoDaysAgoKey = (todayCal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -2) }.let { keyFmt.format(it.time) }
+    val threeDaysAgoKey = (todayCal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -3) }.let { keyFmt.format(it.time) }
 
     return when (dateKey) {
         todayKey -> "Today"
         tomorrowKey -> "Tomorrow"
+        yesterdayKey -> "Yesterday"
+        twoDaysAgoKey -> "2 Days Ago"
+        threeDaysAgoKey -> "3 Days Ago"
         else -> {
             val parsedDate = runCatching { keyFmt.parse(dateKey) }.getOrNull()
                 ?: if (kickoffEpochSeconds > 0L) java.util.Date(kickoffEpochSeconds * 1000L) else null
             if (parsedDate != null) {
-                SimpleDateFormat("EEE, d MMM", Locale.getDefault()).apply { timeZone = tz }.format(parsedDate)
+                val parsedCal = Calendar.getInstance(tz).apply { time = parsedDate }
+                val pattern = if (parsedCal.get(Calendar.YEAR) == todayCal.get(Calendar.YEAR)) {
+                    "EEE, d MMM"
+                } else {
+                    "EEE, d MMM yyyy"
+                }
+                SimpleDateFormat(pattern, Locale.getDefault()).apply { timeZone = tz }.format(parsedDate)
             } else {
                 dateKey
             }

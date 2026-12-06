@@ -92,6 +92,17 @@ import com.example.ui.remote.TvPairingQrDialog
 import com.example.ui.remote.TvQrOverlayMode
 import com.example.ui.remote.TvRemoteCursorOverlay
 import com.example.ui.search.UniversalSearchScreen
+import com.example.BuildConfig
+import com.example.beyond.business.AppUpdateRequirement
+import com.example.beyond.business.BeyondBusinessViewModel
+import com.example.beyond.notifications.BeyondNotificationDeepLink
+import com.example.beyond.ui.AccountSuspendedOverlay
+import com.example.beyond.ui.AppVersionUpdateDialog
+import com.example.beyond.ui.MaintenanceModeOverlay
+import com.example.beyond.ui.NotificationPreferencesScreen
+import com.example.beyond.ui.PromoAndAnnouncementsBanner
+import com.example.beyond.ui.SubscriptionAndBankilySheet
+import com.example.beyond.ui.admin.AdminDashboardScreen
 import com.example.ui.tv.isTvOrWideRailLayout
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -124,10 +135,12 @@ fun BeyondApp(
     viewModel: HomeViewModel = viewModel(),
     liveViewModel: LiveViewModel = viewModel(),
     mangaViewModel: MangaViewModel = viewModel(),
+    businessViewModel: BeyondBusinessViewModel = viewModel(),
     isInPipMode: Boolean = false,
     requestedRoute: String? = null,
     requestedRouteNonce: Int = 0,
     widgetMovieLaunchRequest: WidgetMovieLaunchRequest? = null,
+    notificationDeepLink: BeyondNotificationDeepLink? = null,
     voiceSearchTriggerNonce: Int = 0
 ) {
     val context = LocalContext.current
@@ -139,6 +152,13 @@ fun BeyondApp(
     var phoneRemotePhase by remember { mutableStateOf(PhoneRemoteOverlayPhase.NONE) }
     var tvQrOverlayMode by remember { mutableStateOf<TvQrOverlayMode?>(null) }
     var isBluetoothAudioOpen by remember { mutableStateOf(false) }
+    var isSubscriptionSheetOpen by remember { mutableStateOf(false) }
+    var subscriptionInitialTab by remember { mutableStateOf(0) }
+    var isNotificationSettingsOpen by remember { mutableStateOf(false) }
+    var isAdminDashboardOpen by remember { mutableStateOf(false) }
+    var adminInitialSection by remember { mutableStateOf(0) }
+    var dismissedUpdateDialog by remember { mutableStateOf(false) }
+    var dismissedAnnouncementIds by remember { mutableStateOf(emptySet<String>()) }
     val touchpadBridge = remember { TvTouchpadInputBridge() }
     val tvCursorState by touchpadBridge.cursorState.collectAsState()
 
@@ -259,6 +279,74 @@ fun BeyondApp(
     val isAuthBusy by viewModel.isAuthBusy.collectAsState()
     val favoriteCompetitions by liveViewModel.favoriteCompetitions.collectAsState()
     val socialStatusMessage by viewModel.socialStatusMessage.collectAsState()
+
+    val businessState by businessViewModel.state.collectAsState()
+    val businessBusy by businessViewModel.isBusy.collectAsState()
+    val businessStatusMsg by businessViewModel.statusMessage.collectAsState()
+    val latestBankilyResult by businessViewModel.latestBankilySubmitResult.collectAsState()
+
+    LaunchedEffect(currentUser?.uid) {
+        businessViewModel.onAuthUserChanged(currentUser)
+    }
+
+    LaunchedEffect(businessStatusMsg) {
+        val msg = businessStatusMsg
+        if (!msg.isNullOrBlank()) {
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            businessViewModel.clearStatusMessage()
+        }
+    }
+
+    LaunchedEffect(notificationDeepLink?.nonce) {
+        val dl = notificationDeepLink ?: return@LaunchedEffect
+        isSearchOpen = false
+        viewModel.dismissProfile()
+        viewModel.dismissAddons()
+        when (dl.type.uppercase(java.util.Locale.US)) {
+            "MOVIE", "TV_SHOW" -> {
+                if (dl.targetId.isNotBlank()) {
+                    viewModel.openMovieFromWidget(
+                        id = dl.targetId,
+                        title = "Beyond Title",
+                        posterUrl = null,
+                        year = "",
+                        overview = ""
+                    )
+                }
+            }
+            "MATCH", "MATCH_LINEUPS", "MATCH_HIGHLIGHTS" -> {
+                val liveIdx = PrimaryTabScreens.indexOf(Screen.Live)
+                if (liveIdx >= 0) pagerState.scrollToPage(liveIdx)
+                if (dl.targetId.isNotBlank()) liveViewModel.openMatchDetail(dl.targetId)
+            }
+            "LIVE_MATCHES" -> {
+                val liveIdx = PrimaryTabScreens.indexOf(Screen.Live)
+                if (liveIdx >= 0) pagerState.scrollToPage(liveIdx)
+                liveViewModel.selectTab(LiveSectionTab.LIVE_MATCHES)
+            }
+            "PROFILE_SUBSCRIPTION" -> {
+                subscriptionInitialTab = 0
+                isSubscriptionSheetOpen = true
+            }
+            "PROFILE_REDEEM" -> {
+                subscriptionInitialTab = 1
+                isSubscriptionSheetOpen = true
+            }
+            "PROFILE_REFERRALS" -> {
+                subscriptionInitialTab = 2
+                isSubscriptionSheetOpen = true
+            }
+            "NOTIFICATIONS" -> {
+                isNotificationSettingsOpen = true
+            }
+            "ADMIN_PAYMENTS" -> {
+                if (businessState.adminAccess.isAdmin) {
+                    adminInitialSection = 4
+                    isAdminDashboardOpen = true
+                }
+            }
+        }
+    }
 
     val activeMangaChapterId by mangaViewModel.activeChapterId.collectAsState()
     val selectedMangaSummary by mangaViewModel.selectedSummary.collectAsState()
@@ -600,7 +688,10 @@ fun BeyondApp(
             isAddonsOpen ||
             isProfileOpen ||
             selectedMedia != null ||
-            isBluetoothAudioOpen
+            isBluetoothAudioOpen ||
+            isAdminDashboardOpen ||
+            isSubscriptionSheetOpen ||
+            isNotificationSettingsOpen
 
         if (!hasFullPageOverlay && isSearchOpen) {
             BackHandler { isSearchOpen = false }
@@ -610,8 +701,70 @@ fun BeyondApp(
             }
         }
 
+        val isSuspendedNonAdmin = currentUser != null &&
+            businessState.accountStatus.equals("SUSPENDED", ignoreCase = true) &&
+            !businessState.adminAccess.isAdmin
+        val isMaintenanceNonAdmin = businessState.globalConfig.maintenanceMode && !businessState.adminAccess.isAdmin
+
         // Phone Smart Remote flow: ALWAYS opens Camera QR Scanner first, then auto-transitions to SmartRemoteScreen
-        if (phoneRemotePhase == PhoneRemoteOverlayPhase.QR_SCANNER) {
+        if (isSuspendedNonAdmin) {
+            AccountSuspendedOverlay(
+                reason = businessState.suspensionReason,
+                onSignOutClick = { viewModel.signOut() }
+            )
+        } else if (isMaintenanceNonAdmin) {
+            MaintenanceModeOverlay(
+                config = businessState.globalConfig,
+                isSignedIn = currentUser != null,
+                onSignInClick = {
+                    viewModel.signInWithGoogle(context) {}
+                },
+                onRetryRefresh = {
+                    businessViewModel.refreshNow(currentUser != null)
+                }
+            )
+        } else if (isAdminDashboardOpen && businessState.adminAccess.isAdmin) {
+            AdminDashboardScreen(
+                businessViewModel = businessViewModel,
+                initialSectionIndex = adminInitialSection,
+                onBack = { isAdminDashboardOpen = false }
+            )
+        } else if (isSubscriptionSheetOpen) {
+            SubscriptionAndBankilySheet(
+                state = businessState,
+                isSignedIn = currentUser != null,
+                isBusy = businessBusy,
+                latestBankilyResult = latestBankilyResult,
+                initialTab = subscriptionInitialTab,
+                onSelectCountry = { cc -> businessViewModel.setCountryOverride(cc, currentUser != null) },
+                onSubmitBankily = { planKey, paymentMethod, phone, txRef, mode, uri, clientRef ->
+                    businessViewModel.submitBankilyPayment(planKey, paymentMethod, phone, txRef, mode, uri, clientRef)
+                },
+                onInitiateCardCheckout = { planKey, onUrl ->
+                    businessViewModel.initiateCardCheckout(planKey, onUrl)
+                },
+                onRedeemCode = { code ->
+                    businessViewModel.redeemCode(code) { isSubscriptionSheetOpen = false }
+                },
+                onApplyReferralCode = { code -> businessViewModel.applyReferralCode(code) },
+                onSignInRequested = {
+                    isSubscriptionSheetOpen = false
+                    viewModel.openProfile()
+                },
+                onClearBankilyResult = { businessViewModel.clearLatestBankilyResult() },
+                onBack = { isSubscriptionSheetOpen = false }
+            )
+        } else if (isNotificationSettingsOpen) {
+            NotificationPreferencesScreen(
+                state = businessState,
+                isSignedIn = currentUser != null,
+                onSavePreferences = { prefs -> businessViewModel.updateNotificationPreferences(prefs) },
+                onToggleFollow = { follow ->
+                    businessViewModel.toggleFollow(follow.followType, follow.entityId, follow.entityName)
+                },
+                onBack = { isNotificationSettingsOpen = false }
+            )
+        } else if (phoneRemotePhase == PhoneRemoteOverlayPhase.QR_SCANNER) {
             RemoteQrScannerScreen(
                 currentUser = currentUser,
                 onConnectedToRemote = {
@@ -733,6 +886,7 @@ fun BeyondApp(
                 handleToggleAudioToPhone(enabled = isAudioToPhoneActiveUi, muteTv = mute)
             },
             onOpenBluetoothAudio = { isBluetoothAudioOpen = true },
+            onOpenNotificationSettings = { isNotificationSettingsOpen = true },
             onBack = { liveViewModel.dismissSettings() }
         )
         } else if (club != null) {
@@ -802,7 +956,16 @@ fun BeyondApp(
             onCompetitionClick = { category ->
                 liveViewModel.openCompetitionOverview(category)
             },
-            onSearchChannels = { q -> liveViewModel.searchLiveChannels(q) }
+            onSearchChannels = { q -> liveViewModel.searchLiveChannels(q) },
+            isFollowingMatch = businessViewModel.isFollowing("MATCH", matchDetail.match.id),
+            onToggleFollowMatch = { m ->
+                ensureNotificationPermissionIfNeeded()
+                businessViewModel.toggleFollow(
+                    followType = "MATCH",
+                    entityId = m.id,
+                    entityName = "${m.homeTeam.name} vs ${m.awayTeam.name}"
+                )
+            }
         )
         } else if (isAddonsOpen) {
         AddonsScreen(
@@ -885,7 +1048,17 @@ fun BeyondApp(
             } else null,
             onOpenPairPhoneQr = { tvQrOverlayMode = TvQrOverlayMode.PAIR_REMOTE },
             onOpenSignInQr = { tvQrOverlayMode = TvQrOverlayMode.SIGN_IN_WITH_PHONE },
-            onOpenBluetoothAudio = { isBluetoothAudioOpen = true }
+            onOpenBluetoothAudio = { isBluetoothAudioOpen = true },
+            businessState = businessState,
+            onOpenSubscription = { tabIdx ->
+                subscriptionInitialTab = tabIdx
+                isSubscriptionSheetOpen = true
+            },
+            onOpenNotificationSettings = { isNotificationSettingsOpen = true },
+            onOpenAdminPanel = {
+                adminInitialSection = 0
+                isAdminDashboardOpen = true
+            }
         )
         } else if (detailMedia != null) {
         val detailShelves by viewModel.detailShelves.collectAsState()
@@ -909,16 +1082,35 @@ fun BeyondApp(
             onRecommendedClick = { rec -> viewModel.onMediaClicked(rec) },
             onToggleBookmark = { viewModel.toggleBookmark(it) },
             onDownloadClick = { media, url, headers ->
-                ensureNotificationPermissionIfNeeded()
-                viewModel.startDownload(media, url, headers)
+                if (businessState.isLoadedFromServer && !businessViewModel.hasFeatureAccess("offline_downloads")) {
+                    Toast.makeText(context, "Beyond Premium required for offline downloads", Toast.LENGTH_SHORT).show()
+                    subscriptionInitialTab = 0
+                    isSubscriptionSheetOpen = true
+                } else {
+                    ensureNotificationPermissionIfNeeded()
+                    viewModel.startDownload(media, url, headers)
+                }
             },
             onSmartDownloadClick = { media, streamList ->
-                ensureNotificationPermissionIfNeeded()
-                viewModel.startBestDownload(media, streamList)
+                if (businessState.isLoadedFromServer && !businessViewModel.hasFeatureAccess("offline_downloads")) {
+                    Toast.makeText(context, "Beyond Premium required for offline downloads", Toast.LENGTH_SHORT).show()
+                    subscriptionInitialTab = 0
+                    isSubscriptionSheetOpen = true
+                    false
+                } else {
+                    ensureNotificationPermissionIfNeeded()
+                    viewModel.startBestDownload(media, streamList)
+                }
             },
             onBatchDownload = { seriesMedia, batchReq ->
-                ensureNotificationPermissionIfNeeded()
-                viewModel.startBatchEpisodeDownloads(seriesMedia, batchReq)
+                if (businessState.isLoadedFromServer && !businessViewModel.hasFeatureAccess("batch_downloads")) {
+                    Toast.makeText(context, "Beyond Premium required for batch downloads", Toast.LENGTH_SHORT).show()
+                    subscriptionInitialTab = 0
+                    isSubscriptionSheetOpen = true
+                } else {
+                    ensureNotificationPermissionIfNeeded()
+                    viewModel.startBatchEpisodeDownloads(seriesMedia, batchReq)
+                }
             },
             onFetchStreams = { media, episodeId -> viewModel.fetchStreams(media, episodeId) },
             onFetchDetails = { media -> viewModel.fetchMediaDetails(media) },
@@ -931,6 +1123,9 @@ fun BeyondApp(
             onToggleRemindMe = { media ->
                 ensureNotificationPermissionIfNeeded()
                 viewModel.toggleReleaseReminder(media)
+                if (currentUser != null) {
+                    businessViewModel.toggleFollow("MEDIA", media.id, media.title)
+                }
             },
             onSaveReview = { media, rating, comment ->
                 viewModel.saveRatingAndComment(media, rating, comment)
@@ -1139,6 +1334,49 @@ fun BeyondApp(
                 onToggleAudioToPhone = {
                     handleToggleAudioToPhone(enabled = !isAudioToPhoneActiveUi)
                 }
+            )
+        }
+
+        // Promo banner / in-app announcements strip when on main tabs (non-fullscreen)
+        if (!hasFullPageOverlay && !isSearchOpen && pagerState.currentPage == 0 &&
+            (businessState.globalConfig.promoBannerEnabled || businessState.announcements.any { it.isActive && it.id !in dismissedAnnouncementIds }) &&
+            !businessState.entitlements.effectiveIsPremium()
+        ) {
+            PromoAndAnnouncementsBanner(
+                config = businessState.globalConfig,
+                announcements = businessState.announcements,
+                dismissedIds = dismissedAnnouncementIds,
+                onDismissAnnouncement = { id -> dismissedAnnouncementIds = dismissedAnnouncementIds + id },
+                onActionClick = { route ->
+                    when (route) {
+                        "PROFILE_REDEEM" -> {
+                            subscriptionInitialTab = 1
+                            isSubscriptionSheetOpen = true
+                        }
+                        else -> {
+                            subscriptionInitialTab = 0
+                            isSubscriptionSheetOpen = true
+                        }
+                    }
+                },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 64.dp, start = 16.dp, end = 16.dp)
+            )
+        }
+
+        // App Version Policy Update Prompt
+        val updateReq = remember(businessState.versionPolicy) {
+            businessState.versionPolicy.evaluate(BuildConfig.VERSION_CODE)
+        }
+        if (updateReq == AppUpdateRequirement.REQUIRED_UPDATE ||
+            (updateReq == AppUpdateRequirement.RECOMMENDED_UPDATE && !dismissedUpdateDialog)
+        ) {
+            AppVersionUpdateDialog(
+                policy = businessState.versionPolicy,
+                requirement = updateReq,
+                onDismissRecommended = { dismissedUpdateDialog = true }
             )
         }
 

@@ -174,6 +174,9 @@ class LiveCredentialVault(private val context: Context) {
     fun getHighlightlyApiKey(): String =
         sanitizeSecretValue(BuildConfig.HIGHLIGHTLY_API_KEY).ifBlank { getRapidApiKey() }
 
+    fun getYouTubeApiKey(): String =
+        sanitizeSecretValue(BuildConfig.YOUTUBE_API_KEY)
+
     val hasTheSportsDbKeyFlow: Flow<Boolean> = context.liveVaultDataStore.data.map { prefs ->
         !prefs[KEY_THESPORTSDB_KEY].isNullOrBlank() || sanitizeSecretValue(BuildConfig.THESPORTSDB_API_KEY).isNotBlank()
     }

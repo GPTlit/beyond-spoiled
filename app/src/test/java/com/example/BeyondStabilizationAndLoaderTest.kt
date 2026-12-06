@@ -54,7 +54,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.GZIPOutputStream
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [36])
 class BeyondStabilizationAndLoaderTest {
 
     @get:Rule
@@ -88,11 +88,11 @@ class BeyondStabilizationAndLoaderTest {
             for (i in 1..20) {
                 val hour = (i % 10).toString().padStart(2, '0')
                 val min = ((i / 10) * 15).toString().padStart(2, '0')
-                append("""<programme start="20261205${hour}${min}00 +0000" stop="20261205${hour}5900 +0000" channel="beINSPORTS1.qa"><title>Match Programme $i vs Rival $i</title></programme>""")
+                append("""<programme start="20991205${hour}${min}00 +0000" stop="20991205${hour}5900 +0000" channel="beINSPORTS1.qa"><title>Match Programme $i vs Rival $i</title></programme>""")
             }
             append("</tv>")
         }
-        val minEndMs = XmltvEpgParser.parseXmltvTimestamp("20261201000000 +0000")
+        val minEndMs = XmltvEpgParser.parseXmltvTimestamp("20991201000000 +0000")
         val bounded = XmltvEpgParser.parse(
             inputStream = ByteArrayInputStream(xml.toByteArray(Charsets.UTF_8)),
             minEndEpochMs = minEndMs,

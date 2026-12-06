@@ -70,6 +70,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.VerifiedUser
 import com.example.live.data.api.ArabicSportsCatalog
@@ -129,6 +130,7 @@ fun LiveSettingsScreen(
     onToggleAudioToPhone: ((Boolean) -> Unit)? = null,
     onToggleMuteTvSpeakersForPhone: ((Boolean) -> Unit)? = null,
     onOpenBluetoothAudio: (() -> Unit)? = null,
+    onOpenNotificationSettings: (() -> Unit)? = null,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -334,6 +336,16 @@ fun LiveSettingsScreen(
                             accentTint = Color.White,
                             onClick = onOpenBluetoothAudio,
                             testTag = "settings_bluetooth_audio_card"
+                        )
+                    }
+                    if (onOpenNotificationSettings != null) {
+                        SettingsActionCard(
+                            icon = Icons.Rounded.NotificationsActive,
+                            title = "Automated Match & Release Alerts",
+                            subtitle = "Kickoff reminders, morning schedule, lineups, highlights & quiet hours",
+                            accentTint = Color.White,
+                            onClick = onOpenNotificationSettings,
+                            testTag = "settings_notifications_prefs_card"
                         )
                     }
                 }

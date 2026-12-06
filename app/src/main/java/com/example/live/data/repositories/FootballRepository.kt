@@ -13,6 +13,7 @@ import com.example.live.data.api.RyzellxApiParsers
 import com.example.live.data.api.RyzellxStandingsSplit
 import com.example.live.data.api.SupabaseRestClient
 import com.example.live.data.api.TimonFootballApiProvider
+import com.example.live.data.api.YouTubeHighlightsProvider
 import com.example.live.data.database.CachedFixtureDao
 import com.example.live.data.database.CachedFixtureEntity
 import com.example.live.data.database.CachedFootballPayloadEntity
@@ -27,6 +28,7 @@ import com.example.live.data.models.FootballMatch
 import com.example.live.data.models.LeagueCatalogItem
 import com.example.live.data.models.MatchDateFilter
 import com.example.live.data.models.MatchDetailBundle
+import com.example.live.data.models.MatchHighlightClip
 import com.example.live.data.models.MatchStatus
 import com.example.live.data.models.StandingZoneType
 import com.example.live.data.models.TeamInfo
@@ -48,6 +50,8 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
+import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
@@ -71,6 +75,9 @@ class FootballRepository(
     ),
     private val oneXApiProvider: OneXApiStreamingProvider = OneXApiStreamingProvider(
         apiKeyProvider = { credentialVault.getOneXApiKey() }
+    ),
+    private val youTubeHighlightsProvider: YouTubeHighlightsProvider = YouTubeHighlightsProvider(
+        apiKeyProvider = { credentialVault.getYouTubeApiKey() }
     )
 ) {
     companion object {
@@ -80,6 +87,7 @@ class FootballRepository(
         private const val META_TTL_MS = 90_000L
         private const val LEAGUES_TTL_MS = 30 * 60_000L
         private const val SCHEDULE_CACHE_TTL_MS = 10 * 60_000L
+        private const val HISTORICAL_FIXTURES_TTL_MS = 6 * 60 * 60_000L
         private const val LIVE_CACHE_TTL_MS = 35_000L
         private const val UPCOMING_MONTH_CACHE_TTL_MS = 25 * 60_000L
         private const val STANDINGS_TTL_MS = 20 * 60_000L
@@ -87,9 +95,14 @@ class FootballRepository(
         private const val MATCH_DETAIL_LIVE_TTL_MS = 45_000L
         private const val MATCH_DETAIL_UPCOMING_TTL_MS = 10 * 60_000L
         private const val MATCH_DETAIL_FINISHED_TTL_MS = 12 * 60 * 60_000L
+        private const val HIGHLIGHTS_FOUND_TTL_MS = 24 * 60 * 60_000L
+        private const val HIGHLIGHTS_EMPTY_EARLY_TTL_MS = 15 * 60_000L
+        private const val HIGHLIGHTS_EMPTY_MID_TTL_MS = 60 * 60_000L
+        private const val HIGHLIGHTS_EMPTY_LATE_TTL_MS = 6 * 60 * 60_000L
 
+        const val MAX_HISTORY_DAYS_BACK = 60
         private const val MAX_CONCURRENT_LEAGUE_CALLS = 4
-        private const val MAX_PRIORITIZED_LEAGUES_SYNC = 10
+        private const val MAX_PRIORITIZED_LEAGUES_SYNC = 12
     }
 
     private val _isLoading = MutableStateFlow(false)
@@ -187,6 +200,10 @@ class FootballRepository(
         val start = dateKeyForOffset(0)
         val (_, nextMonthEnd) = rangeKeysForUpcomingFilter(UpcomingRangeFilter.NEXT_MONTH)
         return start to nextMonthEnd
+    }
+
+    fun continuousHistoryStartDateKey(daysBack: Int): String {
+        return dateKeyForOffset(-daysBack.coerceIn(0, MAX_HISTORY_DAYS_BACK))
     }
 
     fun buildCalendarSlotsForMonth(
@@ -394,82 +411,136 @@ class FootballRepository(
         dateFilter: MatchDateFilter,
         forceRefresh: Boolean = false
     ) {
-        val dateKey = dateKeyFor(dateFilter)
+        refreshFixturesForDateKey(
+            dateKey = dateKeyFor(dateFilter),
+            forceRefresh = forceRefresh
+        )
+    }
+
+    suspend fun refreshFixturesForDateKey(
+        dateKey: String,
+        forceRefresh: Boolean = false
+    ) {
+        val todayKey = dateKeyForOffset(0)
+        val yesterdayKey = dateKeyForOffset(-1)
+        val isToday = dateKey == todayKey
+        val isPastDate = dateKey < todayKey
         coalesce("date_${dateKey}_$forceRefresh") {
             val cachedCount = fixtureDao.countFixturesForDate(dateKey)
             val lastFetched = lastDateRefreshMs[dateKey] ?: 0L
-            val ttl = if (dateFilter == MatchDateFilter.TODAY) 4 * 60_000L else SCHEDULE_CACHE_TTL_MS
+            val ttl = when {
+                isToday -> 4 * 60_000L
+                dateKey == yesterdayKey -> SCHEDULE_CACHE_TTL_MS
+                isPastDate -> HISTORICAL_FIXTURES_TTL_MS
+                else -> SCHEDULE_CACHE_TTL_MS
+            }
             val now = clockMs()
             if (!forceRefresh && cachedCount > 0 && lastFetched > 0L && (now - lastFetched) < ttl) {
                 return@coalesce
             }
-            _isLoading.value = true
-            _errorMessage.value = null
+            if (isToday) {
+                _isLoading.value = true
+                _errorMessage.value = null
+            }
             try {
                 val meta = refreshMeta(forceRefresh = false)
+                val primaryMatches = mutableListOf<FootballMatch>()
+                var resolvedPrimary = false
                 if (supabaseClient.isConfigured()) {
                     val sbRes = supabaseClient.fetchFixturesInRange(dateKey, dateKey)
                     if (sbRes.isSuccess) {
                         val sbMatches = deduplicateMatches(sbRes.getOrNull().orEmpty())
-                        if (sbMatches.isNotEmpty() || meta.matchesCount > 0) {
-                            val savedAt = clockMs()
-                            lastDateRefreshMs[dateKey] = savedAt
-                            fixtureDao.clearFixturesForDate(dateKey)
-                            if (sbMatches.isNotEmpty()) {
-                                fixtureDao.upsertFixtures(sbMatches.map { it.toEntity(savedAt) })
-                            }
-                            return@coalesce
+                        if (sbMatches.isNotEmpty() || (isToday && meta.matchesCount > 0)) {
+                            primaryMatches.addAll(sbMatches)
+                            resolvedPrimary = true
                         }
                     }
                 }
-                if (isRateLimitedNow(now)) return@coalesce
 
-                val slugs = resolvePrioritizedLeagueSlugs()
-                val compactDate = dateKey.replace("-", "")
-                val collected = mutableListOf<FootballMatch>()
                 var firstError: FootballApiResult.Error? = null
+                if (!resolvedPrimary && !isRateLimitedNow(now)) {
+                    val slugs = resolvePrioritizedLeagueSlugs()
+                    val compactDate = dateKey.replace("-", "")
+                    val collected = mutableListOf<FootballMatch>()
 
-                coroutineScope {
-                    slugs.map { slug ->
-                        async(Dispatchers.IO) {
-                            apiSemaphore.withPermit {
-                                val sbRes = provider.fetchScoreboard(slug, compactDate)
-                                when (sbRes) {
-                                    is FootballApiResult.Success -> {
-                                        recordRateLimit(sbRes.data.rateLimit)
-                                        sbRes.data.data
+                    coroutineScope {
+                        slugs.map { slug ->
+                            async(Dispatchers.IO) {
+                                apiSemaphore.withPermit {
+                                    val sbRes = provider.fetchScoreboard(slug, compactDate)
+                                    when (sbRes) {
+                                        is FootballApiResult.Success -> {
+                                            recordRateLimit(sbRes.data.rateLimit)
+                                            sbRes.data.data
+                                        }
+                                        is FootballApiResult.Error -> {
+                                            handleApiError(sbRes)
+                                            if (firstError == null) firstError = sbRes
+                                            emptyList()
+                                        }
+                                        is FootballApiResult.MissingApiKey -> emptyList()
                                     }
-                                    is FootballApiResult.Error -> {
-                                        handleApiError(sbRes)
-                                        if (firstError == null) firstError = sbRes
-                                        emptyList()
-                                    }
-                                    is FootballApiResult.MissingApiKey -> emptyList()
                                 }
                             }
-                        }
-                    }.awaitAll().forEach { collected.addAll(it) }
+                        }.awaitAll().forEach { collected.addAll(it) }
+                    }
+                    primaryMatches.addAll(
+                        collected.filter { it.dateKey == dateKey || it.dateKey.isBlank() }
+                            .map { if (it.dateKey.isBlank()) it.copy(dateKey = dateKey) else it }
+                    )
                 }
 
-                val filteredForDate = deduplicateMatches(
-                    collected.filter { it.dateKey == dateKey || it.dateKey.isBlank() }
+                val supplemented = if (primaryMatches.isEmpty() || isPastDate || isToday) {
+                    val fmMatches = runCatching {
+                        fotMobProvider.fetchFootballMatchesForDate(dateKey)
+                    }.getOrDefault(emptyList())
+                        .filter { it.dateKey == dateKey || it.dateKey.isBlank() }
                         .map { if (it.dateKey.isBlank()) it.copy(dateKey = dateKey) else it }
-                )
+                    deduplicateMatches(primaryMatches + fmMatches)
+                } else {
+                    deduplicateMatches(primaryMatches)
+                }
 
-                if (filteredForDate.isNotEmpty() || firstError == null) {
+                if (supplemented.isNotEmpty() || (!isPastDate && firstError == null)) {
                     val savedAt = clockMs()
                     lastDateRefreshMs[dateKey] = savedAt
-                    fixtureDao.clearFixturesForDate(dateKey)
-                    if (filteredForDate.isNotEmpty()) {
-                        fixtureDao.upsertFixtures(filteredForDate.map { it.toEntity(savedAt) })
+                    if (isToday) {
+                        fixtureDao.clearFixturesForDate(dateKey)
                     }
-                } else if (cachedCount == 0 && firstError != null) {
+                    if (supplemented.isNotEmpty()) {
+                        fixtureDao.upsertFixtures(supplemented.map { it.toEntity(savedAt) })
+                    }
+                } else if (isToday && cachedCount == 0 && firstError != null) {
                     _errorMessage.value = "Your internet connection is beyond our capabilities"
                 }
             } finally {
-                _isLoading.value = false
+                if (isToday) {
+                    _isLoading.value = false
+                }
             }
         }
+    }
+
+    suspend fun loadPreviousFixtureDays(
+        currentDaysBack: Int,
+        batchDays: Int = 3
+    ): Pair<Int, Boolean> {
+        val safeCurrent = currentDaysBack.coerceIn(0, MAX_HISTORY_DAYS_BACK)
+        val nextDaysBack = minOf(safeCurrent + batchDays.coerceAtLeast(1), MAX_HISTORY_DAYS_BACK)
+        if (nextDaysBack <= safeCurrent) {
+            return MAX_HISTORY_DAYS_BACK to false
+        }
+        val keysToLoad = ((safeCurrent + 1)..nextDaysBack).map { offset ->
+            dateKeyForOffset(-offset)
+        }
+        coroutineScope {
+            keysToLoad.map { dateKey ->
+                async(Dispatchers.IO) {
+                    runCatching { refreshFixturesForDateKey(dateKey, forceRefresh = false) }
+                }
+            }.awaitAll()
+        }
+        return nextDaysBack to (nextDaysBack < MAX_HISTORY_DAYS_BACK)
     }
 
     suspend fun refreshLiveFixtures(forceRefresh: Boolean = false) {
@@ -658,11 +729,16 @@ class FootballRepository(
 
             coroutineScope {
                 val secDeferred = async(Dispatchers.IO) {
-                    cachedSecondary?.bundles ?: fetchSecondaryEnrichments(match).also { fetched ->
+                    cachedSecondary?.bundles ?: fetchSecondaryEnrichments(match, forceRefresh).also { fetched ->
                         if (fetched.isNotEmpty()) {
+                            val secTtl = if (match.status == MatchStatus.FINISHED && fetched.all { it.highlights.isEmpty() }) {
+                                minOf(defaultDetailTtl, HIGHLIGHTS_EMPTY_EARLY_TTL_MS)
+                            } else {
+                                defaultDetailTtl
+                            }
                             secondaryDetailCache[match.id] = CachedSecondaryDetail(
                                 bundles = fetched,
-                                expiresAtMs = now + defaultDetailTtl
+                                expiresAtMs = now + secTtl
                             )
                         }
                     }
@@ -828,9 +904,14 @@ class FootballRepository(
                 )
 
                 if (merged != null) {
+                    val finalTtl = if (match.status == MatchStatus.FINISHED && merged.highlights.isEmpty()) {
+                        minOf(defaultDetailTtl, HIGHLIGHTS_EMPTY_EARLY_TTL_MS)
+                    } else {
+                        defaultDetailTtl
+                    }
                     finalDetailCache[match.id] = CachedFinalDetail(
                         bundle = merged,
-                        expiresAtMs = clockMs() + defaultDetailTtl
+                        expiresAtMs = clockMs() + finalTtl
                     )
                     Result.success(merged)
                 } else {
@@ -842,8 +923,11 @@ class FootballRepository(
         }
     }
 
-    private suspend fun fetchSecondaryEnrichments(match: FootballMatch): List<MatchDetailBundle> {
-        return withTimeoutOrNull(3_200L) {
+    private suspend fun fetchSecondaryEnrichments(
+        match: FootballMatch,
+        forceRefresh: Boolean = false
+    ): List<MatchDetailBundle> {
+        return withTimeoutOrNull(4_800L) {
             coroutineScope {
                 val fotMobDeferred = async(Dispatchers.IO) {
                     runCatching {
@@ -878,6 +962,20 @@ class FootballRepository(
                         val matched = FootballMatchEnricher.findBestFixtureMatch(match, candidates)
                             ?: return@runCatching null
                         highlightlyProvider.fetchMatchDetail(matched.id, match)
+                    }.getOrNull()
+                }
+                val ytHighlightsDeferred = async(Dispatchers.IO) {
+                    if (match.status != MatchStatus.FINISHED) return@async null
+                    runCatching {
+                        val clips = resolveYouTubeHighlightsCached(match, forceRefresh)
+                        if (clips.isNotEmpty()) {
+                            MatchDetailBundle(
+                                matchId = match.id,
+                                highlights = clips
+                            )
+                        } else {
+                            null
+                        }
                     }.getOrNull()
                 }
                 val oneXApiDeferred = async(Dispatchers.IO) {
@@ -916,11 +1014,130 @@ class FootballRepository(
                     fotMobDeferred.await(),
                     timonDeferred.await(),
                     highlightlyDeferred.await(),
+                    ytHighlightsDeferred.await(),
                     oneXApiDeferred.await(),
                     standingsSplitDeferred.await()
                 )
             }
         }.orEmpty()
+    }
+
+    suspend fun resolveYouTubeHighlightsCached(
+        match: FootballMatch,
+        forceRefresh: Boolean = false
+    ): List<MatchHighlightClip> {
+        if (match.status != MatchStatus.FINISHED) return emptyList()
+        val cacheKey = "yt_hl_${match.id}"
+        val now = clockMs()
+        val cached = footballCacheDao.getPayload(cacheKey)
+        if (!forceRefresh && cached != null && cached.expiresAtMs > now) {
+            return parseCachedHighlightsJson(cached.jsonPayload)
+        }
+
+        val discovered = youTubeHighlightsProvider.discoverHighlightsForMatch(match)
+        val ttl = if (discovered.isNotEmpty()) {
+            HIGHLIGHTS_FOUND_TTL_MS
+        } else {
+            val kickoffMs = match.kickoffEpochSeconds * 1000L
+            val ageSinceFinishMs = if (kickoffMs > 0L) (now - (kickoffMs + 2 * 3600_000L)).coerceAtLeast(0L) else 0L
+            when {
+                ageSinceFinishMs < 6 * 3600_000L -> HIGHLIGHTS_EMPTY_EARLY_TTL_MS
+                ageSinceFinishMs < 36 * 3600_000L -> HIGHLIGHTS_EMPTY_MID_TTL_MS
+                else -> HIGHLIGHTS_EMPTY_LATE_TTL_MS
+            }
+        }
+        footballCacheDao.upsertPayload(
+            CachedFootballPayloadEntity(
+                cacheKey = cacheKey,
+                payloadType = "YT_HIGHLIGHTS",
+                jsonPayload = serializeHighlightsJson(discovered),
+                fetchedAtMs = now,
+                expiresAtMs = now + ttl
+            )
+        )
+        if (discovered.isNotEmpty()) {
+            finalDetailCache.remove(match.id)
+            secondaryDetailCache.remove(match.id)
+        }
+        return discovered
+    }
+
+    suspend fun retryMissingHighlightsForRecentFinished(maxMatches: Int = 6): Int {
+        val startKey = dateKeyForOffset(-2)
+        val endKey = dateKeyForOffset(0)
+        val now = clockMs()
+        val recentFinished = fixtureDao.getFixturesInDateRange(startKey, endKey)
+            .map { it.toDomain() }
+            .filter { it.status == MatchStatus.FINISHED }
+            .sortedByDescending { it.kickoffEpochSeconds }
+
+        var checked = 0
+        var discoveredCount = 0
+        for (match in recentFinished) {
+            if (checked >= maxMatches) break
+            val cacheKey = "yt_hl_${match.id}"
+            val cached = footballCacheDao.getPayload(cacheKey)
+            if (cached != null && cached.expiresAtMs > now) {
+                continue
+            }
+            checked++
+            val clips = runCatching { resolveYouTubeHighlightsCached(match, forceRefresh = true) }
+                .getOrDefault(emptyList())
+            if (clips.isNotEmpty()) {
+                discoveredCount++
+            }
+        }
+        return discoveredCount
+    }
+
+    private fun serializeHighlightsJson(clips: List<MatchHighlightClip>): String {
+        val arr = JSONArray()
+        clips.forEach { clip ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", clip.id)
+                    put("title", clip.title)
+                    put("videoUrl", clip.videoUrl)
+                    if (!clip.thumbnailUrl.isNullOrBlank()) put("thumbnailUrl", clip.thumbnailUrl)
+                    if (!clip.minute.isNullOrBlank()) put("minute", clip.minute)
+                    put("isEmbedOnly", clip.isEmbedOnly)
+                    if (!clip.durationLabel.isNullOrBlank()) put("durationLabel", clip.durationLabel)
+                    if (!clip.descriptionSummary.isNullOrBlank()) put("descriptionSummary", clip.descriptionSummary)
+                    if (clip.publishedAtMs != null) put("publishedAtMs", clip.publishedAtMs)
+                    if (!clip.youtubeVideoId.isNullOrBlank()) put("youtubeVideoId", clip.youtubeVideoId)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun parseCachedHighlightsJson(raw: String): List<MatchHighlightClip> {
+        return runCatching {
+            val arr = JSONArray(raw.ifBlank { "[]" })
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id").trim()
+                    val title = obj.optString("title").trim()
+                    val url = obj.optString("videoUrl").trim()
+                    if (id.isBlank() || title.isBlank() || url.isBlank()) continue
+                    add(
+                        MatchHighlightClip(
+                            id = id,
+                            title = title,
+                            videoUrl = url,
+                            thumbnailUrl = obj.optString("thumbnailUrl").takeIf { it.isNotBlank() },
+                            minute = obj.optString("minute").takeIf { it.isNotBlank() },
+                            isEmbedOnly = obj.optBoolean("isEmbedOnly", true),
+                            durationLabel = obj.optString("durationLabel").takeIf { it.isNotBlank() },
+                            descriptionSummary = obj.optString("descriptionSummary").takeIf { it.isNotBlank() },
+                            publishedAtMs = if (obj.has("publishedAtMs")) obj.optLong("publishedAtMs") else null,
+                            youtubeVideoId = obj.optString("youtubeVideoId").takeIf { it.isNotBlank() }
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
     }
 
     suspend fun fetchCompetitionOverview(category: CompetitionCategory): CompetitionOverviewBundle {
@@ -1310,7 +1527,7 @@ class FootballRepository(
         val activeSlugs = catalog.filter { it.active }.map { it.slug }.toSet()
 
         val favSlugs = favorites.mapNotNull { it.defaultSlug }
-        val combined = (favSlugs + LivescoreFootballProvider.PRIORITIZED_LEAGUE_SLUGS).distinct()
+        val combined = (favSlugs + listOf("uefa.champions", "uefa.europa") + LivescoreFootballProvider.PRIORITIZED_LEAGUE_SLUGS).distinct()
         val resolved = if (activeSlugs.isNotEmpty()) {
             val matching = combined.filter { it in activeSlugs }
             if (matching.isNotEmpty()) matching else catalog.filter { it.active }.map { it.slug }

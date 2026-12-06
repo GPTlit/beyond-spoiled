@@ -215,7 +215,11 @@ object FootballMatchEnricher {
             } else {
                 byUrl[key] = existing.copy(
                     thumbnailUrl = existing.thumbnailUrl ?: clip.thumbnailUrl,
-                    minute = existing.minute ?: clip.minute
+                    minute = existing.minute ?: clip.minute,
+                    durationLabel = existing.durationLabel ?: clip.durationLabel,
+                    descriptionSummary = existing.descriptionSummary ?: clip.descriptionSummary,
+                    publishedAtMs = existing.publishedAtMs ?: clip.publishedAtMs,
+                    youtubeVideoId = existing.youtubeVideoId ?: clip.youtubeVideoId
                 )
             }
         }

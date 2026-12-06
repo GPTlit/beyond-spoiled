@@ -121,6 +121,8 @@ fun LiveHubScreen(
     val isProviderBusy by viewModel.isProviderBusy.collectAsState()
     val hasMoreRemoteChannels by viewModel.hasMoreRemoteChannels.collectAsState()
     val isLoadingMoreChannels by viewModel.isLoadingMoreChannels.collectAsState()
+    val isLoadingOlderFixtures by viewModel.isLoadingOlderFixtures.collectAsState()
+    val hasMoreOlderFixtures by viewModel.hasMoreOlderFixtures.collectAsState()
 
     var showFilterSheet by remember { mutableStateOf(false) }
 
@@ -154,6 +156,32 @@ fun LiveHubScreen(
         }.collect { (lastVisible, totalItems) ->
             if (totalItems > 4 && lastVisible >= totalItems - 6 && hasMoreRemoteChannels && !isLoadingMoreChannels) {
                 viewModel.loadMoreRemoteChannels()
+            }
+        }
+    }
+
+    LaunchedEffect(
+        listState,
+        selectedTab,
+        continuousFixtures.size,
+        hasMoreOlderFixtures,
+        isLoadingOlderFixtures,
+        searchQuery
+    ) {
+        if (selectedTab != LiveSectionTab.LIVE_MATCHES ||
+            searchQuery.isNotBlank() ||
+            !hasMoreOlderFixtures ||
+            isLoadingOlderFixtures
+        ) {
+            return@LaunchedEffect
+        }
+        snapshotFlow {
+            val layout = listState.layoutInfo
+            val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: 0
+            lastVisible to layout.totalItemsCount
+        }.collect { (lastVisible, totalItems) ->
+            if (totalItems > 3 && lastVisible >= totalItems - 5 && hasMoreOlderFixtures && !isLoadingOlderFixtures) {
+                viewModel.loadOlderFixtures()
             }
         }
     }
@@ -426,7 +454,10 @@ fun LiveHubScreen(
                     onOpenCompetitionOverview = { viewModel.openCompetitionOverview(it) },
                     onOpenClubOverview = { id, name, logo, comp ->
                         viewModel.openClubOverview(comp, id, name, logo)
-                    }
+                    },
+                    isLoadingOlder = isLoadingOlderFixtures,
+                    hasMoreOlder = hasMoreOlderFixtures,
+                    onLoadOlder = { viewModel.loadOlderFixtures() }
                 )
                 if (searchQuery.isNotBlank() && (displayedChannels.isNotEmpty() || isLoadingMoreChannels)) {
                     item(key = "live_matches_search_channels_header") {

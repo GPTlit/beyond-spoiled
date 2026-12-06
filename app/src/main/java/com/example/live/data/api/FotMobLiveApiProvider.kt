@@ -448,6 +448,135 @@ class FotMobLiveApiProvider(
         }.getOrDefault(emptyList())
     }
 
+    suspend fun fetchFootballMatchesForDate(dateKey: String): List<FootballMatch> = withContext(Dispatchers.IO) {
+        val compactDate = dateKey.replace("-", "").trim()
+        if (compactDate.length != 8) return@withContext emptyList()
+        val raw = executeGet("$baseUrl/api/matches?date=$compactDate") ?: return@withContext emptyList()
+        parseFootballMatchesJson(raw, dateKey)
+    }
+
+    internal fun parseFootballMatchesJson(rawJson: String, fallbackDateKey: String): List<FootballMatch> {
+        return runCatching {
+            val trimmed = rawJson.trim()
+            if (trimmed.isEmpty()) return emptyList()
+            val out = mutableListOf<FootballMatch>()
+            val dateFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+                timeZone = TimeZone.getDefault()
+            }
+
+            fun collectFromMatchesArray(
+                arr: JSONArray?,
+                leagueName: String,
+                leagueId: Int,
+                country: String
+            ) {
+                if (arr == null) return
+                val cat = CompetitionCategory.fromLeague(leagueId, leagueName, country)
+                if (cat == CompetitionCategory.OTHER && leagueName.isBlank()) return
+                for (i in 0 until arr.length()) {
+                    val m = arr.optJSONObject(i) ?: continue
+                    val idStr = m.opt("id")?.toString()?.takeIf { it.isNotBlank() && it != "null" } ?: continue
+                    val homeObj = m.optJSONObject("home") ?: m.optJSONObject("homeTeam") ?: continue
+                    val awayObj = m.optJSONObject("away") ?: m.optJSONObject("awayTeam") ?: continue
+                    val homeName = homeObj.optString("name").ifBlank { homeObj.optString("longName") }.trim()
+                    val awayName = awayObj.optString("name").ifBlank { awayObj.optString("longName") }.trim()
+                    if (homeName.isBlank() || awayName.isBlank()) continue
+
+                    val homeId = homeObj.optInt("id", 0)
+                    val awayId = awayObj.optInt("id", 0)
+                    val statusObj = m.optJSONObject("status")
+                    val isCancelled = statusObj?.optBoolean("cancelled", false) == true
+                    val isFinished = statusObj?.optBoolean("finished", false) == true
+                    val isStarted = statusObj?.optBoolean("started", false) == true
+                    val isOngoing = statusObj?.optBoolean("ongoing", false) == true
+                    val status = when {
+                        isCancelled -> com.example.live.data.models.MatchStatus.POSTPONED
+                        isFinished -> com.example.live.data.models.MatchStatus.FINISHED
+                        isOngoing || (isStarted && !isFinished) -> com.example.live.data.models.MatchStatus.LIVE
+                        else -> com.example.live.data.models.MatchStatus.UPCOMING
+                    }
+
+                    val reasonShort = statusObj?.optJSONObject("reason")?.optString("short").orEmpty()
+                    val liveMinStr = statusObj?.optJSONObject("liveTime")?.optString("short").orEmpty()
+                    val elapsedMin = liveMinStr.filter { it.isDigit() }.toIntOrNull()
+                    val statusShort = when (status) {
+                        com.example.live.data.models.MatchStatus.FINISHED -> reasonShort.ifBlank { "FT" }
+                        com.example.live.data.models.MatchStatus.LIVE -> liveMinStr.ifBlank { "LIVE" }
+                        com.example.live.data.models.MatchStatus.POSTPONED -> reasonShort.ifBlank { "PST" }
+                        com.example.live.data.models.MatchStatus.UPCOMING -> ""
+                    }
+
+                    val scoreStr = statusObj?.optString("scoreStr").orEmpty()
+                    val parsedPair = if (scoreStr.contains("-")) {
+                        val parts = scoreStr.split("-").mapNotNull { it.trim().toIntOrNull() }
+                        if (parts.size == 2) parts[0] to parts[1] else null
+                    } else null
+                    val homeScore = if (homeObj.has("score") && !homeObj.isNull("score")) {
+                        homeObj.optInt("score")
+                    } else {
+                        parsedPair?.first
+                    }
+                    val awayScore = if (awayObj.has("score") && !awayObj.isNull("score")) {
+                        awayObj.optInt("score")
+                    } else {
+                        parsedPair?.second
+                    }
+
+                    val utcTime = statusObj?.optString("utcTime")
+                        ?.ifBlank { m.optString("utcTime") }
+                        ?.ifBlank { m.optString("kickoff") }
+                        .orEmpty()
+                    val kickoffSec = parseIsoToEpochSeconds(utcTime)
+                    val dateKey = if (kickoffSec > 0L) {
+                        dateFmt.format(Date(kickoffSec * 1000L))
+                    } else {
+                        fallbackDateKey
+                    }
+
+                    val homeLogo = homeObj.optString("logo").takeIf { it.startsWith("http") }
+                        ?: if (homeId > 0) "https://images.fotmob.com/image_resources/logo/teamlogo/${homeId}_small.png" else null
+                    val awayLogo = awayObj.optString("logo").takeIf { it.startsWith("http") }
+                        ?: if (awayId > 0) "https://images.fotmob.com/image_resources/logo/teamlogo/${awayId}_small.png" else null
+
+                    out.add(
+                        FootballMatch(
+                            id = "fm_$idStr",
+                            competitionId = leagueId,
+                            competitionName = leagueName.ifBlank { cat.displayName },
+                            competitionLogoUrl = null,
+                            competitionCountry = country,
+                            competitionCategory = cat,
+                            homeTeam = com.example.live.data.models.TeamInfo(homeId, homeName, homeLogo),
+                            awayTeam = com.example.live.data.models.TeamInfo(awayId, awayName, awayLogo),
+                            kickoffEpochSeconds = kickoffSec,
+                            dateKey = dateKey,
+                            status = status,
+                            statusShort = statusShort,
+                            elapsedMinutes = elapsedMin,
+                            homeScore = if (status == com.example.live.data.models.MatchStatus.UPCOMING) null else homeScore,
+                            awayScore = if (status == com.example.live.data.models.MatchStatus.UPCOMING) null else awayScore,
+                            leagueSlug = cat.defaultSlug
+                        )
+                    )
+                }
+            }
+
+            val root = JSONObject(trimmed)
+            val dataObj = root.optJSONObject("data") ?: root
+            val leaguesArr = dataObj.optJSONArray("leagues")
+            if (leaguesArr != null) {
+                for (i in 0 until leaguesArr.length()) {
+                    val lObj = leaguesArr.optJSONObject(i) ?: continue
+                    val lName = lObj.optString("name", "")
+                    val lId = lObj.optInt("primaryId", lObj.optInt("id", 0))
+                    val cCode = lObj.optString("ccode", "")
+                    collectFromMatchesArray(lObj.optJSONArray("matches"), lName, lId, cCode)
+                }
+            }
+            out.distinctBy { it.id }
+        }.getOrDefault(emptyList())
+    }
+
     internal fun parseMatchDetailJson(rawJson: String, targetMatch: FootballMatch): MatchDetailBundle? {
         return runCatching {
             val rootRaw = JSONObject(rawJson)
