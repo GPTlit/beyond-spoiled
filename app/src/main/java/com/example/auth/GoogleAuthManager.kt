@@ -3,6 +3,7 @@ package com.example.auth
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.os.Build
 import android.util.Log
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
@@ -11,6 +12,8 @@ import androidx.credentials.GetCredentialRequest
 import androidx.credentials.GetCredentialResponse
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.NoCredentialException
+import com.google.android.gms.common.ConnectionResult
+import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -104,11 +107,31 @@ class GoogleAuthManager(
         }
     }
 
+    private fun isHuaweiOrMissingGms(): Pair<Boolean, Boolean> {
+        val mfr = Build.MANUFACTURER.orEmpty().lowercase()
+        val brand = Build.BRAND.orEmpty().lowercase()
+        val isHuawei = mfr.contains("huawei") || brand.contains("huawei") || mfr.contains("honor") || brand.contains("honor")
+        val gmsMissing = runCatching {
+            GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(context) != ConnectionResult.SUCCESS
+        }.getOrDefault(false)
+        return isHuawei to gmsMissing
+    }
+
     suspend fun signInWithGoogle(): Result<FirebaseUser> {
         val firebaseAuth = auth
             ?: return Result.failure(
                 IllegalStateException("Firebase is not initialized. Please rebuild the app with google-services.json.")
             )
+
+        val (isHuawei, gmsMissing) = isHuaweiOrMissingGms()
+        if (gmsMissing) {
+            val hint = if (isHuawei) {
+                "Google Play Services is missing on this Huawei device (HMS-only). Install GMS/microG on compatible Huawei models, or use a GMS Android phone."
+            } else {
+                "Google Play Services is unavailable or outdated on this device. Update Google Play Services to sign in with Google."
+            }
+            return Result.failure(IllegalStateException(hint))
+        }
 
         val activityContext = context.findActivity() ?: context
 
@@ -153,10 +176,20 @@ class GoogleAuthManager(
             Result.failure(Exception("Sign-in cancelled. Please choose a Google account to continue."))
         } catch (e: NoCredentialException) {
             Log.w("Auth", "No Google account available on device: ${e.message}", e)
-            Result.failure(Exception("No Google account found on this device. Add a Google account in device Settings first."))
+            val msg = if (isHuawei) {
+                "Huawei devices without official Google Mobile Services cannot use Google Credential Manager unless GMS/microG is configured. You can also sign in on a GMS phone."
+            } else {
+                "No Google account found on this device. Add a Google account in device Settings first."
+            }
+            Result.failure(Exception(msg))
         } catch (e: Exception) {
             Log.e("Auth", "Google Sign-In failed", e)
-            Result.failure(e)
+            val errMsg = if (isHuawei && (e.message?.contains("provider", ignoreCase = true) == true || e.message?.contains("GMS", ignoreCase = true) == true)) {
+                "Google Sign-In requires Google Mobile Services (not built into newer Huawei HMS phones)."
+            } else {
+                e.message ?: "Google Sign-In failed"
+            }
+            Result.failure(Exception(errMsg, e))
         }
     }
 

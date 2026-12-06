@@ -213,12 +213,7 @@ class SupabaseHybridArchitectureTest {
             statusShort = "LIVE"
         )
         val splMatched = MatchChannelMatcher.matchChannelsForFixture(splMatch, allChannels, emptyList())
-        assertTrue(splMatched.isNotEmpty())
-        assertTrue(
-            splMatched.first().channel.name.contains("Thmanyah", ignoreCase = true) ||
-                splMatched.first().channel.name.contains("Thamanya", ignoreCase = true) ||
-                splMatched.first().channel.name.contains("SSC", ignoreCase = true)
-        )
+        assertTrue(splMatched.isEmpty())
 
         val cafMatch = FootballMatch(
             id = "lsf_caf_303",
@@ -233,8 +228,7 @@ class SupabaseHybridArchitectureTest {
             statusShort = "LIVE"
         )
         val cafMatched = MatchChannelMatcher.matchChannelsForFixture(cafMatch, allChannels, emptyList())
-        assertTrue(cafMatched.any { it.channel.name.contains("SuperSport", ignoreCase = true) })
-        assertTrue(cafMatched.any { it.channel.name.contains("ESPN Africa", ignoreCase = true) })
+        assertTrue(cafMatched.isEmpty())
     }
 
     @Test

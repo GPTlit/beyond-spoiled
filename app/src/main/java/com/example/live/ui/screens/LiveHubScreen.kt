@@ -59,6 +59,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -74,6 +75,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.live.data.api.ArabicSportsCatalog
+import com.example.live.data.models.LiveChannel
 import com.example.live.domain.models.LiveSectionTab
 import com.example.live.ui.LiveViewModel
 import com.example.live.ui.components.ChannelDetailsSheetDialog
@@ -95,6 +97,7 @@ private val FILTER_LANGUAGE_OPTIONS = listOf("Arabic", "English", "French", "Spa
 @Composable
 fun LiveHubScreen(
     viewModel: LiveViewModel,
+    onWatchChannel: (LiveChannel) -> Unit = { viewModel.playLiveChannel(it) },
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
@@ -160,6 +163,32 @@ fun LiveHubScreen(
         }
     }
 
+    var hasAutoScrolledToToday by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(selectedTab, continuousFixtures) {
+        if (selectedTab != LiveSectionTab.LIVE_MATCHES || hasAutoScrolledToToday || continuousFixtures.isEmpty()) {
+            return@LaunchedEffect
+        }
+        val todayKey = viewModel.todayDateKey()
+        val distinctKeys = continuousFixtures.map { it.match.dateKey.ifBlank { "Upcoming" } }.distinct()
+        val targetDateKey = distinctKeys.firstOrNull { it >= todayKey } ?: distinctKeys.lastOrNull()
+        if (targetDateKey != null) {
+            val targetItemKey = "fixture_date_hdr_$targetDateKey"
+            val idx = listState.layoutInfo.totalItemsCount.takeIf { it > 0 }?.let {
+                // Header items occupy: 0 = live_top_header, 1 = live_two_step_switcher, 2 = stickyHeader, 3 = LoadEarlier?, then date groups
+                val keysBeforeTarget = distinctKeys.indexOf(targetDateKey)
+                val matchesBeforeTarget = continuousFixtures.count { (it.match.dateKey.ifBlank { "Upcoming" }) < targetDateKey }
+                val loadEarlierOffset = if (hasMoreOlderFixtures || isLoadingOlderFixtures) 1 else 0
+                val estimatedIdx = 3 + loadEarlierOffset + keysBeforeTarget + matchesBeforeTarget
+                estimatedIdx.coerceAtLeast(3)
+            }
+            hasAutoScrolledToToday = true
+            if (idx != null && distinctKeys.indexOf(targetDateKey) > 0) {
+                runCatching { listState.scrollToItem(index = idx) }
+            }
+        }
+    }
+
     LaunchedEffect(
         listState,
         selectedTab,
@@ -177,10 +206,9 @@ fun LiveHubScreen(
         }
         snapshotFlow {
             val layout = listState.layoutInfo
-            val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: 0
-            lastVisible to layout.totalItemsCount
-        }.collect { (lastVisible, totalItems) ->
-            if (totalItems > 3 && lastVisible >= totalItems - 5 && hasMoreOlderFixtures && !isLoadingOlderFixtures) {
+            layout.visibleItemsInfo.firstOrNull()?.index ?: Int.MAX_VALUE
+        }.collect { firstVisible ->
+            if (continuousFixtures.isNotEmpty() && firstVisible <= 3 && hasMoreOlderFixtures && !isLoadingOlderFixtures) {
                 viewModel.loadOlderFixtures()
             }
         }
@@ -283,10 +311,14 @@ fun LiveHubScreen(
                             animationSpec = if (runtimeConfig.enableRichMotion) spring() else snap(),
                             label = "liveStepScale_${tab.name}"
                         )
+                        val tabTitle = when (tab) {
+                            LiveSectionTab.LIVE_MATCHES -> strings.liveMatchesTab
+                            LiveSectionTab.ALL_CHANNELS -> strings.liveChannelsTab
+                        }
                         val labelText = if (tab == LiveSectionTab.ALL_CHANNELS && totalChannelCount > 0) {
-                            "${tab.label} ($totalChannelCount)"
+                            "$tabTitle ($totalChannelCount)"
                         } else {
-                            tab.label
+                            tabTitle
                         }
                         Box(
                             modifier = Modifier
@@ -448,7 +480,7 @@ fun LiveHubScreen(
                     isLoading = isLoadingFixtures,
                     errorMessage = fixtureError,
                     onMatchClick = { viewModel.openMatchDetail(it.match) },
-                    onWatchChannel = { viewModel.playLiveChannel(it) },
+                    onWatchChannel = { onWatchChannel(it) },
                     onRefresh = { viewModel.refreshAll() },
                     onOpenSettings = { viewModel.openSettings() },
                     onOpenCompetitionOverview = { viewModel.openCompetitionOverview(it) },
@@ -496,7 +528,7 @@ fun LiveHubScreen(
                         ) {
                             LiveChannelGridButton(
                                 channel = pair[0],
-                                onClick = { viewModel.playLiveChannel(pair[0]) },
+                                onClick = { onWatchChannel(pair[0]) },
                                 onToggleFavorite = { viewModel.toggleFavorite(pair[0]) },
                                 onLongClick = { viewModel.inspectChannel(pair[0]) },
                                 modifier = Modifier.weight(1f)
@@ -504,7 +536,7 @@ fun LiveHubScreen(
                             if (pair.size > 1) {
                                 LiveChannelGridButton(
                                     channel = pair[1],
-                                    onClick = { viewModel.playLiveChannel(pair[1]) },
+                                    onClick = { onWatchChannel(pair[1]) },
                                     onToggleFavorite = { viewModel.toggleFavorite(pair[1]) },
                                     onLongClick = { viewModel.inspectChannel(pair[1]) },
                                     modifier = Modifier.weight(1f)
@@ -594,7 +626,7 @@ fun LiveHubScreen(
                         ) {
                             LiveChannelGridButton(
                                 channel = pair[0],
-                                onClick = { viewModel.playLiveChannel(pair[0]) },
+                                onClick = { onWatchChannel(pair[0]) },
                                 onToggleFavorite = { viewModel.toggleFavorite(pair[0]) },
                                 onLongClick = { viewModel.inspectChannel(pair[0]) },
                                 modifier = Modifier.weight(1f)
@@ -602,7 +634,7 @@ fun LiveHubScreen(
                             if (pair.size > 1) {
                                 LiveChannelGridButton(
                                     channel = pair[1],
-                                    onClick = { viewModel.playLiveChannel(pair[1]) },
+                                    onClick = { onWatchChannel(pair[1]) },
                                     onToggleFavorite = { viewModel.toggleFavorite(pair[1]) },
                                     onLongClick = { viewModel.inspectChannel(pair[1]) },
                                     modifier = Modifier.weight(1f)
@@ -881,7 +913,7 @@ fun LiveHubScreen(
                 channel = inspected,
                 nowNextEpg = null,
                 alternateSources = alternateSources,
-                onPlayPrimary = { viewModel.playLiveChannel(inspected) },
+                onPlayPrimary = { onWatchChannel(inspected) },
                 onPlayMirror = { src -> viewModel.playVerifiedMirrorUrl(inspected, src) },
                 onDismiss = { viewModel.dismissChannelInspection() }
             )

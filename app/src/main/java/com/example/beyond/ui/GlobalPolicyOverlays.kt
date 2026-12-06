@@ -286,3 +286,62 @@ fun PromoAndAnnouncementsBanner(
         }
     }
 }
+
+@Composable
+fun PaywallRequiredDialog(
+    title: String,
+    message: String,
+    subscribeLabel: String,
+    redeemLabel: String,
+    closeLabel: String,
+    onSubscribe: () -> Unit,
+    onRedeemCode: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("paywall_required_dialog"),
+        title = {
+            Text(
+                text = title,
+                color = cs.onSurface,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = message,
+                    color = cs.onSurfaceVariant,
+                    fontSize = 14.sp
+                )
+                OutlinedButton(
+                    onClick = onRedeemCode,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("paywall_redeem_button")
+                ) {
+                    Text(redeemLabel, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onSubscribe,
+                modifier = Modifier.testTag("paywall_subscribe_button")
+            ) {
+                Text(subscribeLabel, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("paywall_dismiss_button")
+            ) {
+                Text(closeLabel)
+            }
+        }
+    )
+}
+

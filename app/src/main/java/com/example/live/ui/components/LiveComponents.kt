@@ -69,6 +69,7 @@ import com.example.live.data.models.MatchStatus
 import com.example.live.data.repositories.BroadcastMatchConfidence
 import com.example.live.data.repositories.NowNextEpg
 import com.example.live.domain.models.MatchWithChannels
+import com.example.prefs.LocalAppStrings
 import com.example.ui.theme.AccentCyan
 import com.example.ui.theme.ButtonDarkGray
 import com.example.ui.theme.DarkDivider
@@ -961,6 +962,7 @@ fun CompetitionFilterRow(
     onSelect: (CompetitionCategory) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val strings = LocalAppStrings.current
     LazyRow(
         modifier = modifier.fillMaxWidth(),
         contentPadding = PaddingValues(horizontal = 16.dp),
@@ -976,7 +978,7 @@ fun CompetitionFilterRow(
                     .padding(horizontal = 14.dp, vertical = 7.dp)
             ) {
                 Text(
-                    text = cat.shortName,
+                    text = strings.localizedCompetition(cat.shortName),
                     color = if (isSelected) Color.Black else Color.White,
                     fontSize = 12.5.sp,
                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium

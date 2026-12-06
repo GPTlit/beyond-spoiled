@@ -85,6 +85,16 @@ Deno.serve(async (req) => {
 
   const action = String(body?.action ?? "get_bootstrap").trim();
 
+  const detectedHeaderCountry = (
+    req.headers.get("cf-ipcountry") ??
+    req.headers.get("x-vercel-ip-country") ??
+    req.headers.get("x-country-code") ??
+    ""
+  ).trim().toUpperCase();
+  const validDetectedCountry = /^[A-Z]{2}$/.test(detectedHeaderCountry) && detectedHeaderCountry !== "XX"
+    ? detectedHeaderCountry
+    : null;
+
   // Public bootstrap (allows pre-sign-in maintenance / version / plans / global flags)
   if (action === "get_public_bootstrap") {
     const [
@@ -108,6 +118,7 @@ Deno.serve(async (req) => {
     ]);
 
     return jsonResponse({
+      detectedCountryCode: validDetectedCountry,
       plans: plans ?? [],
       regionalPricing: regionalPricing ?? [],
       globalConfig: globalConfig ?? null,
@@ -127,7 +138,7 @@ Deno.serve(async (req) => {
 
   try {
     const userRow = await ensureBeyondUserRecord(supabase, verified, {
-      countryCode: typeof body?.countryCode === "string" ? body.countryCode : undefined,
+      countryCode: validDetectedCountry ?? (typeof body?.countryCode === "string" ? body.countryCode : undefined),
       timezone: typeof body?.timezone === "string" ? body.timezone : undefined,
       handle: typeof body?.handle === "string" ? body.handle : undefined,
     });
@@ -150,6 +161,7 @@ Deno.serve(async (req) => {
           { data: regionalPricing },
           { data: globalConfig },
           { data: versionPolicy },
+          { data: featurePerms },
           { data: announcements },
           { data: referralConfig },
           { data: myReferrals },
@@ -165,6 +177,7 @@ Deno.serve(async (req) => {
           supabase.from("beyond_regional_pricing").select("*").eq("is_active", true),
           supabase.from("beyond_global_config").select("*").eq("id", "default").maybeSingle(),
           supabase.from("beyond_app_version_policies").select("*").eq("platform", "android").maybeSingle(),
+          supabase.from("beyond_feature_permissions").select("*"),
           supabase.from("beyond_announcements").select("*").eq("is_active", true).order("created_at", { ascending: false }).limit(8),
           supabase.from("beyond_referral_config").select("*").eq("is_active", true),
           supabase.from("beyond_referrals").select("*").eq("inviter_user_id", verified.userId).order("created_at", { ascending: false }),
@@ -199,9 +212,11 @@ Deno.serve(async (req) => {
         );
 
         return jsonResponse({
+          detectedCountryCode: validDetectedCountry,
           user: userRow,
           adminAccess,
           entitlements,
+          featurePermissions: featurePerms ?? [],
           plans: plans ?? [],
           regionalPricing: regionalPricing ?? [],
           globalConfig: globalConfig ?? null,

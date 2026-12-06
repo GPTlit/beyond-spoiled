@@ -51,9 +51,14 @@ import com.example.live.data.models.FootballMatch
 import com.example.live.data.models.HeadToHeadSummary
 import com.example.live.data.models.KeyPlayerComparison
 import com.example.live.data.models.LiveChannel
+import com.example.live.data.models.MatchEventType
 import com.example.live.data.models.MatchHighlightClip
+import com.example.live.data.models.MatchPlayer
+import com.example.live.data.models.MatchTimelineEvent
 import com.example.live.data.models.PredictionChoice
 import com.example.live.data.models.TeamFormSummary
+import com.example.live.data.models.TeamLineup
+import com.example.live.data.models.TeamSide
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -974,6 +979,24 @@ fun MatchHighlightsCard(
                                 )
                             }
                         }
+                        if (!clip.youtubeVideoId.isNullOrBlank() || clip.videoUrl.contains("youtu", ignoreCase = true)) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(8.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color(0xFFDC2626))
+                                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                                    .testTag("highlight_youtube_badge_${clip.id}")
+                            ) {
+                                Text(
+                                    text = "YouTube",
+                                    color = Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                        }
                         if (!clip.durationLabel.isNullOrBlank()) {
                             Box(
                                 modifier = Modifier
@@ -1031,6 +1054,151 @@ fun MatchHighlightsCard(
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold
                             )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SubstitutedPlayersCard(
+    teamName: String,
+    lineup: TeamLineup?,
+    timelineEvents: List<MatchTimelineEvent>,
+    selectedSide: TeamSide,
+    onPlayerClick: (MatchPlayer) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val subEvents = remember(timelineEvents, selectedSide) {
+        timelineEvents.filter {
+            it.type == MatchEventType.SUBSTITUTION && it.teamSide == selectedSide
+        }
+    }
+    val subbedInPlayers = remember(lineup) {
+        lineup?.subbedInPlayers.orEmpty()
+    }
+    if (subEvents.isEmpty() && subbedInPlayers.isEmpty()) return
+
+    val playerByName = remember(lineup) {
+        buildMap {
+            lineup?.let { l ->
+                (l.starters + l.subbedInPlayers + l.benchPlayers).forEach { p ->
+                    put(p.name.lowercase(Locale.US), p)
+                }
+            }
+        }
+    }
+
+    ScoreSectionCard(
+        title = "Substitutions · $teamName",
+        modifier = modifier.testTag("substituted_players_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (subEvents.isNotEmpty()) {
+                subEvents.forEachIndexed { idx, ev ->
+                    val inName = ev.playerName?.takeIf { it.isNotBlank() } ?: ev.title
+                    val outName = ev.assistPlayerName?.takeIf { it.isNotBlank() } ?: ev.subtitle
+                    val inPlayer = playerByName[inName.lowercase(Locale.US)]
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(ScoreCenterColors.CardHeaderBg)
+                            .let { base ->
+                                if (inPlayer != null) base.clickable { onPlayerClick(inPlayer) } else base
+                            }
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                            .testTag("sub_event_row_$idx"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(ScoreCenterColors.StatBoxDark)
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = ev.minute.ifBlank { "Sub" },
+                                color = ScoreCenterColors.AccentBlue,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "↑ $inName",
+                                color = Color(0xFF4ADE80),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (!outName.isNullOrBlank()) {
+                                Text(
+                                    text = "↓ $outName",
+                                    color = Color(0xFFF87171),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                subbedInPlayers.forEachIndexed { idx, p ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(ScoreCenterColors.CardHeaderBg)
+                            .clickable { onPlayerClick(p) }
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                            .testTag("sub_player_row_$idx"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(ScoreCenterColors.StatBoxDark)
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = p.subMinute?.takeIf { it.isNotBlank() } ?: "Sub",
+                                color = ScoreCenterColors.AccentBlue,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "↑ ${p.name}",
+                                color = Color(0xFF4ADE80),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (!p.replacedPlayerName.isNullOrBlank()) {
+                                Text(
+                                    text = "↓ ${p.replacedPlayerName}",
+                                    color = Color(0xFFF87171),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }

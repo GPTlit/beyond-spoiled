@@ -1,5 +1,8 @@
 package com.example.beyond.ui.admin
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -29,6 +32,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -36,6 +40,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -54,8 +59,10 @@ import com.example.beyond.business.BeyondBusinessViewModel
 import com.example.beyond.business.CardProviderConfig
 import com.example.beyond.business.LocalBankMethodConfig
 import com.example.beyond.business.ReferralConfigRule
+import com.example.beyond.ui.BankLogoBadge
 import com.example.beyond.ui.StatusPill
 import com.example.beyond.ui.copyToClipboard
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 @Composable
@@ -226,9 +233,27 @@ fun AdminPaymentsAndBankilySection(businessViewModel: BeyondBusinessViewModel) {
         }
 
         item {
+            val coroutineScope = rememberCoroutineScope()
+            var logoUploadIdx by remember { mutableStateOf<Int?>(null) }
+            val logoPickerLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.PickVisualMedia()
+            ) { uri ->
+                val targetIdx = logoUploadIdx
+                logoUploadIdx = null
+                if (uri != null && targetIdx != null && targetIdx in localMethods.indices) {
+                    coroutineScope.launch {
+                        businessViewModel.repository.encodeImageUriToBase64Jpeg(uri).onSuccess { encoded ->
+                            localMethods = localMethods.toMutableList().apply {
+                                this[targetIdx] = this[targetIdx].copy(logoUrl = encoded)
+                            }
+                        }
+                    }
+                }
+            }
+
             HorizontalDivider(color = cs.outlineVariant)
             Spacer(modifier = Modifier.height(6.dp))
-            Text("BANKILY, SEDAD, MASRIVI & BIMBANK NUMBERS", color = cs.onSurfaceVariant, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+            Text("BANKILY, SEDAD, MASRIVI & BIMBANK NUMBERS & LOGOS", color = cs.onSurfaceVariant, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
             Spacer(modifier = Modifier.height(6.dp))
             Column(
                 modifier = Modifier
@@ -245,16 +270,31 @@ fun AdminPaymentsAndBankilySection(businessViewModel: BeyondBusinessViewModel) {
                             .clip(RoundedCornerShape(10.dp))
                             .background(cs.surface)
                             .padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(m.displayName, color = cs.onSurface, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                BankLogoBadge(
+                                    logoUrl = m.logoUrl,
+                                    displayName = m.displayName,
+                                    sizeDp = 32
+                                )
+                                Text(m.displayName, color = cs.onSurface, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                            }
                             Switch(
                                 checked = m.isEnabled,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = Color(0xFF22C55E),
+                                    checkedBorderColor = Color(0xFF16A34A)
+                                ),
                                 onCheckedChange = { enabled ->
                                     localMethods = localMethods.toMutableList().apply {
                                         this[idx] = m.copy(isEnabled = enabled)
@@ -286,6 +326,37 @@ fun AdminPaymentsAndBankilySection(businessViewModel: BeyondBusinessViewModel) {
                                 modifier = Modifier.weight(1f)
                             )
                         }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = if (m.logoUrl.startsWith("data:image")) "(Uploaded logo image)" else m.logoUrl,
+                                onValueChange = { v ->
+                                    if (!v.startsWith("(Uploaded")) {
+                                        localMethods = localMethods.toMutableList().apply {
+                                            this[idx] = m.copy(logoUrl = v)
+                                        }
+                                    }
+                                },
+                                label = { Text("Bank Logo URL") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("admin_bank_logo_input_${m.methodKey}")
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    logoUploadIdx = idx
+                                    logoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                modifier = Modifier.testTag("admin_bank_logo_upload_${m.methodKey}")
+                            ) {
+                                Text("Upload Logo", fontSize = 11.5.sp)
+                            }
+                        }
                     }
                 }
                 Button(
@@ -298,9 +369,11 @@ fun AdminPaymentsAndBankilySection(businessViewModel: BeyondBusinessViewModel) {
                             paymentMethods = localMethods
                         )
                     },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_save_bank_methods_button")
                 ) {
-                    Text("Save Mauritanian Payment Numbers", fontWeight = FontWeight.Bold)
+                    Text("Save Bank Numbers & Logos", fontWeight = FontWeight.Bold)
                 }
             }
         }

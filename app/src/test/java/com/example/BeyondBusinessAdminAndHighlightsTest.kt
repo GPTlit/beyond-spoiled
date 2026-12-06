@@ -1,5 +1,7 @@
 package com.example
 
+import android.app.Application
+import androidx.test.core.app.ApplicationProvider
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -12,11 +14,13 @@ import com.example.beyond.business.AdminRoleRecord
 import com.example.beyond.business.AppUpdateRequirement
 import com.example.beyond.business.AppVersionPolicy
 import com.example.beyond.business.BeyondBootstrapState
+import com.example.beyond.business.BeyondBusinessViewModel
 import com.example.beyond.business.GlobalAppConfig
 import com.example.beyond.business.LocalBankMethodConfig
 import com.example.beyond.business.UserEntitlements
 import com.example.beyond.business.WhatsAppPaymentRedirectHelper
 import com.example.beyond.ui.SubscriptionAndBankilySheet
+import com.example.beyond.ui.admin.AdminDashboardScreen
 import com.example.live.data.api.ApprovedHighlightChannel
 import com.example.live.data.api.ApprovedYouTubeHighlightChannels
 import com.example.live.data.api.HighlightChannelTier
@@ -50,7 +54,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36], qualifiers = "w411dp-h891dp")
+@Config(sdk = [34], qualifiers = "w411dp-h891dp")
 class BeyondBusinessAdminAndHighlightsTest {
 
     @get:Rule
@@ -310,6 +314,47 @@ class BeyondBusinessAdminAndHighlightsTest {
     }
 
     @Test
+    fun `profile screen shows control centre for owner email even before backend sync succeeds`() {
+        val pendingOwnerState = BeyondBootstrapState(
+            userEmail = "salemmoustapha15@gmail.com",
+            isLoadedFromServer = false,
+            adminAccess = AdminAccessState(isAdmin = false, isOwner = false)
+        )
+        composeRule.setContent {
+            BeyondSpoiledTheme {
+                ProfileScreen(
+                    onBack = {},
+                    businessState = pendingOwnerState,
+                    onOpenSubscription = {},
+                    onOpenNotificationSettings = {},
+                    onOpenAdminPanel = {}
+                )
+            }
+        }
+        composeRule.onNodeWithTag("profile_list")
+            .performScrollToNode(hasTestTag("profile_admin_panel_button"))
+        composeRule.onNodeWithTag("profile_admin_panel_button").assertIsDisplayed()
+    }
+
+    @Test
+    fun `admin dashboard shows setup diagnostics for owner when backend not configured and denies regular users`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val vm = BeyondBusinessViewModel(app)
+        composeRule.setContent {
+            BeyondSpoiledTheme {
+                AdminDashboardScreen(
+                    businessViewModel = vm,
+                    isBackendConfigured = false,
+                    signedInOwnerEmail = "salemmoustapha15@gmail.com",
+                    onBack = {}
+                )
+            }
+        }
+        composeRule.onNodeWithTag("admin_owner_setup_diagnostics").assertIsDisplayed()
+        composeRule.onNodeWithTag("admin_retry_connection_button").assertIsDisplayed()
+    }
+
+    @Test
     fun `subscription and bankily sheet renders Mauritania MRU plans and all 4 banking methods with card link`() {
         val state = BeyondBootstrapState(
             userCountryCode = "MR",
@@ -331,7 +376,6 @@ class BeyondBusinessAdminAndHighlightsTest {
                     isSignedIn = true,
                     isBusy = false,
                     latestBankilyResult = null,
-                    onSelectCountry = {},
                     onSubmitBankily = { _, _, _, _, _, _, _ -> },
                     onInitiateCardCheckout = { _, _ -> },
                     onRedeemCode = {},
@@ -342,10 +386,13 @@ class BeyondBusinessAdminAndHighlightsTest {
                 )
             }
         }
-        composeRule.onNodeWithText("150 MRU").assertIsDisplayed()
-        composeRule.onNodeWithText("400 MRU").assertIsDisplayed()
-        composeRule.onNodeWithText("750 MRU").assertIsDisplayed()
-        composeRule.onNodeWithText("1200 MRU").assertIsDisplayed()
+        composeRule.onNodeWithText("150 MRU", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("400 MRU", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("750 MRU", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("1200 MRU", substring = true).assertIsDisplayed()
+
+        // Selecting a plan advances cleanly to checkout step
+        composeRule.onNodeWithTag("plan_choose_1_month").performClick()
         composeRule.onNodeWithTag("bankily_checkout_card").assertExists()
 
         // All 4 Mauritanian banking methods rendered
@@ -356,7 +403,7 @@ class BeyondBusinessAdminAndHighlightsTest {
 
         // Selecting Sedad updates receiver number display (default 26749039)
         composeRule.onNodeWithTag("payment_method_sedad").performClick()
-        composeRule.onNodeWithText("Sedad Number: 26749039").assertExists()
+        composeRule.onNodeWithText("Sedad: 26749039").assertExists()
         composeRule.onNodeWithTag("bankily_submit_button").assertExists()
 
         // Direct Card Payment Link button visible when enabled

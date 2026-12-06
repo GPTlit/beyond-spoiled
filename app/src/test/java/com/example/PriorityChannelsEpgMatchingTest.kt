@@ -422,29 +422,28 @@ class PriorityChannelsEpgMatchingTest {
         assertFalse(clasicoChannels[bein4Idx].isRecommended)
 
         assertTrue(clasicoChannels.none { it.channel.name == "beIN SPORTS 2 HD" })
-        val existingFallbackIdx = clasicoChannels.indexOfFirst { it.channel.id == "ch_existing_laligatv" }
-        assertTrue("Existing catalog broadcaster should appear underneath imported matches", existingFallbackIdx > bein4Idx)
+        assertTrue(clasicoChannels.none { it.confidence == BroadcastMatchConfidence.CATALOG_FALLBACK })
 
-        // 2. Saudi Pro League match: ASO Sport confirmed + Recommended, existing SSC 1 fallback underneath, Thamanya 1-3 NOT falsely matched
+        // 2. Saudi Pro League match: ASO Sport confirmed + Recommended, Thamanya 1-3 & unverified SSC 1 NOT falsely guessed
         val splChannels = useCaseResult[1].matchedChannels
         assertEquals("ASO Sport", splChannels[0].channel.name)
         assertTrue(splChannels[0].isRecommended)
         assertTrue(splChannels.none { it.channel.name == "Thamanya 1" })
-        assertTrue(splChannels.any { it.channel.id == "ch_existing_ssc1" })
+        assertTrue(splChannels.none { it.confidence == BroadcastMatchConfidence.CATALOG_FALLBACK })
 
-        // 3. Unlisted match: ZERO imported channels attached (never guess based on sports category)
+        // 3. Unlisted match: ZERO channels guessed (no CATALOG_FALLBACK or wrong channel attachment)
         val unlistedChannels = useCaseResult[2].matchedChannels
         assertTrue(unlistedChannels.none { ArabicSportsCatalog.isImportedPriorityChannel(it.channel) })
 
-        // 4. Fallback check when zero imported channels match a La Liga match: falls back to existing catalog matcher
+        // 4. Fallback check when zero imported channels & zero EPG/manual mappings match: return empty list instead of guessing wrong channels
         val noImportedEpg = MatchChannelMatcher.matchChannelsForFixture(
             match = clasico,
             channels = allChannels,
             mappings = emptyList(),
             epgProgrammes = emptyList()
         )
-        assertEquals("ch_existing_laligatv", noImportedEpg.firstOrNull()?.channel?.id)
-        assertEquals(BroadcastMatchConfidence.CATALOG_FALLBACK, noImportedEpg.first().confidence)
+        assertTrue(noImportedEpg.none { it.confidence == BroadcastMatchConfidence.CATALOG_FALLBACK })
+        assertTrue(noImportedEpg.isEmpty())
     }
 
     @Test

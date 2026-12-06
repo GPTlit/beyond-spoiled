@@ -4,7 +4,9 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.telephony.TelephonyManager
 import android.util.Base64
+import com.example.BeyondApplication
 import com.example.BuildConfig
 import com.example.live.data.database.LiveCredentialVault
 import kotlinx.coroutines.Dispatchers
@@ -12,6 +14,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -31,49 +34,108 @@ class BeyondBusinessRepository(
         get() = client.isConfigured()
 
     fun currentCountryCode(): String {
-        val saved = prefs.getString("user_country_code", null)?.takeIf { it.isNotBlank() }
-        if (saved != null) return saved.uppercase(Locale.US)
-        val localeCountry = Locale.getDefault().country.takeIf { it.length == 2 }
-        return localeCountry?.uppercase(Locale.US) ?: "MR"
+        val tm = runCatching { context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager }.getOrNull()
+        val networkIso = tm?.networkCountryIso?.trim()?.uppercase(Locale.US)?.takeIf { it.length == 2 }
+        if (networkIso != null) return networkIso
+        val simIso = tm?.simCountryIso?.trim()?.uppercase(Locale.US)?.takeIf { it.length == 2 }
+        if (simIso != null) return simIso
+        val cachedDetected = prefs.getString("detected_country_code", null)?.trim()?.uppercase(Locale.US)?.takeIf { it.length == 2 }
+        if (cachedDetected != null) return cachedDetected
+        val legacySaved = prefs.getString("user_country_code", null)?.trim()?.uppercase(Locale.US)?.takeIf { it.length == 2 }
+        if (legacySaved != null) return legacySaved
+        val localeCountry = Locale.getDefault().country.trim().uppercase(Locale.US).takeIf { it.length == 2 }
+        return localeCountry ?: "US"
     }
 
-    fun setCountryOverride(countryCode: String) {
-        val clean = countryCode.trim().uppercase(Locale.US).ifBlank { "MR" }
-        prefs.edit().putString("user_country_code", clean).apply()
-        _state.value = _state.value.copy(userCountryCode = clean)
+    private suspend fun detectCountryViaIpIfNeeded(): String = withContext(Dispatchers.IO) {
+        val tm = runCatching { context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager }.getOrNull()
+        val simOrNet = tm?.networkCountryIso?.trim()?.uppercase(Locale.US)?.takeIf { it.length == 2 }
+            ?: tm?.simCountryIso?.trim()?.uppercase(Locale.US)?.takeIf { it.length == 2 }
+        if (simOrNet != null) {
+            prefs.edit().putString("detected_country_code", simOrNet).apply()
+            return@withContext simOrNet
+        }
+        val lastAt = prefs.getLong("detected_country_at_ms", 0L)
+        val cached = prefs.getString("detected_country_code", null)?.trim()?.uppercase(Locale.US)?.takeIf { it.length == 2 }
+        if (cached != null && (System.currentTimeMillis() - lastAt) < 6 * 3600_000L) {
+            return@withContext cached
+        }
+        val traceCountry = runCatching {
+            val req = Request.Builder().url("https://www.cloudflare.com/cdn-cgi/trace").get().build()
+            BeyondApplication.httpClient(connectTimeoutSec = 5L, readTimeoutSec = 5L).newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                val body = resp.body?.string().orEmpty()
+                body.lineSequence()
+                    .firstOrNull { it.startsWith("loc=") }
+                    ?.substringAfter("loc=")
+                    ?.trim()
+                    ?.uppercase(Locale.US)
+                    ?.takeIf { it.length == 2 }
+            }
+        }.getOrNull()
+        if (traceCountry != null) {
+            prefs.edit()
+                .putString("detected_country_code", traceCountry)
+                .putLong("detected_country_at_ms", System.currentTimeMillis())
+                .apply()
+            return@withContext traceCountry
+        }
+        currentCountryCode()
     }
 
     fun hasFeatureAccess(featureKey: String, defaultIfUnknown: Boolean = true): Boolean {
         val current = _state.value
-        val secDisabled = current.globalConfig.sectionsConfig[featureKey] == false
-        if (secDisabled) return false
+        if (!current.isFeatureGloballyEnabled(featureKey)) return false
         return current.entitlements.canUseFeature(featureKey, defaultIfUnknown = defaultIfUnknown)
     }
 
+    fun isMediaPlayable(mediaId: String, imdbId: String? = null, title: String? = null, mediaType: String = "MOVIE"): Boolean {
+        return _state.value.isMediaPlayable(mediaId = mediaId, imdbId = imdbId, title = title, mediaType = mediaType)
+    }
+
+    fun isLiveChannelPlayable(channelId: String, channelName: String = ""): Boolean {
+        return _state.value.isLiveChannelPlayable(channelId = channelId, channelName = channelName)
+    }
+
+    fun isDownloadsAllowed(): Boolean {
+        return _state.value.isDownloadsAllowed()
+    }
+
     fun clearSessionStateOnSignOut() {
+        val detected = currentCountryCode()
         _state.value = BeyondBootstrapState(
-            userCountryCode = currentCountryCode(),
+            userCountryCode = detected,
+            detectedCountryCode = detected,
             plans = _state.value.plans,
             regionalPricing = _state.value.regionalPricing,
             globalConfig = _state.value.globalConfig,
-            versionPolicy = _state.value.versionPolicy
+            versionPolicy = _state.value.versionPolicy,
+            featurePermissions = _state.value.featurePermissions
         )
     }
 
     suspend fun refreshBootstrap(isSignedIn: Boolean): Result<BeyondBootstrapState> = withContext(Dispatchers.IO) {
+        val detectedCountry = detectCountryViaIpIfNeeded()
         if (!client.isConfigured()) {
-            return@withContext Result.success(_state.value.copy(userCountryCode = currentCountryCode()))
+            return@withContext Result.success(
+                _state.value.copy(userCountryCode = detectedCountry, detectedCountryCode = detectedCountry)
+            )
         }
-        _state.value = _state.value.copy(isLoading = true, lastError = null)
+        _state.value = _state.value.copy(
+            isLoading = true,
+            lastError = null,
+            userCountryCode = detectedCountry,
+            detectedCountryCode = detectedCountry
+        )
         val payload = JSONObject().apply {
-            put("countryCode", currentCountryCode())
+            put("countryCode", detectedCountry)
             put("timezone", TimeZone.getDefault().id)
         }
         val action = if (isSignedIn) "get_bootstrap" else "get_public_bootstrap"
         val res = client.invokeClientApi(action, payload, requireUserToken = isSignedIn)
         res.fold(
             onSuccess = { json ->
-                val next = parseBootstrapResponse(json, isSignedIn)
+                val next = parseBootstrapResponse(json, isSignedIn, detectedCountry)
                 _state.value = next
                 Result.success(next)
             },
@@ -84,13 +146,29 @@ class BeyondBusinessRepository(
         )
     }
 
-    private fun parseBootstrapResponse(json: JSONObject, isSignedIn: Boolean): BeyondBootstrapState {
+    private fun parseBootstrapResponse(
+        json: JSONObject,
+        isSignedIn: Boolean,
+        fallbackDetectedCountry: String = currentCountryCode()
+    ): BeyondBootstrapState {
         val plans = SupabaseBusinessClient.parsePlans(json.optJSONArray("plans"))
             .ifEmpty { BeyondBootstrapState.defaultSeedPlans() }
         val regPricing = SupabaseBusinessClient.parseRegionalPricing(json.optJSONArray("regionalPricing"))
             .ifEmpty { BeyondBootstrapState.defaultSeedRegionalPricing() }
         val globalCfg = SupabaseBusinessClient.parseGlobalConfig(json.optJSONObject("globalConfig"))
         val versionPolicy = SupabaseBusinessClient.parseVersionPolicy(json.optJSONObject("versionPolicy"))
+        val featurePermissions = SupabaseBusinessClient.parseFeaturePermissions(json.optJSONArray("featurePermissions"))
+        val serverCountry = json.optString("detectedCountryCode")
+            .trim()
+            .uppercase(Locale.US)
+            .takeIf { it.length == 2 && it != "XX" }
+        val resolvedCountry = serverCountry ?: fallbackDetectedCountry
+        if (serverCountry != null) {
+            prefs.edit()
+                .putString("detected_country_code", serverCountry)
+                .putLong("detected_country_at_ms", System.currentTimeMillis())
+                .apply()
+        }
 
         val announcementsArr = json.optJSONArray("announcements")
         val announcements = buildList {
@@ -122,7 +200,8 @@ class BeyondBusinessRepository(
                 isLoadedFromServer = true,
                 userId = null,
                 userEmail = null,
-                userCountryCode = currentCountryCode(),
+                userCountryCode = resolvedCountry,
+                detectedCountryCode = resolvedCountry,
                 adminAccess = AdminAccessState(),
                 entitlements = UserEntitlements(),
                 plans = plans,
@@ -132,6 +211,7 @@ class BeyondBusinessRepository(
                 announcements = announcements,
                 referralConfigs = refRules,
                 cardProviders = cardProviders,
+                featurePermissions = featurePermissions,
                 lastError = null
             )
         }
@@ -160,7 +240,8 @@ class BeyondBusinessRepository(
             isLoadedFromServer = true,
             userId = userObj?.optString("user_id"),
             userEmail = userObj?.optString("email"),
-            userCountryCode = currentCountryCode(),
+            userCountryCode = resolvedCountry,
+            detectedCountryCode = resolvedCountry,
             accountStatus = userObj?.optString("account_status", "ACTIVE") ?: "ACTIVE",
             suspensionReason = userObj?.optString("suspension_reason")?.takeIf { it.isNotBlank() && it != "null" },
             myReferralCode = userObj?.optString("referral_code").orEmpty(),
@@ -180,6 +261,7 @@ class BeyondBusinessRepository(
             follows = follows,
             notificationHistory = notifHist,
             cardProviders = cardProviders,
+            featurePermissions = featurePermissions,
             lastError = null
         )
     }
@@ -736,6 +818,24 @@ class BeyondBusinessRepository(
             put("promo_banner_title", cfg.promoBannerTitle)
             put("promo_banner_subtitle", cfg.promoBannerSubtitle)
             put("sections_config", sectionsJson)
+            put("free_content_config", SupabaseBusinessClient.serializeFreeContentConfig(cfg.freeContentConfig))
+            put("addons_config", SupabaseBusinessClient.serializeAddonsConfig(cfg.addonsConfig))
+        }).map { json ->
+            json.optJSONObject("globalConfig")?.let { updatedObj ->
+                _state.value = _state.value.copy(globalConfig = SupabaseBusinessClient.parseGlobalConfig(updatedObj))
+            }
+        }
+    }
+
+    suspend fun adminUpdateFreeContentAndAddons(
+        freeContentConfig: FreeContentConfig,
+        addonsConfig: List<AdminAddonConfig>? = null
+    ): Result<Unit> {
+        return client.invokeAdminApi("update_free_content_and_addons", JSONObject().apply {
+            put("free_content_config", SupabaseBusinessClient.serializeFreeContentConfig(freeContentConfig))
+            if (addonsConfig != null) {
+                put("addons_config", SupabaseBusinessClient.serializeAddonsConfig(addonsConfig))
+            }
         }).map { json ->
             json.optJSONObject("globalConfig")?.let { updatedObj ->
                 _state.value = _state.value.copy(globalConfig = SupabaseBusinessClient.parseGlobalConfig(updatedObj))

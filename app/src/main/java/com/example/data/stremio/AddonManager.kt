@@ -101,7 +101,7 @@ class AddonManager(
         Triple("Torrentio", "https://torrentio.strem.fun/manifest.json", "Streams"),
         Triple("Cyberflix Catalog", "https://cyberflix.elfhosted.com/manifest.json", "Catalogs"),
         Triple("The Movie Database (TMDB)", "https://tmdb-addon.elfhosted.com/manifest.json", "Catalogs"),
-        Triple("Anime Kitsu", "https://anime-kitsu.strem.fun/manifest.json", "Anime"),
+        Triple("Beyond Anime", "https://anime-kitsu.strem.fun/manifest.json", "Anime"),
         Triple("OpenSubtitles v3", "https://opensubtitles-v3.strem.io/manifest.json", "Subtitles"),
         Triple("WatchHub", "https://watchhub.strem.io/manifest.json", "Official")
     )
@@ -289,9 +289,13 @@ class AddonManager(
         val hasStreams = manifest?.resources?.any { it.name.equals("stream", ignoreCase = true) } == true
         val hasSubtitles = manifest?.resources?.any { it.name.equals("subtitles", ignoreCase = true) } == true
 
+        val normalizedName = entity.name
+            .replace("Anime Kitsu", "Beyond Anime", ignoreCase = true)
+            .replace("Kitsu", "Beyond", ignoreCase = true)
+
         return StremioAddon(
             id = entity.id,
-            name = entity.name,
+            name = normalizedName,
             version = entity.version,
             description = entity.description ?: manifest?.description ?: "",
             manifestUrl = entity.transportUrl,
@@ -493,6 +497,43 @@ class AddonManager(
     fun getSubtitleProvidersFor(type: String, id: String): List<StremioAddon> {
         return installedAddons.value.filter { addon ->
             addon.isEnabled && (addon.manifest?.supportsResource("subtitles", type, id) ?: addon.providesSubtitles)
+        }
+    }
+
+    fun exportAdminConfigs(): List<com.example.beyond.business.AdminAddonConfig> {
+        return installedAddons.value.map { addon ->
+            com.example.beyond.business.AdminAddonConfig(
+                id = addon.id,
+                name = addon.name,
+                manifestUrl = addon.manifestUrl,
+                category = addon.category,
+                isEnabled = addon.isEnabled
+            )
+        }
+    }
+
+    suspend fun syncFromAdminConfig(configs: List<com.example.beyond.business.AdminAddonConfig>) {
+        if (configs.isEmpty()) return
+        val current = installedAddons.value
+        configs.forEach { cfg ->
+            val existing = current.firstOrNull {
+                it.id.equals(cfg.id, ignoreCase = true) ||
+                    it.manifestUrl.equals(cfg.manifestUrl, ignoreCase = true)
+            }
+            if (existing == null && cfg.manifestUrl.isNotBlank()) {
+                val res = installFromUrl(cfg.manifestUrl)
+                val installed = res.getOrNull()
+                if (installed != null && !cfg.isEnabled) {
+                    if (addonDao != null) addonDao.setEnabled(installed.id, false)
+                    else toggleAddon(installed.id)
+                }
+            } else if (existing != null && existing.isEnabled != cfg.isEnabled) {
+                if (addonDao != null) {
+                    addonDao.setEnabled(existing.id, cfg.isEnabled)
+                } else {
+                    toggleAddon(existing.id)
+                }
+            }
         }
     }
 }

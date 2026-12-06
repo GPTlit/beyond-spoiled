@@ -1210,6 +1210,9 @@ class LivescoreFootballProvider(
                 listOf(c.optString("firstName"), c.optString("lastName")).filter { it.isNotBlank() }.joinToString(" ")
             }.takeIf { it.isNotBlank() }
         } ?: coachOverride
+        val coachPhotoUrl = coachObj?.optJSONObject("headshot")?.optString("href")
+            ?.takeIf { it.startsWith("http") }
+            ?: coachObj?.optString("image")?.takeIf { it.startsWith("http") }
         val coachCountryEmoji = coachObj?.optString("citizenship")?.takeIf { it.isNotBlank() }?.let { citizenshipToEmoji(it) }
 
         val starters = mutableListOf<MatchPlayer>()
@@ -1234,10 +1237,13 @@ class LivescoreFootballProvider(
             val formationPlace = item.optInt("formationPlace", 0).takeIf { it > 0 }
                 ?: item.optString("formationPlace").toIntOrNull()?.takeIf { it > 0 }
 
-            val posRaw = item.optJSONObject("position")?.let { pos ->
+            val posObj = item.optJSONObject("position")
+            val posRaw = posObj?.let { pos ->
                 pos.optString("abbreviation").ifBlank { pos.optString("displayName") }
             }.orEmpty()
             val pos = normalizePositionAbbrev(posRaw)
+            val detailedPos = posObj?.optString("displayName")?.takeIf { it.isNotBlank() }
+                ?: posRaw.takeIf { it.isNotBlank() }
 
             val statsMap = HashMap<String, Int>()
             item.optJSONArray("stats")?.let { sArr ->
@@ -1272,7 +1278,8 @@ class LivescoreFootballProvider(
                 photoUrl = headshotUrl,
                 countryFlagEmoji = citizenshipToEmoji(citizenship),
                 nationality = citizenship,
-                teamName = teamName
+                teamName = teamName,
+                detailedPosition = detailedPos
             )
 
             when {
@@ -1294,6 +1301,7 @@ class LivescoreFootballProvider(
             teamLogoUrl = teamLogo,
             formation = formation,
             coachName = coachFromRoster,
+            coachPhotoUrl = coachPhotoUrl,
             coachCountryEmoji = coachCountryEmoji,
             isProjected = false,
             confirmationStatus = status,

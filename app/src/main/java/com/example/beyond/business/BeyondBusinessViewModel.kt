@@ -108,7 +108,14 @@ class BeyondBusinessViewModel(application: Application) : AndroidViewModel(appli
 
     fun onAuthUserChanged(user: FirebaseUser?) {
         val uid = user?.uid
-        if (uid == lastUserUid && uid != null && state.value.isLoadedFromServer) return
+        val shouldRetryOwnerBootstrap = user != null &&
+            com.example.beyond.business.BeyondBusinessOwnerRegistry.isOwnerEmail(user.email) &&
+            !state.value.adminAccess.isAdmin
+        if (uid == lastUserUid && uid != null && state.value.isLoadedFromServer &&
+            state.value.lastError == null && !shouldRetryOwnerBootstrap
+        ) {
+            return
+        }
         lastUserUid = uid
         if (user == null) {
             repository.clearSessionStateOnSignOut()
@@ -135,14 +142,21 @@ class BeyondBusinessViewModel(application: Application) : AndroidViewModel(appli
         _latestBankilySubmitResult.value = null
     }
 
-    fun setCountryOverride(countryCode: String, isSignedIn: Boolean) {
-        repository.setCountryOverride(countryCode)
-        refreshNow(isSignedIn)
-    }
-
     fun hasFeatureAccess(featureKey: String, defaultIfUnknown: Boolean = true): Boolean {
         return repository.hasFeatureAccess(featureKey, defaultIfUnknown)
     }
+
+    fun isMediaPlayable(
+        mediaId: String,
+        imdbId: String? = null,
+        title: String? = null,
+        mediaType: String = "MOVIE"
+    ): Boolean = repository.isMediaPlayable(mediaId, imdbId, title, mediaType)
+
+    fun isLiveChannelPlayable(channelId: String, channelName: String = ""): Boolean =
+        repository.isLiveChannelPlayable(channelId, channelName)
+
+    fun isDownloadsAllowed(): Boolean = repository.isDownloadsAllowed()
 
     fun isFollowing(followType: String, entityId: String): Boolean {
         return state.value.follows.any {
@@ -549,6 +563,18 @@ class BeyondBusinessViewModel(application: Application) : AndroidViewModel(appli
         launchSafely {
             repository.adminUpdateGlobalConfig(cfg).onSuccess {
                 _statusMessage.value = "Global config saved"
+                repository.refreshBootstrap(isSignedIn = true)
+            }.onFailure { _statusMessage.value = it.message }
+        }
+    }
+
+    fun adminSaveFreeContentAndAddons(
+        freeContentConfig: FreeContentConfig,
+        addonsConfig: List<AdminAddonConfig>? = null
+    ) {
+        launchSafely {
+            repository.adminUpdateFreeContentAndAddons(freeContentConfig, addonsConfig).onSuccess {
+                _statusMessage.value = "Paywall exceptions & add-ons saved"
                 repository.refreshBootstrap(isSignedIn = true)
             }.onFailure { _statusMessage.value = it.message }
         }

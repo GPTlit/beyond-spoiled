@@ -55,6 +55,7 @@ fun HeroSpotlightBanner(
     modifier: Modifier = Modifier
 ) {
     if (item == null) return
+    val strings = com.example.prefs.LocalAppStrings.current
     val runtimeConfig = LocalAdaptiveRuntimeConfig.current
     val horizontalPad = if (runtimeConfig.isAndroidTv) 28.dp else 16.dp
     val bannerHeight = if (runtimeConfig.isAndroidTv) 340.dp else 300.dp
@@ -200,7 +201,7 @@ fun HeroSpotlightBanner(
                 ) {
                     Icon(imageVector = Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("Watch Now", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text(strings.watchNow, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 }
 
                 Button(
@@ -214,7 +215,7 @@ fun HeroSpotlightBanner(
                         .height(38.dp)
                         .tvFocusable(shape = RoundedCornerShape(8.dp), focusBorderColor = Color.White)
                 ) {
-                    Text("Details", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Text(strings.detailsLabel, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 }
             }
         }
@@ -228,6 +229,7 @@ fun AddonCatalogSection(
     modifier: Modifier = Modifier
 ) {
     if (feed.items.isEmpty()) return
+    val strings = com.example.prefs.LocalAppStrings.current
 
     Column(modifier = modifier.fillMaxWidth()) {
         // Section Header
@@ -239,7 +241,7 @@ fun AddonCatalogSection(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = feed.catalogName,
+                text = strings.localizedCatalogTitle(feed.catalogName),
                 color = MaterialTheme.colorScheme.onBackground,
                 fontSize = 19.sp,
                 fontWeight = FontWeight.Bold,
@@ -253,7 +255,7 @@ fun AddonCatalogSection(
                     .padding(horizontal = 8.dp, vertical = 3.dp)
             ) {
                 Text(
-                    text = "${feed.items.size} titles",
+                    text = String.format(strings.titlesCountFormat, feed.items.size),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium

@@ -15,6 +15,18 @@ data class AdminAccessState(
     }
 }
 
+object BeyondBusinessOwnerRegistry {
+    val OWNER_EMAILS: Set<String> = setOf(
+        "salemmoustapha15@gmail.com",
+        "salemmoustapha18@gmail.com"
+    )
+
+    fun isOwnerEmail(email: String?): Boolean {
+        val clean = email?.trim()?.lowercase(Locale.US).orEmpty()
+        return clean.isNotBlank() && clean in OWNER_EMAILS
+    }
+}
+
 data class SubscriptionPlan(
     val planKey: String,
     val title: String,
@@ -93,7 +105,8 @@ data class LocalBankMethodConfig(
     val whatsappNumber: String = "+22226749039",
     val accountName: String = "Beyond",
     val instructions: String = "",
-    val isEnabled: Boolean = true
+    val isEnabled: Boolean = true,
+    val logoUrl: String = ""
 ) {
     companion object {
         fun defaultMauritanianMethods(
@@ -146,6 +159,21 @@ data class LocalBankMethodConfig(
     }
 }
 
+data class FreeContentConfig(
+    val strictPaywallEnabled: Boolean = true,
+    val freeMovies: List<String> = emptyList(),
+    val freeChannels: List<String> = emptyList(),
+    val freeSections: List<String> = emptyList()
+)
+
+data class AdminAddonConfig(
+    val id: String,
+    val name: String,
+    val manifestUrl: String,
+    val category: String = "Catalogs",
+    val isEnabled: Boolean = true
+)
+
 data class GlobalAppConfig(
     val maintenanceMode: Boolean = false,
     val maintenanceMessage: String = "",
@@ -170,7 +198,9 @@ data class GlobalAppConfig(
         "manga" to true,
         "downloads" to true,
         "smart_remote" to true
-    )
+    ),
+    val freeContentConfig: FreeContentConfig = FreeContentConfig(),
+    val addonsConfig: List<AdminAddonConfig> = emptyList()
 ) {
     fun enabledPaymentMethods(): List<LocalBankMethodConfig> {
         val base = paymentMethods.ifEmpty {
@@ -473,7 +503,8 @@ data class BeyondBootstrapState(
     val isLoadedFromServer: Boolean = false,
     val userId: String? = null,
     val userEmail: String? = null,
-    val userCountryCode: String = "MR",
+    val userCountryCode: String = "US",
+    val detectedCountryCode: String? = null,
     val accountStatus: String = "ACTIVE",
     val suspensionReason: String? = null,
     val myReferralCode: String = "",
@@ -493,14 +524,94 @@ data class BeyondBootstrapState(
     val follows: List<UserFollowEntry> = emptyList(),
     val notificationHistory: List<NotificationHistoryEntry> = emptyList(),
     val cardProviders: List<CardProviderConfig> = emptyList(),
+    val featurePermissions: List<FeaturePermissionRule> = emptyList(),
     val lastError: String? = null
 ) {
+    fun effectiveCountryCode(): String {
+        val raw = (detectedCountryCode ?: userCountryCode).trim().uppercase(Locale.US)
+        return if (raw.length == 2) raw else "US"
+    }
+
+    fun isFeatureGloballyEnabled(featureKey: String): Boolean {
+        if (globalConfig.sectionsConfig[featureKey] == false) return false
+        val rule = featurePermissions.firstOrNull { it.featureKey == featureKey }
+        if (rule != null && (!rule.isGloballyEnabled || rule.accessTier.equals("DISABLED", ignoreCase = true))) {
+            return false
+        }
+        return true
+    }
+
+    private fun isTokenMatched(allowList: List<String>, candidates: List<String?>): Boolean {
+        val cleanCandidates = candidates.mapNotNull { it?.trim()?.takeIf { s -> s.isNotBlank() } }
+        if (cleanCandidates.isEmpty() || allowList.isEmpty()) return false
+        return allowList.any { rawToken ->
+            val token = rawToken.trim()
+            token.isNotBlank() && cleanCandidates.any { cand ->
+                cand.equals(token, ignoreCase = true) || cand.contains(token, ignoreCase = true)
+            }
+        }
+    }
+
+    fun isMediaPlayable(
+        mediaId: String,
+        imdbId: String? = null,
+        title: String? = null,
+        mediaType: String = "MOVIE",
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        val normalized = mediaType.trim().uppercase(Locale.US)
+        val featureKey = if (normalized == "ANIME") "anime_playback" else "movies_series_playback"
+        if (!isFeatureGloballyEnabled(featureKey)) return false
+        if (entitlements.effectiveIsPremium(nowMs)) return true
+        if (entitlements.features[featureKey] == true) return true
+        val freeCfg = globalConfig.freeContentConfig
+        if (isTokenMatched(freeCfg.freeMovies, listOf(mediaId, imdbId, title))) return true
+        val sectionKey = when (normalized) {
+            "ANIME" -> "anime"
+            "TV_SHOW", "SERIES" -> "series"
+            else -> "movies"
+        }
+        if (freeCfg.freeSections.any {
+                it.equals(sectionKey, ignoreCase = true) ||
+                    (sectionKey == "series" && it.equals("movies", ignoreCase = true))
+            }
+        ) {
+            return true
+        }
+        val rule = featurePermissions.firstOrNull { it.featureKey == featureKey }
+        return !freeCfg.strictPaywallEnabled && (rule == null || rule.accessTier.equals("FREE", ignoreCase = true))
+    }
+
+    fun isLiveChannelPlayable(
+        channelId: String,
+        channelName: String = "",
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (!isFeatureGloballyEnabled("live_tv_playback")) return false
+        if (entitlements.effectiveIsPremium(nowMs)) return true
+        if (entitlements.features["live_tv_playback"] == true) return true
+        val freeCfg = globalConfig.freeContentConfig
+        if (isTokenMatched(freeCfg.freeChannels, listOf(channelId, channelName))) return true
+        if (freeCfg.freeSections.any { it.equals("live_tv", ignoreCase = true) }) return true
+        val rule = featurePermissions.firstOrNull { it.featureKey == "live_tv_playback" }
+        return !freeCfg.strictPaywallEnabled && (rule == null || rule.accessTier.equals("FREE", ignoreCase = true))
+    }
+
+    fun isDownloadsAllowed(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (!isFeatureGloballyEnabled("offline_downloads")) return false
+        if (entitlements.effectiveIsPremium(nowMs)) return true
+        if (entitlements.features["offline_downloads"] == true) return true
+        val freeCfg = globalConfig.freeContentConfig
+        if (freeCfg.freeSections.any { it.equals("downloads", ignoreCase = true) }) return true
+        val rule = featurePermissions.firstOrNull { it.featureKey == "offline_downloads" }
+        return !freeCfg.strictPaywallEnabled && rule?.accessTier.equals("FREE", ignoreCase = true)
+    }
+
     fun resolvePrice(plan: SubscriptionPlan, countryCode: String): ResolvedPlanPrice {
         val code = countryCode.uppercase(Locale.US)
         val regional = regionalPricing.firstOrNull {
             it.isActive && it.countryCode.equals(code, ignoreCase = true) && it.planKey == plan.planKey
         }
-        val effectiveFactor = (1.0 - (plan.discountPercent / 100.0)).coerceIn(0.0, 1.0)
         return if (regional != null) {
             val amt = regional.amount
             ResolvedPlanPrice(amt, regional.currencyCode, "${formatAmount(amt)} ${regional.currencyCode}")
@@ -508,7 +619,6 @@ data class BeyondBootstrapState(
             val amt = plan.priceMru
             ResolvedPlanPrice(amt, "MRU", "${formatAmount(amt)} MRU")
         } else {
-            val amt = (plan.priceUsd * effectiveFactor).let { if (it > 0) it else plan.priceUsd }
             ResolvedPlanPrice(plan.priceUsd, "USD", "$${formatAmount(plan.priceUsd)} USD")
         }
     }

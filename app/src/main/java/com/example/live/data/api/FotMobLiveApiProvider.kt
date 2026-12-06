@@ -745,6 +745,9 @@ class FotMobLiveApiProvider(
                 coachObj?.optString("firstName")?.takeIf { it.isNotBlank() },
                 coachObj?.optString("lastName")?.takeIf { it.isNotBlank() }
             ).joinToString(" ").takeIf { it.isNotBlank() }
+        val coachId = coachObj?.optInt("id", 0)?.takeIf { it > 0 }
+        val coachPhotoUrl = coachObj?.optString("imageUrl")?.takeIf { it.startsWith("http") }
+            ?: coachId?.let { "https://images.fotmob.com/image_resources/playerimages/$it.png" }
 
         val starters = mutableListOf<MatchPlayer>()
         var starterSlotCounter = 1
@@ -818,6 +821,7 @@ class FotMobLiveApiProvider(
             teamLogoUrl = fallbackTeamLogo,
             formation = formation,
             coachName = coachName,
+            coachPhotoUrl = coachPhotoUrl,
             isProjected = false,
             confirmationStatus = status,
             sourceProvider = null,
@@ -971,6 +975,16 @@ class FotMobLiveApiProvider(
         val formationPlace = pObj.optInt("formationPlace", 0).takeIf { it in 1..11 }
             ?: layoutObj?.optInt("formationPlace", 0)?.takeIf { it in 1..11 }
             ?: fallbackSlot
+        val layoutX = layoutObj?.optDouble("x", Double.NaN)
+            ?.takeIf { !it.isNaN() && it in 0.0..1.0 }
+            ?.toFloat()
+        val layoutY = layoutObj?.optDouble("y", Double.NaN)
+            ?.takeIf { !it.isNaN() && it in 0.0..1.0 }
+            ?.toFloat()
+        val detailedPos = pObj.optString("positionStringShort")
+            .ifBlank { pObj.optString("usualPosition") }
+            .ifBlank { pObj.optString("role") }
+            .takeIf { it.isNotBlank() }
 
         val explicitPhoto = pObj.optString("imageUrl").takeIf { it.startsWith("http") }
 
@@ -992,7 +1006,10 @@ class FotMobLiveApiProvider(
             photoUrl = explicitPhoto,
             teamName = teamName,
             rating = formattedRating,
-            minutesPlayed = minutesPlayed
+            minutesPlayed = minutesPlayed,
+            detailedPosition = detailedPos,
+            layoutX = layoutX,
+            layoutY = layoutY
         )
     }
 

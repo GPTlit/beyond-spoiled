@@ -422,8 +422,11 @@ fun ProfileScreen(
                 }
             }
 
-            // 1a. Beyond Premium, Bankily, Codes, Referrals & Notifications + Server-Verified Admin Control Centre
-            if (onOpenSubscription != null || onOpenNotificationSettings != null || (businessState.adminAccess.isAdmin && onOpenAdminPanel != null)) {
+            // 1a. Beyond Premium, Bankily, Codes, Referrals & Notifications + Owner/Admin Control Centre
+            val isSignedInOwner = com.example.beyond.business.BeyondBusinessOwnerRegistry.isOwnerEmail(currentUser?.email) ||
+                com.example.beyond.business.BeyondBusinessOwnerRegistry.isOwnerEmail(businessState.userEmail)
+            val showAdminButton = (businessState.adminAccess.isAdmin || isSignedInOwner) && onOpenAdminPanel != null
+            if (onOpenSubscription != null || onOpenNotificationSettings != null || showAdminButton) {
                 item(key = "profile_business_and_membership") {
                     Column(
                         modifier = Modifier
@@ -449,7 +452,7 @@ fun ProfileScreen(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = if (isPrem) "BEYOND PREMIUM ACTIVE" else "BEYOND MEMBERSHIP",
+                                    text = if (isPrem) strings.beyondPremiumActive else strings.beyondMembershipTitle,
                                     color = if (isPrem) Color(0xFF4ADE80) else colorScheme.onSurfaceVariant,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
@@ -466,33 +469,57 @@ fun ProfileScreen(
                             }
                         }
 
+                        if (showAdminButton) {
+                            val roleLabel = if (businessState.adminAccess.isAdmin) {
+                                businessState.adminAccess.roleName
+                            } else {
+                                "OWNER"
+                            }
+                            val adminSubtitle = when {
+                                businessState.adminAccess.isAdmin ->
+                                    "Manage users, Bankily proofs, plans, referrals, codes, add-ons, push campaigns & config"
+                                !businessState.lastError.isNullOrBlank() ->
+                                    "Backend sync issue: ${businessState.lastError} · Tap to view setup & retry"
+                                else ->
+                                    "Owner console · Tap to check Supabase connection & deploy status"
+                            }
+                            ProfileActionRow(
+                                icon = Icons.Default.Security,
+                                title = "${strings.controlCentreTitle} ($roleLabel)",
+                                subtitle = adminSubtitle,
+                                onClick = { onOpenAdminPanel?.invoke() },
+                                modifier = Modifier.testTag("profile_admin_panel_button")
+                            )
+                            HorizontalDivider(color = colorScheme.outlineVariant)
+                        }
+
                         if (onOpenSubscription != null) {
                             ProfileActionRow(
                                 icon = Icons.Rounded.WorkspacePremium,
-                                title = if (isPrem) "Manage Subscription & Billing" else "Upgrade to Beyond Premium",
+                                title = if (isPrem) strings.manageBillingTitle else strings.upgradeToPremiumTitle,
                                 subtitle = if (isPrem) {
-                                    "Plan: ${businessState.entitlements.activePlanKey ?: "Premium"} · Bankily & Card billing"
+                                    "Plan: ${businessState.entitlements.activePlanKey ?: "Premium"} · ${strings.detectedRegionLabel}: ${businessState.effectiveCountryCode()}"
                                 } else {
-                                    "Unlock offline downloads, batch episodes & 4K streams (Bankily / Card)"
+                                    strings.upgradeToPremiumSub
                                 },
                                 onClick = { onOpenSubscription(0) },
                                 modifier = Modifier.testTag("profile_subscription_button")
                             )
                             ProfileActionRow(
                                 icon = Icons.Rounded.Key,
-                                title = "Redeem Single-Use Code",
-                                subtitle = "Activate Premium using a promo or Bankily code",
+                                title = strings.redeemSingleUseCodeTitle,
+                                subtitle = strings.redeemSingleUseCodeSub,
                                 onClick = { onOpenSubscription(1) },
                                 modifier = Modifier.testTag("profile_redeem_code_button")
                             )
-                            if (businessState.globalConfig.referralsEnabled) {
+                            if (businessState.globalConfig.referralsEnabled && isPrem) {
                                 ProfileActionRow(
                                     icon = Icons.Rounded.CardGiftcard,
-                                    title = "Referrals & Free Months",
+                                    title = strings.inviteFriendsGiftTitle,
                                     subtitle = if (businessState.myReferralCode.isNotBlank()) {
-                                        "Your code: ${businessState.myReferralCode} · Track invites & rewards"
+                                        "${businessState.myReferralCode} · ${strings.inviteFriendsGiftSub}"
                                     } else {
-                                        "Invite friends to unlock bonus months & discounts"
+                                        strings.inviteFriendsGiftSub
                                     },
                                     onClick = { onOpenSubscription(2) },
                                     modifier = Modifier.testTag("profile_referrals_button")
@@ -503,25 +530,14 @@ fun ProfileScreen(
                         if (onOpenNotificationSettings != null) {
                             ProfileActionRow(
                                 icon = Icons.Rounded.NotificationsActive,
-                                title = "Notifications & Match Alerts",
+                                title = strings.notificationsAlertsTitle,
                                 subtitle = if (businessState.notificationPreferences.pushEnabled) {
-                                    "Push active · Reminders ${businessState.notificationPreferences.reminderMinutesBefore}m before kickoff"
+                                    "${businessState.notificationPreferences.reminderMinutesBefore}m · ${strings.matchKickoffRemindersTitle}"
                                 } else {
-                                    "Push paused · Tap to configure alerts"
+                                    strings.notificationsAlertsTitle
                                 },
                                 onClick = onOpenNotificationSettings,
                                 modifier = Modifier.testTag("profile_notifications_button")
-                            )
-                        }
-
-                        if (businessState.adminAccess.isAdmin && onOpenAdminPanel != null) {
-                            HorizontalDivider(color = colorScheme.outlineVariant)
-                            ProfileActionRow(
-                                icon = Icons.Default.Security,
-                                title = "Beyond Control Centre (${businessState.adminAccess.roleName})",
-                                subtitle = "Manage users, Bankily proofs, plans, referrals, codes, push campaigns & config",
-                                onClick = onOpenAdminPanel,
-                                modifier = Modifier.testTag("profile_admin_panel_button")
                             )
                         }
                     }
@@ -539,14 +555,14 @@ fun ProfileScreen(
                             .border(1.dp, colorScheme.outlineVariant, RoundedCornerShape(16.dp))
                             .padding(horizontal = 14.dp, vertical = 12.dp)
                     ) {
-                        SectionLabel(text = "TV REMOTE & BLUETOOTH AUDIO")
+                        SectionLabel(text = strings.tvRemoteAudioSection)
                         Spacer(modifier = Modifier.height(6.dp))
 
                         if (onOpenTvRemote != null) {
                             ProfileActionRow(
                                 icon = Icons.Default.SettingsRemote,
-                                title = "TV Remote",
-                                subtitle = "Scan TV QR code to control Beyond TV with cursor & 2-finger scroll",
+                                title = strings.tvRemoteTitle,
+                                subtitle = strings.tvRemoteSub,
                                 onClick = {
                                     onBack()
                                     onOpenTvRemote()
@@ -558,8 +574,8 @@ fun ProfileScreen(
                         if (onOpenBluetoothAudio != null) {
                             ProfileActionRow(
                                 icon = Icons.Default.Headphones,
-                                title = "All Bluetooth & Clone AirPods",
-                                subtitle = "Show all Classic & BLE devices, try dual audio & protect voice remotes",
+                                title = strings.bluetoothAudioTitle,
+                                subtitle = strings.bluetoothAudioSub,
                                 onClick = onOpenBluetoothAudio,
                                 modifier = Modifier.testTag("profile_bluetooth_audio_button")
                             )
@@ -568,8 +584,8 @@ fun ProfileScreen(
                         if (onOpenPairPhoneQr != null) {
                             ProfileActionRow(
                                 icon = Icons.Default.QrCode2,
-                                title = "Pair Phone Remote (QR)",
-                                subtitle = "Show pairing QR code & manage authorized phones",
+                                title = strings.pairPhoneQrTitle,
+                                subtitle = strings.pairPhoneQrSub,
                                 onClick = onOpenPairPhoneQr,
                                 modifier = Modifier.testTag("profile_pair_phone_button")
                             )
@@ -691,7 +707,7 @@ fun ProfileScreen(
             // 3. Personal Profile Library (Favorites, Movies, Shows, Anime, Anticipation, Ratings, Tournaments)
             item(key = "profile_library_tabs") {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    SectionLabel(text = "PROFILE COLLECTIONS")
+                    SectionLabel(text = strings.profileCollectionsTitle)
                     Spacer(modifier = Modifier.height(8.dp))
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -753,7 +769,7 @@ fun ProfileScreen(
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        text = comp.shortName,
+                                        text = strings.localizedCompetition(comp.shortName),
                                         color = if (starred) colorScheme.onPrimary else colorScheme.onSurface,
                                         fontSize = 12.5.sp,
                                         fontWeight = FontWeight.SemiBold
@@ -1070,19 +1086,11 @@ fun ProfileScreen(
                 }
             }
 
-            // 6. Add-ons & Home Screen Widgets (No Mangayomi, No NewPipe, No FMHY, No StreamRIP)
+            // 6. Home Screen Widgets (Add-ons Manager moved into Admin Control Centre)
             item(key = "profile_widgets_and_addons") {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     SectionLabel(text = strings.homeWidgetsTitle)
                     Spacer(modifier = Modifier.height(8.dp))
-
-                    ProfileActionRow(
-                        icon = Icons.Default.Extension,
-                        title = "Beyond Add-ons Manager",
-                        subtitle = "Manage Cinemeta, WebStreamr, Torrentio, Cyberflix & TMDB",
-                        onClick = onOpenAddons,
-                        modifier = Modifier.testTag("profile_addons_button")
-                    )
 
                     ProfileActionRow(
                         icon = Icons.Default.Widgets,

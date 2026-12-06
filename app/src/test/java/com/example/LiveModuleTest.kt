@@ -155,11 +155,9 @@ class LiveModuleTest {
             matchId = "fix_spl_1"
         )
         val matched = MatchChannelMatcher.matchChannelsForFixture(match, channels, listOf(manualMapping))
-        assertEquals(2, matched.size)
+        assertEquals(1, matched.size)
         assertEquals("ch_custom", matched[0].channel.id)
         assertTrue(matched[0].isManualMapping)
-        assertEquals("ch_ssc", matched[1].channel.id)
-        assertFalse(matched[1].isManualMapping)
     }
 
     @Test

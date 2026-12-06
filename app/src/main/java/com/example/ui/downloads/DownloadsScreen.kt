@@ -226,7 +226,7 @@ fun DownloadsScreen(
                         Icon(Icons.Default.Close, contentDescription = "Cancel selection", tint = colorScheme.onSurface)
                     }
                     Text(
-                        text = "${selectedIds.size} selected",
+                        text = "${selectedIds.size} ${strings.selectedWord}",
                         color = colorScheme.onSurface,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold
@@ -247,12 +247,12 @@ fun DownloadsScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Default.Delete,
-                        contentDescription = "Delete Selected",
+                        contentDescription = strings.deleteWord,
                         tint = Color.White,
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Delete", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text(strings.deleteWord, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
             }
         } else if (activeShowFolder != null) {
@@ -373,14 +373,14 @@ fun DownloadsScreen(
                     }
                     Spacer(modifier = Modifier.height(14.dp))
                     Text(
-                        text = "No Downloads Yet",
+                        text = strings.noDownloadsYet,
                         color = colorScheme.onBackground,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "Download movies or seasons for offline playback, or import audio/video files from your phone above.",
+                        text = strings.noDownloadsDesc,
                         color = colorScheme.onSurfaceVariant,
                         fontSize = 13.sp,
                         lineHeight = 18.sp,
@@ -435,7 +435,7 @@ fun DownloadsScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = if (entry.isAudio) "Device Audio" else "Device Video",
+                                    text = if (entry.isAudio) strings.deviceAudioLabel else strings.deviceVideoLabel,
                                     color = colorScheme.onSurfaceVariant,
                                     fontSize = 11.5.sp
                                 )
@@ -563,6 +563,7 @@ private fun CompactStorageBar(
     phoneTotalBytes: Long,
     beyondBytes: Long
 ) {
+    val strings = LocalAppStrings.current
     val total = phoneTotalBytes.coerceAtLeast(phoneUsedBytes + beyondBytes).coerceAtLeast(1L)
     val phoneFraction = (phoneUsedBytes.toFloat() / total.toFloat()).coerceIn(0f, 0.96f)
     val beyondFraction = (beyondBytes.toFloat() / total.toFloat()).coerceIn(
@@ -620,7 +621,7 @@ private fun CompactStorageBar(
                 )
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
-                    text = "Phone ${RealDownloadManager.formatFileSize(phoneUsedBytes)}",
+                    text = "${strings.phoneLabel} ${RealDownloadManager.formatFileSize(phoneUsedBytes)}",
                     color = TextSecondary,
                     fontSize = 11.sp
                 )
@@ -641,7 +642,7 @@ private fun CompactStorageBar(
             }
             if (phoneTotalBytes > 0L) {
                 Text(
-                    text = "${RealDownloadManager.formatFileSize(freeBytes)} free",
+                    text = "${RealDownloadManager.formatFileSize(freeBytes)} ${strings.freeSpaceLabel}",
                     color = TextSecondary,
                     fontSize = 11.sp
                 )

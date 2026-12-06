@@ -94,12 +94,13 @@ fun AnimeMangaScreen(
     modifier: Modifier = Modifier,
     mangaViewModel: MangaViewModel = viewModel()
 ) {
+    val strings = com.example.prefs.LocalAppStrings.current
     val selectedTab by mangaViewModel.selectedCatalogTab.collectAsState()
     val colorScheme = MaterialTheme.colorScheme
     val runtimeConfig = LocalAdaptiveRuntimeConfig.current
     val sidePadding = if (runtimeConfig.isAndroidTv) 28.dp else 16.dp
 
-    val shelves = remember(animeList) { buildAnimeShelves(animeList) }
+    val shelves = remember(animeList, strings) { buildAnimeShelves(animeList, strings) }
 
     Column(
         modifier = modifier
@@ -109,7 +110,7 @@ fun AnimeMangaScreen(
             .testTag("anime_screen")
     ) {
         Text(
-            text = "Anime & Manga",
+            text = strings.animeAndMangaTitle,
             color = colorScheme.onBackground,
             fontSize = 28.sp,
             fontWeight = FontWeight.Bold,
@@ -125,7 +126,7 @@ fun AnimeMangaScreen(
                 .padding(4.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            listOf("Anime Catalog", "Manga").forEachIndexed { idx, label ->
+            listOf(strings.animeCatalogTab, strings.mangaTab).forEachIndexed { idx, label ->
                 val isSelected = selectedTab == idx
                 val scale by animateFloatAsState(
                     targetValue = if (isSelected && runtimeConfig.enableRichMotion) 1.02f else 1f,
@@ -178,14 +179,14 @@ fun AnimeMangaScreen(
                         )
                         Spacer(modifier = Modifier.height(12.dp))
                         Text(
-                            text = "No Anime Catalogs Loaded",
+                            text = strings.noAnimeCatalogs,
                             color = colorScheme.onBackground,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Enable an Anime Beyond add-on in Add-ons to browse anime catalogs.",
+                            text = strings.loadingCatalogs,
                             color = colorScheme.onSurfaceVariant,
                             fontSize = 13.sp,
                             textAlign = TextAlign.Center
@@ -263,6 +264,7 @@ fun MangaCatalogSection(
     mangaViewModel: MangaViewModel,
     modifier: Modifier = Modifier
 ) {
+    val strings = com.example.prefs.LocalAppStrings.current
     val colorScheme = MaterialTheme.colorScheme
     val focusManager = LocalFocusManager.current
     val runtimeConfig = LocalAdaptiveRuntimeConfig.current
@@ -299,7 +301,7 @@ fun MangaCatalogSection(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "Manga • Comics • Manhwa",
+                text = strings.mangaSubtitleBar,
                 color = colorScheme.onSurfaceVariant,
                 fontSize = 12.5.sp,
                 fontWeight = FontWeight.SemiBold
@@ -340,7 +342,7 @@ fun MangaCatalogSection(
             value = searchQuery,
             onValueChange = { mangaViewModel.onSearchQueryChanged(it) },
             placeholder = {
-                Text("Search manga, comics & manhwa…", fontSize = 13.5.sp)
+                Text(strings.searchMangaPlaceholder, fontSize = 13.5.sp)
             },
             leadingIcon = {
                 Icon(Icons.Default.Search, contentDescription = null)
@@ -380,14 +382,19 @@ fun MangaCatalogSection(
         ) {
             val typeChips = metaData.types.ifEmpty {
                 listOf(
-                    com.example.data.manga.MangaFilterOption("newest", "Newest"),
-                    com.example.data.manga.MangaFilterOption("topview", "Popular")
+                    com.example.data.manga.MangaFilterOption("newest", strings.mangaNewest),
+                    com.example.data.manga.MangaFilterOption("topview", strings.mangaPopular)
                 )
             }
             items(typeChips.take(3), key = { "type_${it.id}" }) { opt ->
                 val active = selectedType == opt.id && selectedCategory == "all" && searchQuery.isBlank()
+                val localizedOpt = when (opt.id.lowercase()) {
+                    "newest" -> strings.mangaNewest
+                    "topview", "popular" -> strings.mangaPopular
+                    else -> opt.label
+                }
                 MangaFilterChip(
-                    label = opt.label,
+                    label = localizedOpt,
                     selected = active,
                     onClick = {
                         mangaViewModel.selectCategoryFilter("all")
@@ -418,7 +425,7 @@ fun MangaCatalogSection(
                     contentAlignment = Alignment.Center
                 ) {
                     BeyondWaveLoader(
-                        subtitle = "Fetching manga, comics & manhwa…"
+                        subtitle = strings.fetchingManga
                     )
                 }
             }
@@ -454,7 +461,7 @@ fun MangaCatalogSection(
                             ) {
                                 Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Retry")
+                                Text(strings.retryLabel)
                             }
                             OutlinedButton(
                                 onClick = { showEndpointDialog = true },
@@ -744,14 +751,17 @@ private fun MangaCoverCard(
     }
 }
 
-private fun buildAnimeShelves(animeList: List<MediaItem>): List<AnimeShelf> {
+private fun buildAnimeShelves(
+    animeList: List<MediaItem>,
+    strings: com.example.prefs.AppStrings
+): List<AnimeShelf> {
     val distinct = animeList.distinctBy { it.id }
     if (distinct.isEmpty()) return emptyList()
 
     val shelves = mutableListOf<AnimeShelf>()
 
     val popular = distinct.sortedByDescending { it.rating.toDoubleOrNull() ?: 0.0 }.take(20)
-    shelves += AnimeShelf("popular", "Popular Anime", popular)
+    shelves += AnimeShelf("popular", strings.popularAnime, popular)
 
     val dramaDark = distinct.filter { item ->
         val txt = "${item.title} ${item.category} ${item.overview}".lowercase()
@@ -761,7 +771,7 @@ private fun buildAnimeShelves(animeList: List<MediaItem>): List<AnimeShelf> {
         ).any { txt.contains(it) }
     }
     if (dramaDark.isNotEmpty()) {
-        shelves += AnimeShelf("drama_dark_fantasy", "Drama & Dark Fantasy", dramaDark.take(20))
+        shelves += AnimeShelf("drama_dark_fantasy", strings.dramaDarkFantasy, dramaDark.take(20))
     }
 
     val action = distinct.filter { item ->
@@ -770,7 +780,7 @@ private fun buildAnimeShelves(animeList: List<MediaItem>): List<AnimeShelf> {
             .any { txt.contains(it) }
     }
     if (action.isNotEmpty()) {
-        shelves += AnimeShelf("action", "Action", action.take(20))
+        shelves += AnimeShelf("action", strings.genreAction, action.take(20))
     }
 
     val scifi = distinct.filter { item ->
@@ -779,7 +789,7 @@ private fun buildAnimeShelves(animeList: List<MediaItem>): List<AnimeShelf> {
             .any { txt.contains(it) }
     }
     if (scifi.isNotEmpty()) {
-        shelves += AnimeShelf("scifi", "Sci-Fi", scifi.take(20))
+        shelves += AnimeShelf("scifi", strings.genreSciFi, scifi.take(20))
     }
 
     val adventure = distinct.filter { item ->
@@ -788,7 +798,7 @@ private fun buildAnimeShelves(animeList: List<MediaItem>): List<AnimeShelf> {
             .any { txt.contains(it) }
     }
     if (adventure.isNotEmpty()) {
-        shelves += AnimeShelf("adventure", "Adventure", adventure.take(20))
+        shelves += AnimeShelf("adventure", strings.animeAdventure, adventure.take(20))
     }
 
     val animeMovies = distinct.filter { item ->
@@ -797,7 +807,7 @@ private fun buildAnimeShelves(animeList: List<MediaItem>): List<AnimeShelf> {
             item.title.contains("movie", ignoreCase = true)
     }
     if (animeMovies.isNotEmpty()) {
-        shelves += AnimeShelf("movies", "Anime Movies", animeMovies.take(20))
+        shelves += AnimeShelf("movies", strings.animeMovies, animeMovies.take(20))
     }
 
     return shelves

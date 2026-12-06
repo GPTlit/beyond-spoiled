@@ -57,11 +57,10 @@ fun MoviesScreen(
         }
     }
 
-    val shelves = remember(movies, continueWatching, addonFeeds) {
-        buildMovieShelves(movies, continueWatching, addonFeeds)
-    }
-
     val strings = LocalAppStrings.current
+    val shelves = remember(movies, continueWatching, addonFeeds, strings) {
+        buildMovieShelves(movies, continueWatching, addonFeeds, strings)
+    }
     val runtimeConfig = LocalAdaptiveRuntimeConfig.current
     val sidePadding = if (runtimeConfig.isAndroidTv) 28.dp else 16.dp
 
@@ -85,7 +84,7 @@ fun MoviesScreen(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
             ) {
-                BeyondInfinityLoader(subtitle = "Loading movie collections...")
+                BeyondInfinityLoader(subtitle = strings.loadingMovies)
             }
         } else {
             LazyColumn(
@@ -150,7 +149,8 @@ fun MoviesScreen(
 private fun buildMovieShelves(
     movies: List<MediaItem>,
     continueWatching: List<MediaItem>,
-    addonFeeds: List<AddonCatalogFeed>
+    addonFeeds: List<AddonCatalogFeed>,
+    strings: com.example.prefs.AppStrings
 ): List<MovieShelf> {
     val allMovies = (movies + addonFeeds.filter { it.type.equals("movie", ignoreCase = true) }.flatMap { it.items })
         .filter { it.type == MediaType.MOVIE || it.type != MediaType.ANIME }
@@ -162,28 +162,28 @@ private fun buildMovieShelves(
 
     val continueMovies = continueWatching.filter { it.type == MediaType.MOVIE }
     if (continueMovies.isNotEmpty()) {
-        result += MovieShelf("continue_watching", "Continue Watching", continueMovies)
+        result += MovieShelf("continue_watching", strings.continueWatchingTitle, continueMovies)
     }
 
     if (allMovies.isNotEmpty()) {
         val popular = allMovies.sortedByDescending {
             it.rating.toDoubleOrNull() ?: 0.0
         }.take(20)
-        result += MovieShelf("popular", "Popular Movies", popular)
+        result += MovieShelf("popular", strings.popularMovies, popular)
 
         val newReleases = allMovies.sortedByDescending {
             it.year.take(4).toIntOrNull() ?: 0
         }.take(20)
         if (newReleases.isNotEmpty()) {
-            result += MovieShelf("new_releases", "New Releases", newReleases)
+            result += MovieShelf("new_releases", strings.newReleases, newReleases)
         }
 
         val genreSpecs = listOf(
-            "scifi" to ("Sci-Fi" to listOf("sci-fi", "science", "scifi", "space", "future", "cyber", "dune", "alien", "interstellar")),
-            "action" to ("Action" to listOf("action", "adventure", "superhero", "mission", "wick", "gladiator", "war", "fight")),
-            "thriller" to ("Thriller" to listOf("thriller", "mystery", "crime", "suspense", "noir", "detective")),
-            "drama" to ("Drama" to listOf("drama", "biography", "history", "romance")),
-            "comedy" to ("Comedy" to listOf("comedy", "family", "animation", "funny"))
+            "scifi" to (strings.genreSciFi to listOf("sci-fi", "science", "scifi", "space", "future", "cyber", "dune", "alien", "interstellar")),
+            "action" to (strings.genreAction to listOf("action", "adventure", "superhero", "mission", "wick", "gladiator", "war", "fight")),
+            "thriller" to (strings.genreThriller to listOf("thriller", "mystery", "crime", "suspense", "noir", "detective")),
+            "drama" to (strings.genreDrama to listOf("drama", "biography", "history", "romance")),
+            "comedy" to (strings.genreComedy to listOf("comedy", "family", "animation", "funny"))
         )
 
         genreSpecs.forEach { (id, spec) ->
@@ -199,8 +199,9 @@ private fun buildMovieShelves(
     }
 
     addonFeeds.filter { it.type.equals("movie", ignoreCase = true) && it.items.isNotEmpty() }.forEach { feed ->
-        if (result.none { it.title.equals(feed.catalogName, ignoreCase = true) }) {
-            result += MovieShelf("feed_${feed.addonId}_${feed.catalogId}", feed.catalogName, feed.items)
+        val locName = strings.localizedCatalogTitle(feed.catalogName)
+        if (result.none { it.title.equals(locName, ignoreCase = true) }) {
+            result += MovieShelf("feed_${feed.addonId}_${feed.catalogId}", locName, feed.items)
         }
     }
 

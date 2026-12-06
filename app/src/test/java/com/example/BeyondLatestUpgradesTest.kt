@@ -76,7 +76,7 @@ class BeyondLatestUpgradesTest {
             "Torrentio",
             "Cyberflix Catalog",
             "The Movie Database (TMDB)",
-            "Anime Kitsu",
+            "Beyond Anime",
             "OpenSubtitles v3"
         ).forEach { expectedName ->
             val addon = byName[expectedName]
@@ -85,19 +85,21 @@ class BeyondLatestUpgradesTest {
         }
         assertFalse("WatchHub must remain disabled", byName["WatchHub"]?.isEnabled ?: true)
 
-        var openedAddons = false
+        var openedTvRemote = false
         composeRule.setContent {
             BeyondSpoiledTheme {
                 ProfileScreen(
                     onBack = {},
                     onOpenFmhy = {},
-                    onOpenAddons = { openedAddons = true }
+                    onOpenTvRemote = { openedTvRemote = true },
+                    onOpenAddons = {}
                 )
             }
         }
-        composeRule.onNodeWithTag("profile_list").performScrollToNode(hasTestTag("profile_addons_button"))
-        composeRule.onNodeWithTag("profile_addons_button").performClick()
-        assertTrue(openedAddons)
+        composeRule.onNodeWithTag("profile_addons_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("profile_list").performScrollToNode(hasTestTag("profile_tv_remote_button"))
+        composeRule.onNodeWithTag("profile_tv_remote_button").performClick()
+        assertTrue(openedTvRemote)
     }
 
     @Test
@@ -563,6 +565,6 @@ class BeyondLatestUpgradesTest {
         assertEquals(1, result.size)
         val matchedIds = result[0].matchedChannels.map { it.channel.id }
         assertEquals("ch_manual_only", matchedIds.first())
-        assertTrue(matchedIds.contains("ch_madrid_tv"))
+        assertFalse(matchedIds.contains("ch_madrid_tv"))
     }
 }

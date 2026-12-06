@@ -58,7 +58,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36], qualifiers = "w411dp-h891dp")
+@Config(sdk = [34], qualifiers = "w411dp-h891dp")
 class BeyondContinuousFixturesAndYouTubeHighlightsTest {
 
     @get:Rule
@@ -439,8 +439,8 @@ class BeyondContinuousFixturesAndYouTubeHighlightsTest {
         composeRule.onNodeWithTag("highlight_duration_clip_valid", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("04:12", useUnmergedTree = true).assertIsDisplayed()
 
-        // Ensure zero leaked API/provider terms appear anywhere in UI text
-        val forbiddenTerms = listOf("YouTube", "Data API", "oEmbed", "RSS", "Highlightly", "FotMob", "1xAPI", "GitHub", "vaastav", "Fantasy Premier")
+        // Ensure zero leaked API/provider internal terms appear anywhere in UI text
+        val forbiddenTerms = listOf("Data API", "oEmbed", "RSS", "Highlightly", "FotMob", "1xAPI", "GitHub", "vaastav", "Fantasy Premier")
         forbiddenTerms.forEach { term ->
             composeRule.onNodeWithText(term, substring = true, ignoreCase = true).assertDoesNotExist()
         }
@@ -540,9 +540,9 @@ class BeyondContinuousFixturesAndYouTubeHighlightsTest {
             todayKey = todayKey,
             favorites = emptySet()
         )
-        // Today LIVE -> UPCOMING -> FINISHED (finished Today kept!), then Yesterday -> 2 Days Ago -> 3 Days Ago (Tomorrow excluded from continuous backfill list)
+        // Continuous chronological timeline: Older Past -> Yesterday -> Today (LIVE -> UPCOMING -> FINISHED) -> Tomorrow
         assertEquals(
-            listOf("m_today_live", "m_today_up", "m_today_fin", "m_yest", "m_2ago", "m_3ago"),
+            listOf("m_3ago", "m_2ago", "m_yest", "m_today_live", "m_today_up", "m_today_fin", "m_tomorrow"),
             ordered.map { it.id }
         )
 

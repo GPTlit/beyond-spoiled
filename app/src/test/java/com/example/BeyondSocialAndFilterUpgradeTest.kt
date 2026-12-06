@@ -57,13 +57,15 @@ class BeyondSocialAndFilterUpgradeTest {
                     themeMode = ThemeMode.LIGHT,
                     appLanguage = AppLanguage.EN,
                     onBack = {},
+                    onOpenTvRemote = {},
                     onOpenAddons = {}
                 )
             }
         }
         composeRule.onNodeWithTag("profile_screen").assertIsDisplayed()
-        composeRule.onNodeWithTag("profile_list").performScrollToNode(hasTestTag("profile_addons_button"))
-        composeRule.onNodeWithTag("profile_addons_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("profile_addons_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("profile_list").performScrollToNode(hasTestTag("profile_tv_remote_button"))
+        composeRule.onNodeWithTag("profile_tv_remote_button").assertIsDisplayed()
 
         // External redirects and hidden toggles must not appear in UI
         composeRule.onNodeWithText("Mangayomi", substring = true, ignoreCase = true).assertDoesNotExist()

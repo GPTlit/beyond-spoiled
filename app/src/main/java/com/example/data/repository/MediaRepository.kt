@@ -465,8 +465,11 @@ class MediaRepository(
     }
 
     private fun formatCleanCatalogTitle(rawName: String, type: String): String {
-        val clean = rawName.trim()
-        val lower = clean.lowercase()
+        val cleanedBrand = rawName
+            .replace(Regex("kitsu", RegexOption.IGNORE_CASE), "Beyond")
+            .replace(Regex("\\s{2,}"), " ")
+            .trim()
+        val lower = cleanedBrand.lowercase()
         val typeLabel = when {
             type.equals("series", ignoreCase = true) -> "Series"
             type.equals("anime", ignoreCase = true) -> "Anime"
@@ -474,10 +477,14 @@ class MediaRepository(
         }
         return when {
             lower == "popular" || lower == "top" -> "Popular $typeLabel"
+            lower == "most popular" || lower == "beyond most popular" -> "Beyond Most Popular"
+            lower == "highest rated" || lower == "beyond highest rated" -> "Beyond Highest Rated"
+            lower == "top airing" || lower == "beyond top airing" -> "Beyond Top Airing"
+            lower == "top upcoming" || lower == "beyond top upcoming" -> "Beyond Top Upcoming"
             lower == "featured" -> "Trending $typeLabel"
             lower == "new" -> "New $typeLabel"
             lower.contains("genre") || lower.contains("categor") -> "Categories"
-            else -> clean.replace(" - ", " ").trim()
+            else -> cleanedBrand.replace(" - ", " ").trim()
         }
     }
 }

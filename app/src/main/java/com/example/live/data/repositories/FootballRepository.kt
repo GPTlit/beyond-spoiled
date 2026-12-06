@@ -729,20 +729,36 @@ class FootballRepository(
 
             coroutineScope {
                 val secDeferred = async(Dispatchers.IO) {
-                    cachedSecondary?.bundles ?: fetchSecondaryEnrichments(match, forceRefresh).also { fetched ->
+                    cachedSecondary?.bundles ?: fetchSecondaryEnrichments(
+                        match = match,
+                        forceRefresh = forceRefresh,
+                        includeYouTubeHighlights = false
+                    ).also { fetched ->
                         if (fetched.isNotEmpty()) {
-                            val secTtl = if (match.status == MatchStatus.FINISHED && fetched.all { it.highlights.isEmpty() }) {
-                                minOf(defaultDetailTtl, HIGHLIGHTS_EMPTY_EARLY_TTL_MS)
-                            } else {
-                                defaultDetailTtl
-                            }
                             secondaryDetailCache[match.id] = CachedSecondaryDetail(
                                 bundles = fetched,
-                                expiresAtMs = now + secTtl
+                                expiresAtMs = now + defaultDetailTtl
                             )
                         }
                     }
                 }
+                val ytHighlightsDeferred = if (match.status == MatchStatus.FINISHED) {
+                    async(Dispatchers.IO) {
+                        withTimeoutOrNull(9_500L) {
+                            runCatching {
+                                val clips = resolveYouTubeHighlightsCached(match, forceRefresh)
+                                if (clips.isNotEmpty()) {
+                                    MatchDetailBundle(
+                                        matchId = match.id,
+                                        highlights = clips
+                                    )
+                                } else {
+                                    null
+                                }
+                            }.getOrNull()
+                        }
+                    }
+                } else null
                 val stDef = if (leagueSlug != null) {
                     async(Dispatchers.IO) { fetchStandingsCached(leagueSlug, forceRefresh = false).rows }
                 } else null
@@ -897,11 +913,28 @@ class FootballRepository(
                 }
 
                 val secondaryBundles = secDeferred.await()
-                val merged = FootballMatchEnricher.mergeMatchDetailBundles(
+                val fastMerged = FootballMatchEnricher.mergeMatchDetailBundles(
                     match = match,
                     primary = primaryBundle,
                     enrichments = secondaryBundles
                 )
+
+                val ytBundle = if (ytHighlightsDeferred != null) {
+                    if (fastMerged != null && !ytHighlightsDeferred.isCompleted) {
+                        runCatching { onPartialUpdate(fastMerged) }
+                    }
+                    ytHighlightsDeferred.await()
+                } else null
+
+                val merged = if (ytBundle != null) {
+                    FootballMatchEnricher.mergeMatchDetailBundles(
+                        match = match,
+                        primary = primaryBundle,
+                        enrichments = secondaryBundles + ytBundle
+                    )
+                } else {
+                    fastMerged
+                }
 
                 if (merged != null) {
                     val finalTtl = if (match.status == MatchStatus.FINISHED && merged.highlights.isEmpty()) {
@@ -925,7 +958,8 @@ class FootballRepository(
 
     private suspend fun fetchSecondaryEnrichments(
         match: FootballMatch,
-        forceRefresh: Boolean = false
+        forceRefresh: Boolean = false,
+        includeYouTubeHighlights: Boolean = true
     ): List<MatchDetailBundle> {
         return withTimeoutOrNull(4_800L) {
             coroutineScope {
@@ -965,7 +999,7 @@ class FootballRepository(
                     }.getOrNull()
                 }
                 val ytHighlightsDeferred = async(Dispatchers.IO) {
-                    if (match.status != MatchStatus.FINISHED) return@async null
+                    if (!includeYouTubeHighlights || match.status != MatchStatus.FINISHED) return@async null
                     runCatching {
                         val clips = resolveYouTubeHighlightsCached(match, forceRefresh)
                         if (clips.isNotEmpty()) {

@@ -975,6 +975,12 @@ Deno.serve(async (req) => {
         if (Array.isArray(cfg.payment_methods_config)) {
           payload.payment_methods_config = cfg.payment_methods_config;
         }
+        if (cfg.free_content_config && typeof cfg.free_content_config === "object") {
+          payload.free_content_config = cfg.free_content_config;
+        }
+        if (Array.isArray(cfg.addons_config)) {
+          payload.addons_config = cfg.addons_config;
+        }
         const { data, error } = await supabase
           .from("beyond_global_config")
           .upsert(payload, { onConflict: "id" })
@@ -982,6 +988,30 @@ Deno.serve(async (req) => {
           .single();
         if (error) throw error;
         await writeAuditLog(supabase, verified, access.roleName, "UPDATE_GLOBAL_CONFIG", "global_config", "default", payload);
+        return jsonResponse({ ok: true, globalConfig: data });
+      }
+
+      case "update_free_content_and_addons": {
+        if (!hasAdminPermission(access, "global_config") && !hasAdminPermission(access, "features")) {
+          return forbiddenResponse("Missing permission: global_config or features");
+        }
+        const updatePayload: Record<string, unknown> = {
+          id: "default",
+          updated_at: new Date().toISOString(),
+        };
+        if (body?.free_content_config && typeof body.free_content_config === "object") {
+          updatePayload.free_content_config = body.free_content_config;
+        }
+        if (Array.isArray(body?.addons_config)) {
+          updatePayload.addons_config = body.addons_config;
+        }
+        const { data, error } = await supabase
+          .from("beyond_global_config")
+          .upsert(updatePayload, { onConflict: "id" })
+          .select("*")
+          .single();
+        if (error) throw error;
+        await writeAuditLog(supabase, verified, access.roleName, "UPDATE_PAYWALL_AND_ADDONS", "global_config", "default", updatePayload);
         return jsonResponse({ ok: true, globalConfig: data });
       }
 

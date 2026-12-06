@@ -351,67 +351,6 @@ object MatchChannelMatcher {
             )
             if (epgHit != null) {
                 scored[ch.id] = epgHit
-                continue
-            }
-
-            // Non-sports entertainment channels (e.g. MBC 3 USA) never auto-attach to football fixtures
-            if (!ch.isSports && !ch.isFootball && ch.category.equals("Kids", ignoreCase = true)) {
-                continue
-            }
-
-            // CRITICAL ACCURACY GUARD:
-            // Imported 12 priority channels & extended beIN sports channels NEVER guess broadcasts
-            // based on channel name or sports rights; they only attach via verified EPG or manual mapping.
-            if (entry.isImportedPriority || entry.isExtendedPrioritySports) {
-                continue
-            }
-
-            // 4. Existing broadcaster catalog fallback (used for non-imported sources when EPG didn't match)
-            val searchTarget = entry.searchTargetLower
-            var autoScore = 0
-            var reason: String? = null
-
-            if (teamTokens.any { token -> searchTarget.contains(token) }) {
-                autoScore += 180
-                reason = "Matches club broadcast"
-            }
-
-            if (cleanComp.length >= 4 && searchTarget.contains(cleanComp)) {
-                autoScore += 150
-                reason = reason ?: "Matches ${match.competitionCategory.shortName}"
-            }
-
-            if (competitionKeywords.any { kw -> searchTarget.contains(kw) }) {
-                autoScore += 90
-                reason = reason ?: "${match.competitionCategory.shortName} broadcaster"
-            }
-
-            val primaryBonus = primaryCompetitionBroadcasterBonus(
-                category = match.competitionCategory,
-                isAfricanCompetition = isAfricanComp,
-                searchTarget = searchTarget
-            )
-            if (primaryBonus > 0) {
-                autoScore += primaryBonus
-                reason = reason ?: when {
-                    match.competitionCategory == CompetitionCategory.SAUDI_PRO_LEAGUE -> "Saudi football broadcaster"
-                    isAfricanComp -> "African football broadcaster"
-                    else -> "MENA ${match.competitionCategory.shortName} broadcaster"
-                }
-            }
-
-            if (autoScore > 0 && (ch.isFootball || ch.isSports)) {
-                autoScore += 25
-            }
-
-            if (autoScore >= 90 && reason != null) {
-                scored[ch.id] = MatchedChannel(
-                    channel = ch,
-                    matchReason = reason,
-                    isManualMapping = false,
-                    priorityScore = autoScore,
-                    confidence = BroadcastMatchConfidence.CATALOG_FALLBACK
-                )
             }
         }
 

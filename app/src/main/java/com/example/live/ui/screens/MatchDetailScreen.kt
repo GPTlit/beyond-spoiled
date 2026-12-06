@@ -105,8 +105,10 @@ import com.example.live.ui.components.ScoreCenterColors
 import com.example.live.ui.components.StandingsFilterTab
 import com.example.live.ui.components.StandingsSegmentToggle
 import com.example.live.ui.components.StandingsTableCard
+import com.example.live.ui.components.SubstitutedPlayersCard
 import com.example.live.ui.components.TeamBadge
 import com.example.ui.components.BeyondWaveLoader
+import android.net.Uri
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -785,6 +787,22 @@ fun MatchDetailScreen(
                         }
 
                         val subbedIn = selectedLineup?.subbedInPlayers.orEmpty()
+                        val subTeamName = selectedLineup?.teamName
+                            ?: if (selectedPitchSide == TeamSide.AWAY) match.awayTeam.name else match.homeTeam.name
+                        val matchTimeline = detailBundle?.events.orEmpty()
+                        if (subbedIn.isNotEmpty() || matchTimeline.any { it.type == com.example.live.data.models.MatchEventType.SUBSTITUTION && it.teamSide == selectedPitchSide }) {
+                            item {
+                                Box(modifier = Modifier.padding(horizontal = 12.dp)) {
+                                    SubstitutedPlayersCard(
+                                        teamName = subTeamName,
+                                        lineup = selectedLineup,
+                                        timelineEvents = matchTimeline,
+                                        selectedSide = selectedPitchSide,
+                                        onPlayerClick = onPlayerClick
+                                    )
+                                }
+                            }
+                        }
                         if (subbedIn.isNotEmpty()) {
                             item {
                                 LineupSectionTitle(
@@ -1460,6 +1478,7 @@ private fun HighlightEmbedPlayerDialog(
     clip: MatchHighlightClip,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
     val youtubeVideoId = remember(clip.id, clip.videoUrl, clip.youtubeVideoId) {
         clip.youtubeVideoId?.takeIf { it.isNotBlank() }
             ?: YouTubeHighlightsProvider.extractYouTubeVideoId(clip.videoUrl)
@@ -1472,6 +1491,23 @@ private fun HighlightEmbedPlayerDialog(
             if (hasPlayableEmbed) null
             else "Unable to load this highlight clip right now."
         )
+    }
+
+    fun openExternalYouTube() {
+        val targetId = youtubeVideoId
+        val appIntent = targetId?.let {
+            Intent(Intent.ACTION_VIEW, Uri.parse("vnd.youtube:$it"))
+        }
+        val webUrl = if (targetId != null) "https://www.youtube.com/watch?v=$targetId" else clip.videoUrl
+        val webIntent = Intent(Intent.ACTION_VIEW, Uri.parse(webUrl))
+        val launched = if (appIntent != null) {
+            runCatching { context.startActivity(appIntent); true }.getOrDefault(false)
+        } else false
+        if (!launched) {
+            runCatching { context.startActivity(webIntent) }.onFailure {
+                Toast.makeText(context, "Unable to open YouTube", Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     Dialog(
@@ -1523,6 +1559,19 @@ private fun HighlightEmbedPlayerDialog(
                         )
                     }
                 }
+                if (hasPlayableEmbed) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Button(
+                        onClick = { openExternalYouTube() },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFFDC2626),
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier.testTag("highlight_watch_youtube_button")
+                    ) {
+                        Text("YouTube", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
             }
             Box(
                 modifier = Modifier
@@ -1556,6 +1605,17 @@ private fun HighlightEmbedPlayerDialog(
                             fontSize = 13.sp,
                             textAlign = TextAlign.Center
                         )
+                        if (hasPlayableEmbed) {
+                            Button(
+                                onClick = { openExternalYouTube() },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFFDC2626),
+                                    contentColor = Color.White
+                                )
+                            ) {
+                                Text("Watch on YouTube", fontWeight = FontWeight.Bold)
+                            }
+                        }
                         Button(
                             onClick = onDismiss,
                             colors = ButtonDefaults.buttonColors(
@@ -1574,15 +1634,20 @@ private fun HighlightEmbedPlayerDialog(
                                     ViewGroup.LayoutParams.MATCH_PARENT,
                                     ViewGroup.LayoutParams.MATCH_PARENT
                                 )
+                                isFocusable = true
+                                isFocusableInTouchMode = true
                                 setBackgroundColor(android.graphics.Color.BLACK)
                                 settings.javaScriptEnabled = true
                                 settings.domStorageEnabled = true
                                 settings.mediaPlaybackRequiresUserGesture = false
                                 settings.loadWithOverviewMode = true
                                 settings.useWideViewPort = true
+                                settings.userAgentString =
+                                    "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
                                 settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                                 webChromeClient = WebChromeClient()
 
+                                var triedMobileWatchFallback = false
                                 val jsBridge = object {
                                     @JavascriptInterface
                                     fun onPlayerReady() {
@@ -1592,11 +1657,17 @@ private fun HighlightEmbedPlayerDialog(
                                     @JavascriptInterface
                                     fun onPlayerError(code: Int) {
                                         post {
-                                            isPlayerLoading = false
-                                            embedErrorText = when (code) {
-                                                100 -> "This highlight video has been removed or made private."
-                                                101, 150 -> "Embedded playback is restricted in this region or disabled for this video."
-                                                else -> "Unable to play this highlight clip inside the player right now."
+                                            if (youtubeVideoId != null && !triedMobileWatchFallback && code in setOf(2, 5, 101, 150, 152, 153)) {
+                                                triedMobileWatchFallback = true
+                                                isPlayerLoading = true
+                                                loadUrl("https://m.youtube.com/watch?v=$youtubeVideoId")
+                                            } else {
+                                                isPlayerLoading = false
+                                                embedErrorText = when (code) {
+                                                    100 -> "This highlight video has been removed or made private."
+                                                    101, 150, 152, 153 -> "Embedded playback is restricted for this video. Tap YouTube above to watch."
+                                                    else -> "Unable to play this highlight clip inside the player right now."
+                                                }
                                             }
                                         }
                                     }
@@ -1605,7 +1676,7 @@ private fun HighlightEmbedPlayerDialog(
 
                                 webViewClient = object : WebViewClient() {
                                     override fun onPageFinished(view: WebView?, url: String?) {
-                                        if (youtubeVideoId == null) {
+                                        if (youtubeVideoId == null || triedMobileWatchFallback) {
                                             isPlayerLoading = false
                                         }
                                     }
@@ -1626,8 +1697,10 @@ private fun HighlightEmbedPlayerDialog(
                                         request: WebResourceRequest?
                                     ): Boolean {
                                         val nextUrl = request?.url?.toString().orEmpty()
-                                        // Stay inside embedded player; never launch external browser or app
-                                        return !nextUrl.contains("/embed/", ignoreCase = true)
+                                        val allowed = nextUrl.contains("/embed/", ignoreCase = true) ||
+                                            nextUrl.contains("youtube.com/watch", ignoreCase = true) ||
+                                            nextUrl.contains("m.youtube.com", ignoreCase = true)
+                                        return !allowed
                                     }
                                 }
 
@@ -1694,6 +1767,8 @@ private fun buildYouTubeIFrameHtml(videoId: String): String {
                   controls: 1,
                   fs: 1,
                   playsinline: 1,
+                  enablejsapi: 1,
+                  origin: 'https://www.youtube.com',
                   rel: 0
                 },
                 events: {

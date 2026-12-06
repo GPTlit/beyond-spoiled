@@ -100,9 +100,12 @@ import com.example.beyond.ui.AccountSuspendedOverlay
 import com.example.beyond.ui.AppVersionUpdateDialog
 import com.example.beyond.ui.MaintenanceModeOverlay
 import com.example.beyond.ui.NotificationPreferencesScreen
+import com.example.beyond.ui.PaywallRequiredDialog
 import com.example.beyond.ui.PromoAndAnnouncementsBanner
 import com.example.beyond.ui.SubscriptionAndBankilySheet
 import com.example.beyond.ui.admin.AdminDashboardScreen
+import com.example.live.data.models.LiveChannel
+import com.example.prefs.LocalAppStrings
 import com.example.ui.tv.isTvOrWideRailLayout
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -289,6 +292,18 @@ fun BeyondApp(
         businessViewModel.onAuthUserChanged(currentUser)
     }
 
+    LaunchedEffect(isProfileOpen, currentUser?.uid) {
+        if (isProfileOpen && currentUser != null) {
+            val isOwnerEmail = com.example.beyond.business.BeyondBusinessOwnerRegistry.isOwnerEmail(currentUser?.email)
+            if (!businessState.isLoadedFromServer ||
+                businessState.lastError != null ||
+                (isOwnerEmail && !businessState.adminAccess.isAdmin)
+            ) {
+                businessViewModel.refreshNow(isSignedIn = true)
+            }
+        }
+    }
+
     LaunchedEffect(businessStatusMsg) {
         val msg = businessStatusMsg
         if (!msg.isNullOrBlank()) {
@@ -340,7 +355,9 @@ fun BeyondApp(
                 isNotificationSettingsOpen = true
             }
             "ADMIN_PAYMENTS" -> {
-                if (businessState.adminAccess.isAdmin) {
+                if (businessState.adminAccess.isAdmin ||
+                    com.example.beyond.business.BeyondBusinessOwnerRegistry.isOwnerEmail(currentUser?.email)
+                ) {
                     adminInitialSection = 4
                     isAdminDashboardOpen = true
                 }
@@ -701,10 +718,70 @@ fun BeyondApp(
             }
         }
 
+        val strings = LocalAppStrings.current
+        var paywallPromptMessage by remember { mutableStateOf<String?>(null) }
+
+        LaunchedEffect(businessState.globalConfig.addonsConfig) {
+            val remoteAddons = businessState.globalConfig.addonsConfig
+            if (remoteAddons.isNotEmpty()) {
+                viewModel.repository.addonManager.syncFromAdminConfig(remoteAddons)
+            }
+        }
+
+        fun gatePlayMedia(
+            media: MediaItem,
+            episodes: List<com.example.data.stremio.model.StremioVideoEpisode> = emptyList(),
+            episodeIndex: Int = -1
+        ) {
+            val mType = when (media.type) {
+                com.example.data.model.MediaType.TV_SHOW -> "SERIES"
+                com.example.data.model.MediaType.ANIME -> "ANIME"
+                else -> "MOVIE"
+            }
+            if (businessViewModel.isMediaPlayable(media.id, media.imdbId, media.title, mType)) {
+                viewModel.playMedia(media, episodes, episodeIndex)
+            } else {
+                paywallPromptMessage = strings.paywallPlaybackBody
+            }
+        }
+
+        fun gateQuickPlayMedia(media: MediaItem) {
+            val mType = when (media.type) {
+                com.example.data.model.MediaType.TV_SHOW -> "SERIES"
+                com.example.data.model.MediaType.ANIME -> "ANIME"
+                else -> "MOVIE"
+            }
+            if (businessViewModel.isMediaPlayable(media.id, media.imdbId, media.title, mType)) {
+                viewModel.quickPlayOrOpenDetails(media)
+            } else {
+                paywallPromptMessage = strings.paywallPlaybackBody
+            }
+        }
+
+        fun gatePlayLiveChannel(channel: LiveChannel) {
+            if (businessViewModel.isLiveChannelPlayable(channel.id, channel.name)) {
+                liveViewModel.playLiveChannel(channel)
+            } else {
+                paywallPromptMessage = strings.paywallLiveBody
+            }
+        }
+
+        fun gateDownloadsOrPrompt(): Boolean {
+            return if (businessViewModel.isDownloadsAllowed()) {
+                true
+            } else {
+                paywallPromptMessage = strings.paywallDownloadBody
+                false
+            }
+        }
+
+        val canAccessAdminDashboard = businessState.adminAccess.isAdmin ||
+            com.example.beyond.business.BeyondBusinessOwnerRegistry.isOwnerEmail(currentUser?.email) ||
+            com.example.beyond.business.BeyondBusinessOwnerRegistry.isOwnerEmail(businessState.userEmail)
         val isSuspendedNonAdmin = currentUser != null &&
             businessState.accountStatus.equals("SUSPENDED", ignoreCase = true) &&
-            !businessState.adminAccess.isAdmin
-        val isMaintenanceNonAdmin = businessState.globalConfig.maintenanceMode && !businessState.adminAccess.isAdmin
+            !canAccessAdminDashboard
+        val isMaintenanceNonAdmin = businessState.globalConfig.maintenanceMode && !canAccessAdminDashboard
 
         // Phone Smart Remote flow: ALWAYS opens Camera QR Scanner first, then auto-transitions to SmartRemoteScreen
         if (isSuspendedNonAdmin) {
@@ -723,10 +800,18 @@ fun BeyondApp(
                     businessViewModel.refreshNow(currentUser != null)
                 }
             )
-        } else if (isAdminDashboardOpen && businessState.adminAccess.isAdmin) {
+        } else if (isAdminDashboardOpen && canAccessAdminDashboard) {
             AdminDashboardScreen(
                 businessViewModel = businessViewModel,
                 initialSectionIndex = adminInitialSection,
+                isBackendConfigured = businessViewModel.repository.isBackendConfigured,
+                signedInOwnerEmail = currentUser?.email ?: businessState.userEmail,
+                addonManager = viewModel.repository.addonManager,
+                onOpenFullAddons = {
+                    isAdminDashboardOpen = false
+                    viewModel.openAddons()
+                },
+                onRetryConnection = { businessViewModel.refreshNow(currentUser != null) },
                 onBack = { isAdminDashboardOpen = false }
             )
         } else if (isSubscriptionSheetOpen) {
@@ -736,7 +821,6 @@ fun BeyondApp(
                 isBusy = businessBusy,
                 latestBankilyResult = latestBankilyResult,
                 initialTab = subscriptionInitialTab,
-                onSelectCountry = { cc -> businessViewModel.setCountryOverride(cc, currentUser != null) },
                 onSubmitBankily = { planKey, paymentMethod, phone, txRef, mode, uri, clientRef ->
                     businessViewModel.submitBankilyPayment(planKey, paymentMethod, phone, txRef, mode, uri, clientRef)
                 },
@@ -807,7 +891,7 @@ fun BeyondApp(
                 onReportSourceFailure = { ch, url, reason ->
                     liveViewModel.reportSourceFailure(ch, url, reason)
                 },
-                onSelectChannel = { next -> liveViewModel.playLiveChannel(next) },
+                onSelectChannel = { next -> gatePlayLiveChannel(next) },
                 onToggleFavorite = { ch -> liveViewModel.toggleFavorite(ch) },
                 onSearchChannels = { q -> liveViewModel.searchLiveChannels(q) },
                 onBack = { liveViewModel.dismissLivePlayer() }
@@ -934,7 +1018,7 @@ fun BeyondApp(
             isLoadingDetails = isLoadingMatchDetail,
             detailError = matchDetailError,
             onRefreshDetails = { liveViewModel.loadMatchDetails(matchDetail.match) },
-            onWatchChannel = { ch -> liveViewModel.playLiveChannel(ch) },
+            onWatchChannel = { ch -> gatePlayLiveChannel(ch) },
             onAssignChannelToMatch = { ch ->
                 liveViewModel.saveManualMapping(
                     channelId = ch.id,
@@ -967,7 +1051,7 @@ fun BeyondApp(
                 )
             }
         )
-        } else if (isAddonsOpen) {
+        } else if (isAddonsOpen && canAccessAdminDashboard) {
         AddonsScreen(
             addonManager = viewModel.repository.addonManager,
             onBack = { viewModel.dismissAddons() }
@@ -1078,36 +1162,25 @@ fun BeyondApp(
             animeItems = detailShelves.anime,
             isBookmarked = bookmarkedIds.contains(detailMedia.id),
             onBack = { viewModel.dismissDetail() },
-            onPlayClick = { playable, eps, idx -> viewModel.playMedia(playable, eps, idx) },
+            onPlayClick = { playable, eps, idx -> gatePlayMedia(playable, eps, idx) },
             onRecommendedClick = { rec -> viewModel.onMediaClicked(rec) },
             onToggleBookmark = { viewModel.toggleBookmark(it) },
             onDownloadClick = { media, url, headers ->
-                if (businessState.isLoadedFromServer && !businessViewModel.hasFeatureAccess("offline_downloads")) {
-                    Toast.makeText(context, "Beyond Premium required for offline downloads", Toast.LENGTH_SHORT).show()
-                    subscriptionInitialTab = 0
-                    isSubscriptionSheetOpen = true
-                } else {
+                if (gateDownloadsOrPrompt()) {
                     ensureNotificationPermissionIfNeeded()
                     viewModel.startDownload(media, url, headers)
                 }
             },
             onSmartDownloadClick = { media, streamList ->
-                if (businessState.isLoadedFromServer && !businessViewModel.hasFeatureAccess("offline_downloads")) {
-                    Toast.makeText(context, "Beyond Premium required for offline downloads", Toast.LENGTH_SHORT).show()
-                    subscriptionInitialTab = 0
-                    isSubscriptionSheetOpen = true
-                    false
-                } else {
+                if (gateDownloadsOrPrompt()) {
                     ensureNotificationPermissionIfNeeded()
                     viewModel.startBestDownload(media, streamList)
+                } else {
+                    false
                 }
             },
             onBatchDownload = { seriesMedia, batchReq ->
-                if (businessState.isLoadedFromServer && !businessViewModel.hasFeatureAccess("batch_downloads")) {
-                    Toast.makeText(context, "Beyond Premium required for batch downloads", Toast.LENGTH_SHORT).show()
-                    subscriptionInitialTab = 0
-                    isSubscriptionSheetOpen = true
-                } else {
+                if (gateDownloadsOrPrompt()) {
                     ensureNotificationPermissionIfNeeded()
                     viewModel.startBatchEpisodeDownloads(seriesMedia, batchReq)
                 }
@@ -1177,7 +1250,8 @@ fun BeyondApp(
                         Screen.Home -> {
                             BeyondHomeScreen(
                                 viewModel = viewModel,
-                                onNavigate = ::navigateToScreen
+                                onNavigate = ::navigateToScreen,
+                                onPlayMediaRequested = { gateQuickPlayMedia(it) }
                             )
                         }
                         Screen.Movies -> {
@@ -1193,7 +1267,10 @@ fun BeyondApp(
                             )
                         }
                         Screen.Live -> {
-                            LiveHubScreen(viewModel = liveViewModel)
+                            LiveHubScreen(
+                                viewModel = liveViewModel,
+                                onWatchChannel = { ch -> gatePlayLiveChannel(ch) }
+                            )
                         }
                         Screen.Anime -> {
                             val animeCatalog by viewModel.animeCatalog.collectAsState()
@@ -1216,8 +1293,10 @@ fun BeyondApp(
                                 onRemoveLocalMedia = { id -> viewModel.removeLocalMediaEntry(id) },
                                 onPauseDownload = { id -> viewModel.pauseDownload(id) },
                                 onResumeDownload = { entity ->
-                                    ensureNotificationPermissionIfNeeded()
-                                    viewModel.resumeDownload(entity)
+                                    if (gateDownloadsOrPrompt()) {
+                                        ensureNotificationPermissionIfNeeded()
+                                        viewModel.resumeDownload(entity)
+                                    }
                                 },
                                 onPlayDownload = { entity ->
                                     viewModel.playMedia(
@@ -1272,7 +1351,7 @@ fun BeyondApp(
                         allItems = allMedia,
                         onItemClick = { viewModel.onMediaClicked(it) },
                         onSearchOnline = { query -> viewModel.searchOnlineStremio(query) },
-                        onLiveChannelClick = { ch -> liveViewModel.playLiveChannel(ch) },
+                        onLiveChannelClick = { ch -> gatePlayLiveChannel(ch) },
                         onSearchLiveChannels = { query -> liveViewModel.searchLiveChannels(query, limit = 30) },
                         onSearchPlayers = { query -> liveViewModel.searchPlayers(query) },
                         onPlayerClick = { playerResult -> liveViewModel.openPlayerProfileFromSearch(playerResult) },
@@ -1406,6 +1485,27 @@ fun BeyondApp(
         // Visible TV on-screen pointer cursor overlay driven by 1-finger touchpad moves
         if (tvCursorState.visible && phoneRemotePhase == PhoneRemoteOverlayPhase.NONE && !isInPipMode) {
             TvRemoteCursorOverlay(cursorState = tvCursorState)
+        }
+
+        paywallPromptMessage?.let { msg ->
+            PaywallRequiredDialog(
+                title = strings.paywallTitle,
+                message = msg,
+                subscribeLabel = strings.subscribeUpgradeAction,
+                redeemLabel = strings.redeemCodeAction,
+                closeLabel = strings.closeAction,
+                onSubscribe = {
+                    paywallPromptMessage = null
+                    subscriptionInitialTab = 0
+                    isSubscriptionSheetOpen = true
+                },
+                onRedeemCode = {
+                    paywallPromptMessage = null
+                    subscriptionInitialTab = 1
+                    isSubscriptionSheetOpen = true
+                },
+                onDismiss = { paywallPromptMessage = null }
+            )
         }
     }
 }

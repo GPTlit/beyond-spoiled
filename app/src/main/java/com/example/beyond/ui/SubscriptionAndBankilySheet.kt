@@ -4,12 +4,15 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.Base64
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -33,18 +36,17 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.CardGiftcard
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.CreditCard
 import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -59,6 +61,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -67,6 +70,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -79,6 +84,7 @@ import com.example.beyond.business.BankilySubmitResult
 import com.example.beyond.business.BeyondBootstrapState
 import com.example.beyond.business.SubscriptionPlan
 import com.example.beyond.business.WhatsAppPaymentRedirectHelper
+import com.example.prefs.LocalAppStrings
 import java.security.SecureRandom
 import java.util.Locale
 
@@ -95,7 +101,6 @@ fun SubscriptionAndBankilySheet(
     isBusy: Boolean,
     latestBankilyResult: BankilySubmitResult?,
     initialTab: Int = 0,
-    onSelectCountry: (String) -> Unit,
     onSubmitBankily: (
         planKey: String,
         paymentMethod: String,
@@ -114,14 +119,34 @@ fun SubscriptionAndBankilySheet(
 ) {
     val context = LocalContext.current
     val cs = MaterialTheme.colorScheme
-    val tabs = BillingSheetTab.entries
-    var selectedTab by rememberSaveable { mutableStateOf(tabs.getOrElse(initialTab) { BillingSheetTab.PLANS_AND_PAY }) }
+    val strings = LocalAppStrings.current
+    val isPrem = state.entitlements.effectiveIsPremium()
+    val detectedCountry = state.effectiveCountryCode()
+    val isMauritania = detectedCountry.equals("MR", ignoreCase = true)
+
+    val tabs = remember(isPrem, state.globalConfig.referralsEnabled) {
+        if (isPrem && state.globalConfig.referralsEnabled) {
+            listOf(BillingSheetTab.PLANS_AND_PAY, BillingSheetTab.REDEEM, BillingSheetTab.REFERRALS)
+        } else {
+            listOf(BillingSheetTab.PLANS_AND_PAY, BillingSheetTab.REDEEM)
+        }
+    }
+    var selectedTab by rememberSaveable(tabs) {
+        mutableStateOf(
+            when (initialTab) {
+                1 -> BillingSheetTab.REDEEM
+                2 -> if (BillingSheetTab.REFERRALS in tabs) BillingSheetTab.REFERRALS else BillingSheetTab.PLANS_AND_PAY
+                else -> BillingSheetTab.PLANS_AND_PAY
+            }
+        )
+    }
 
     val activePlans = remember(state.plans) { state.plans.filter { it.isActive }.sortedBy { it.sortOrder } }
     var selectedPlanKey by rememberSaveable(activePlans) {
         mutableStateOf(activePlans.firstOrNull { it.planKey == "1_month" }?.planKey ?: activePlans.firstOrNull()?.planKey ?: "1_month")
     }
     val selectedPlan: SubscriptionPlan? = activePlans.firstOrNull { it.planKey == selectedPlanKey } ?: activePlans.firstOrNull()
+    var checkoutStep by rememberSaveable { mutableIntStateOf(0) }
 
     val enabledMethods = remember(state.globalConfig) { state.globalConfig.enabledPaymentMethods() }
     var selectedMethodKey by rememberSaveable(enabledMethods) {
@@ -185,23 +210,23 @@ fun SubscriptionAndBankilySheet(
                     .minimumInteractiveComponentSize()
                     .testTag("subscription_back_button")
             ) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = cs.onBackground)
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.backLabel, tint = cs.onBackground)
             }
             Spacer(modifier = Modifier.width(4.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Beyond Premium & Billing",
+                    text = "Beyond Premium",
                     color = cs.onBackground,
                     fontSize = 19.sp,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = if (state.entitlements.effectiveIsPremium()) {
+                    text = if (isPrem) {
                         "Active: ${state.entitlements.activePlanKey ?: "Premium"} (${state.entitlements.daysRemaining}d left)"
                     } else {
-                        "Free Tier · Bankily, Sedad, Masrivi, Bimbank, Card or Code"
+                        "${strings.detectedRegionLabel}: $detectedCountry"
                     },
-                    color = if (state.entitlements.effectiveIsPremium()) Color(0xFF4ADE80) else cs.onSurfaceVariant,
+                    color = if (isPrem) Color(0xFF4ADE80) else cs.onSurfaceVariant,
                     fontSize = 12.sp
                 )
             }
@@ -220,6 +245,11 @@ fun SubscriptionAndBankilySheet(
         ) {
             tabs.forEach { tab ->
                 val active = selectedTab == tab
+                val label = when (tab) {
+                    BillingSheetTab.PLANS_AND_PAY -> tab.label
+                    BillingSheetTab.REDEEM -> strings.redeemCodeAction
+                    BillingSheetTab.REFERRALS -> tab.label
+                }
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -231,7 +261,7 @@ fun SubscriptionAndBankilySheet(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = tab.label,
+                        text = label,
                         color = if (active) cs.onPrimary else cs.onSurface,
                         fontSize = 12.5.sp,
                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
@@ -283,444 +313,524 @@ fun SubscriptionAndBankilySheet(
             when (selectedTab) {
                 BillingSheetTab.PLANS_AND_PAY -> {
                     item {
-                        Text(
-                            text = "REGION & CURRENCY",
-                            color = cs.onSurfaceVariant,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.8.sp
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            val countries = listOf(
-                                "MR" to "Mauritania (MRU)",
-                                "US" to "Global (USD)",
-                                "FR" to "France (USD)",
-                                "AE" to "UAE (USD)"
-                            )
-                            items(countries, key = { it.first }) { (code, label) ->
-                                val active = state.userCountryCode.equals(code, ignoreCase = true)
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(if (active) cs.primary else cs.surfaceVariant)
-                                        .clickable { onSelectCountry(code) }
-                                        .padding(horizontal = 12.dp, vertical = 8.dp)
-                                        .testTag("country_currency_${code.lowercase()}")
-                                ) {
-                                    Text(
-                                        text = label,
-                                        color = if (active) cs.onPrimary else cs.onSurface,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    item {
-                        Text(
-                            text = "SELECT PREMIUM PLAN",
-                            color = cs.onSurfaceVariant,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.8.sp
-                        )
-                    }
-
-                    items(activePlans, key = { it.planKey }) { plan ->
-                        val resolved = state.resolvePrice(plan, state.userCountryCode)
-                        val isSelected = selectedPlan?.planKey == plan.planKey
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(if (isSelected) cs.surfaceVariant else cs.surface)
-                                .border(
-                                    width = if (isSelected) 2.dp else 1.dp,
-                                    color = if (isSelected) cs.primary else cs.outlineVariant,
-                                    shape = RoundedCornerShape(14.dp)
-                                )
-                                .clickable { selectedPlanKey = plan.planKey }
-                                .padding(14.dp)
-                                .testTag("plan_card_${plan.planKey}"),
-                            verticalAlignment = Alignment.CenterVertically
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(cs.surfaceVariant)
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                .testTag("detected_region_badge"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Rounded.Public, contentDescription = null, tint = cs.primary, modifier = Modifier.size(18.dp))
+                                Text(
+                                    text = "${strings.detectedRegionLabel}: $detectedCountry",
+                                    color = cs.onSurface,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Text(
+                                text = if (isMauritania) "MRU · Local Banks" else "Global · Card / Code",
+                                color = cs.onSurfaceVariant,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+
+                    if (checkoutStep == 0 || selectedPlan == null) {
+                        items(activePlans, key = { it.planKey }) { plan ->
+                            val resolved = state.resolvePrice(plan, detectedCountry)
+                            val isSelected = selectedPlan?.planKey == plan.planKey
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (isSelected) cs.surfaceVariant else cs.surface)
+                                    .border(
+                                        width = if (isSelected) 2.dp else 1.dp,
+                                        color = if (isSelected) cs.primary else cs.outlineVariant,
+                                        shape = RoundedCornerShape(14.dp)
+                                    )
+                                    .clickable {
+                                        selectedPlanKey = plan.planKey
+                                        checkoutStep = 1
+                                    }
+                                    .padding(14.dp)
+                                    .testTag("plan_card_${plan.planKey}"),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = plan.title,
+                                            color = cs.onSurface,
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        plan.promoLabel?.takeIf { it.isNotBlank() }?.let { promo ->
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(cs.primary)
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                            ) {
+                                                Text(
+                                                    text = promo,
+                                                    color = cs.onPrimary,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(3.dp))
                                     Text(
-                                        text = plan.title,
+                                        text = "${plan.durationDays} days · ${resolved.formatted}",
+                                        color = cs.onSurfaceVariant,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                                Button(
+                                    onClick = {
+                                        selectedPlanKey = plan.planKey
+                                        checkoutStep = 1
+                                    },
+                                    modifier = Modifier.testTag("plan_choose_${plan.planKey}")
+                                ) {
+                                    Text(strings.choosePlanAction, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    } else {
+                        val expectedPrice = state.resolvePrice(selectedPlan, detectedCountry)
+                        item {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(cs.surfaceVariant)
+                                    .border(1.5.dp, cs.primary, RoundedCornerShape(14.dp))
+                                    .padding(14.dp)
+                                    .testTag("selected_plan_checkout_header"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${strings.checkoutTitle}: ${selectedPlan.title}",
                                         color = cs.onSurface,
                                         fontSize = 15.sp,
                                         fontWeight = FontWeight.Bold
                                     )
-                                    plan.promoLabel?.takeIf { it.isNotBlank() }?.let { promo ->
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .background(cs.primary)
-                                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                                        ) {
-                                            Text(
-                                                text = promo,
-                                                color = cs.onPrimary,
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        }
-                                    }
+                                    Text(
+                                        text = "${expectedPrice.formatted} · ${selectedPlan.durationDays}d",
+                                        color = cs.primary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
                                 }
-                                Spacer(modifier = Modifier.height(3.dp))
-                                Text(
-                                    text = buildString {
-                                        append("${plan.durationDays} days full access")
-                                        if (plan.trialDays > 0) append(" + ${plan.trialDays}d trial")
-                                        if (plan.discountPercent > 0) append(" · Save ${plan.discountPercent.toInt()}%")
-                                    },
-                                    color = cs.onSurfaceVariant,
-                                    fontSize = 12.sp
-                                )
+                                OutlinedButton(
+                                    onClick = { checkoutStep = 0 },
+                                    modifier = Modifier.testTag("change_plan_button")
+                                ) {
+                                    Text(strings.changePlanAction, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                }
                             }
-                            Text(
-                                text = resolved.formatted,
-                                color = cs.onSurface,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.ExtraBold
-                            )
                         }
-                    }
 
-                    if (state.globalConfig.bankilyEnabled && enabledMethods.isNotEmpty() && selectedPlan != null) {
-                        val expectedPrice = state.resolvePrice(selectedPlan, state.userCountryCode)
-                        item {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(cs.surfaceVariant)
-                                    .padding(14.dp)
-                                    .testTag("bankily_checkout_card"),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Text(
-                                    text = "PAY VIA MAURITANIAN BANKING",
-                                    color = cs.onSurface,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    items(enabledMethods, key = { it.methodKey }) { method ->
-                                        val active = selectedMethod.methodKey == method.methodKey
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(if (active) cs.primary else cs.surface)
-                                                .border(
-                                                    width = if (active) 1.5.dp else 1.dp,
-                                                    color = if (active) cs.primary else cs.outlineVariant,
-                                                    shape = RoundedCornerShape(10.dp)
-                                                )
-                                                .clickable { selectedMethodKey = method.methodKey }
-                                                .padding(horizontal = 14.dp, vertical = 9.dp)
-                                                .testTag("payment_method_${method.methodKey}")
-                                        ) {
-                                            Text(
-                                                text = method.displayName,
-                                                color = if (active) cs.onPrimary else cs.onSurface,
-                                                fontSize = 12.5.sp,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        }
-                                    }
-                                }
-                                Text(
-                                    text = selectedMethod.instructions.ifBlank { state.globalConfig.bankilyInstructions },
-                                    color = cs.onSurfaceVariant,
-                                    fontSize = 12.5.sp
-                                )
+                        if (isMauritania && state.globalConfig.bankilyEnabled && enabledMethods.isNotEmpty()) {
+                            item {
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(cs.surface)
-                                        .padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(cs.surfaceVariant)
+                                        .padding(14.dp)
+                                        .testTag("bankily_checkout_card"),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = "${selectedMethod.displayName} Number: ${selectedMethod.phone}",
-                                            color = cs.onSurface,
-                                            fontSize = 13.5.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        IconButton(
-                                            onClick = {
-                                                copyToClipboard(context, "${selectedMethod.displayName} Number", selectedMethod.phone)
+                                    Text(
+                                        text = "PAY VIA MAURITANIAN BANKING",
+                                        color = cs.onSurface,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        items(enabledMethods, key = { it.methodKey }) { method ->
+                                            val active = selectedMethod.methodKey == method.methodKey
+                                            Row(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .background(if (active) cs.primary else cs.surface)
+                                                    .border(
+                                                        width = if (active) 1.5.dp else 1.dp,
+                                                        color = if (active) cs.primary else cs.outlineVariant,
+                                                        shape = RoundedCornerShape(12.dp)
+                                                    )
+                                                    .clickable { selectedMethodKey = method.methodKey }
+                                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                                                    .testTag("payment_method_${method.methodKey}"),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                BankLogoBadge(
+                                                    logoUrl = method.logoUrl,
+                                                    displayName = method.displayName,
+                                                    sizeDp = 24
+                                                )
+                                                Text(
+                                                    text = method.displayName,
+                                                    color = if (active) cs.onPrimary else cs.onSurface,
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
                                             }
-                                        ) {
-                                            Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy payment phone", modifier = Modifier.size(18.dp))
                                         }
                                     }
                                     Text(
-                                        text = "Account: ${selectedMethod.accountName} · Expected: ${expectedPrice.formatted}",
+                                        text = selectedMethod.instructions.ifBlank { state.globalConfig.bankilyInstructions },
                                         color = cs.onSurfaceVariant,
-                                        fontSize = 12.sp
+                                        fontSize = 12.5.sp
                                     )
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = "Reference: $clientReference",
-                                            color = Color(0xFF38BDF8),
-                                            fontSize = 12.5.sp,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                        IconButton(
-                                            onClick = {
-                                                copyToClipboard(context, "Payment Reference", clientReference)
-                                            }
-                                        ) {
-                                            Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy Reference", modifier = Modifier.size(18.dp))
-                                        }
-                                    }
-                                }
-
-                                // Activation mode
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    listOf(
-                                        "DIRECT" to "Activate My Account",
-                                        "CODE" to "Send Single-Use Code"
-                                    ).forEach { (mode, label) ->
-                                        val active = activationMode == mode
-                                        Box(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(if (active) cs.primary else cs.surface)
-                                                .clickable { activationMode = mode }
-                                                .padding(vertical = 9.dp, horizontal = 8.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(
-                                                text = label,
-                                                color = if (active) cs.onPrimary else cs.onSurface,
-                                                fontSize = 11.5.sp,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
-                                        }
-                                    }
-                                }
-
-                                OutlinedTextField(
-                                    value = senderPhone,
-                                    onValueChange = { senderPhone = it },
-                                    label = { Text("Your ${selectedMethod.displayName} Phone (optional)") },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-
-                                OutlinedTextField(
-                                    value = bankilyTxRef,
-                                    onValueChange = { bankilyTxRef = it },
-                                    label = { Text("${selectedMethod.displayName} Transaction ID (optional)") },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            receiptPicker.launch(
-                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                            )
-                                        },
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(46.dp)
-                                            .testTag("bankily_pick_receipt_button")
-                                    ) {
-                                        Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = if (receiptUriString == null) "Attach Screenshot (Optional)" else "Change Screenshot",
-                                            fontSize = 12.sp
-                                        )
-                                    }
-                                    if (receiptUriString != null) {
-                                        AsyncImage(
-                                            model = Uri.parse(receiptUriString),
-                                            contentDescription = "Receipt preview",
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier
-                                                .size(46.dp)
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .border(1.dp, cs.outline, RoundedCornerShape(8.dp))
-                                        )
-                                    }
-                                }
-
-                                Button(
-                                    enabled = isSignedIn && !isBusy,
-                                    onClick = {
-                                        val parsedUri = receiptUriString?.let { runCatching { Uri.parse(it) }.getOrNull() }
-                                        onSubmitBankily(
-                                            selectedPlan.planKey,
-                                            selectedMethod.methodKey,
-                                            senderPhone,
-                                            bankilyTxRef,
-                                            activationMode,
-                                            parsedUri,
-                                            clientReference
-                                        )
-                                        clientReference = generateClientBankilyRef()
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(48.dp)
-                                        .testTag("bankily_submit_button")
-                                ) {
-                                    Text("Pay via ${selectedMethod.displayName} & Open WhatsApp", fontWeight = FontWeight.Bold)
-                                }
-
-                                OutlinedButton(
-                                    onClick = {
-                                        val msg = WhatsAppPaymentRedirectHelper.buildFallbackMessage(
-                                            methodDisplayName = selectedMethod.displayName,
-                                            targetPhone = selectedMethod.phone,
-                                            planTitle = selectedPlan.title,
-                                            amountFormatted = expectedPrice.formatted,
-                                            referenceCode = clientReference,
-                                            userEmail = state.userEmail,
-                                            senderPhone = senderPhone.ifBlank { null },
-                                            transactionReference = bankilyTxRef.ifBlank { null }
-                                        )
-                                        val url = WhatsAppPaymentRedirectHelper.buildWhatsAppUrl(
-                                            targetNumber = selectedMethod.whatsappNumber.ifBlank { selectedMethod.phone },
-                                            messageText = msg
-                                        )
-                                        runCatching {
-                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                                        }.onFailure {
-                                            Toast.makeText(context, "Unable to open WhatsApp", Toast.LENGTH_SHORT).show()
-                                        }
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(44.dp)
-                                        .testTag("whatsapp_direct_button")
-                                ) {
-                                    Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Send Screenshot Directly on WhatsApp", fontSize = 12.5.sp)
-                                }
-
-                                if (latestBankilyResult != null) {
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(10.dp))
                                             .background(cs.surface)
-                                            .padding(10.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            .padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "${selectedMethod.displayName}: ${selectedMethod.phone}",
+                                                color = cs.onSurface,
+                                                fontSize = 13.5.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            IconButton(
+                                                onClick = {
+                                                    copyToClipboard(context, "${selectedMethod.displayName} Number", selectedMethod.phone)
+                                                }
+                                            ) {
+                                                Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy payment phone", modifier = Modifier.size(18.dp))
+                                            }
+                                        }
                                         Text(
-                                            text = if (latestBankilyResult.whatsappAutoSent) {
-                                                "Submitted (#${latestBankilyResult.payment.referenceCode}) & forwarded. Attach your screenshot on WhatsApp if needed:"
-                                            } else {
-                                                "Submitted (#${latestBankilyResult.payment.referenceCode}). Attach your screenshot in WhatsApp to complete verification:"
-                                            },
-                                            color = Color(0xFF4ADE80),
+                                            text = "${selectedMethod.accountName} · ${expectedPrice.formatted}",
+                                            color = cs.onSurfaceVariant,
                                             fontSize = 12.sp
                                         )
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            OutlinedButton(
-                                                onClick = {
-                                                    val url = WhatsAppPaymentRedirectHelper.buildWhatsAppUrl(
-                                                        targetNumber = latestBankilyResult.whatsappTargetNumber,
-                                                        messageText = latestBankilyResult.whatsappShareText
-                                                    )
-                                                    runCatching {
-                                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                                                    }.onFailure {
-                                                        Toast.makeText(context, "Unable to open WhatsApp", Toast.LENGTH_SHORT).show()
-                                                    }
-                                                },
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "${strings.paymentProofReferenceLabel}: $clientReference",
+                                                color = Color(0xFF38BDF8),
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
                                                 modifier = Modifier.weight(1f)
+                                            )
+                                            IconButton(
+                                                onClick = {
+                                                    copyToClipboard(context, strings.paymentProofReferenceLabel, clientReference)
+                                                }
                                             ) {
-                                                Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                                                Spacer(modifier = Modifier.width(6.dp))
-                                                Text("Open WhatsApp", fontSize = 12.sp)
+                                                Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy Reference", modifier = Modifier.size(18.dp))
                                             }
-                                            TextButton(onClick = onClearBankilyResult) {
-                                                Text("Dismiss", fontSize = 12.sp)
+                                        }
+                                    }
+
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        listOf(
+                                            "DIRECT" to "Activate My Account",
+                                            "CODE" to "Send Single-Use Code"
+                                        ).forEach { (mode, label) ->
+                                            val active = activationMode == mode
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(if (active) cs.primary else cs.surface)
+                                                    .clickable { activationMode = mode }
+                                                    .padding(vertical = 9.dp, horizontal = 8.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = label,
+                                                    color = if (active) cs.onPrimary else cs.onSurface,
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    OutlinedTextField(
+                                        value = senderPhone,
+                                        onValueChange = { senderPhone = it },
+                                        label = { Text("Your ${selectedMethod.displayName} Phone (optional)") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+
+                                    OutlinedTextField(
+                                        value = bankilyTxRef,
+                                        onValueChange = { bankilyTxRef = it },
+                                        label = { Text("${selectedMethod.displayName} Transaction ID (optional)") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                receiptPicker.launch(
+                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                )
+                                            },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(46.dp)
+                                                .testTag("bankily_pick_receipt_button")
+                                        ) {
+                                            Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = if (receiptUriString == null) "Attach Screenshot (Optional)" else "Change Screenshot",
+                                                fontSize = 12.sp
+                                            )
+                                        }
+                                        if (receiptUriString != null) {
+                                            AsyncImage(
+                                                model = Uri.parse(receiptUriString),
+                                                contentDescription = "Receipt preview",
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .size(46.dp)
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .border(1.dp, cs.outline, RoundedCornerShape(8.dp))
+                                            )
+                                        }
+                                    }
+
+                                    Button(
+                                        enabled = isSignedIn && !isBusy,
+                                        onClick = {
+                                            val parsedUri = receiptUriString?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                                            onSubmitBankily(
+                                                selectedPlan.planKey,
+                                                selectedMethod.methodKey,
+                                                senderPhone,
+                                                bankilyTxRef,
+                                                activationMode,
+                                                parsedUri,
+                                                clientReference
+                                            )
+                                            clientReference = generateClientBankilyRef()
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("bankily_submit_button")
+                                    ) {
+                                        Text("${strings.submitAndWhatsAppAction} (${selectedMethod.displayName})", fontWeight = FontWeight.Bold)
+                                    }
+
+                                    OutlinedButton(
+                                        onClick = {
+                                            val msg = WhatsAppPaymentRedirectHelper.buildFallbackMessage(
+                                                methodDisplayName = selectedMethod.displayName,
+                                                targetPhone = selectedMethod.phone,
+                                                planTitle = selectedPlan.title,
+                                                amountFormatted = expectedPrice.formatted,
+                                                referenceCode = clientReference,
+                                                userEmail = state.userEmail,
+                                                senderPhone = senderPhone.ifBlank { null },
+                                                transactionReference = bankilyTxRef.ifBlank { null }
+                                            )
+                                            val url = WhatsAppPaymentRedirectHelper.buildWhatsAppUrl(
+                                                targetNumber = selectedMethod.whatsappNumber.ifBlank { selectedMethod.phone },
+                                                messageText = msg
+                                            )
+                                            runCatching {
+                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                            }.onFailure {
+                                                Toast.makeText(context, "Unable to open WhatsApp", Toast.LENGTH_SHORT).show()
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(44.dp)
+                                            .testTag("whatsapp_direct_button")
+                                    ) {
+                                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Send Screenshot Directly on WhatsApp", fontSize = 12.5.sp)
+                                    }
+
+                                    if (latestBankilyResult != null) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(cs.surface)
+                                                .padding(10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = if (latestBankilyResult.whatsappAutoSent) {
+                                                    "Submitted (#${latestBankilyResult.payment.referenceCode}) & forwarded."
+                                                } else {
+                                                    "Submitted (#${latestBankilyResult.payment.referenceCode}). Attach your screenshot in WhatsApp to complete verification:"
+                                                },
+                                                color = Color(0xFF4ADE80),
+                                                fontSize = 12.sp
+                                            )
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        val url = WhatsAppPaymentRedirectHelper.buildWhatsAppUrl(
+                                                            targetNumber = latestBankilyResult.whatsappTargetNumber,
+                                                            messageText = latestBankilyResult.whatsappShareText
+                                                        )
+                                                        runCatching {
+                                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                                        }.onFailure {
+                                                            Toast.makeText(context, "Unable to open WhatsApp", Toast.LENGTH_SHORT).show()
+                                                        }
+                                                    },
+                                                    modifier = Modifier.weight(1f)
+                                                ) {
+                                                    Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text("Open WhatsApp", fontSize = 12.sp)
+                                                }
+                                                TextButton(onClick = onClearBankilyResult) {
+                                                    Text("Dismiss", fontSize = 12.sp)
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
                         }
-                    }
 
-                    val enabledCardProviders = state.cardProviders.filter { it.isEnabled }
-                    val hasDirectCardLink = state.globalConfig.cardPaymentLink.isNotBlank()
-                    if (state.globalConfig.cardPaymentsEnabled && (hasDirectCardLink || enabledCardProviders.isNotEmpty()) && selectedPlan != null) {
-                        item {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .background(cs.surfaceVariant)
-                                    .padding(14.dp)
-                                    .testTag("card_checkout_card"),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(
-                                    text = "PAY BY CARD",
-                                    color = cs.onSurface,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = if (enabledCardProviders.isNotEmpty()) {
-                                        "Secure card payment via ${enabledCardProviders.joinToString(" / ") { it.displayName }}"
-                                    } else {
-                                        "Pay securely by card for ${selectedPlan.title} (${state.resolvePrice(selectedPlan, state.userCountryCode).formatted})"
-                                    },
-                                    color = cs.onSurfaceVariant,
-                                    fontSize = 12.sp
-                                )
-                                OutlinedButton(
-                                    enabled = isSignedIn && !isBusy,
-                                    onClick = {
-                                        onInitiateCardCheckout(selectedPlan.planKey) { url ->
-                                            runCatching {
-                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                                            }.onFailure {
-                                                Toast.makeText(context, "Cannot open checkout link", Toast.LENGTH_SHORT).show()
-                                            }
-                                        }
-                                    },
+                        val enabledCardProviders = state.cardProviders.filter { it.isEnabled }
+                        val hasDirectCardLink = state.globalConfig.cardPaymentLink.isNotBlank()
+                        if (state.globalConfig.cardPaymentsEnabled && (hasDirectCardLink || enabledCardProviders.isNotEmpty())) {
+                            item {
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(46.dp)
-                                        .testTag("card_checkout_button")
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(cs.surfaceVariant)
+                                        .padding(14.dp)
+                                        .testTag("card_checkout_card"),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Icon(Icons.Rounded.CreditCard, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Pay by Card", fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        text = "PAY BY CARD",
+                                        color = cs.onSurface,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = if (enabledCardProviders.isNotEmpty()) {
+                                            "Secure card payment via ${enabledCardProviders.joinToString(" / ") { it.displayName }}"
+                                        } else {
+                                            "Pay securely by card for ${selectedPlan.title} (${expectedPrice.formatted})"
+                                        },
+                                        color = cs.onSurfaceVariant,
+                                        fontSize = 12.sp
+                                    )
+                                    OutlinedButton(
+                                        enabled = isSignedIn && !isBusy,
+                                        onClick = {
+                                            onInitiateCardCheckout(selectedPlan.planKey) { url ->
+                                                runCatching {
+                                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                                }.onFailure {
+                                                    Toast.makeText(context, "Cannot open checkout link", Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(46.dp)
+                                            .testTag("card_checkout_button")
+                                    ) {
+                                        Icon(Icons.Rounded.CreditCard, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("Pay by Card", fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+                        } else if (!isMauritania) {
+                            item {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(cs.surfaceVariant)
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = strings.redeemSingleUseCodeTitle,
+                                        color = cs.onSurface,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "${strings.detectedRegionLabel}: $detectedCountry (${expectedPrice.formatted}). Activate via single-use code or contact support on WhatsApp.",
+                                        color = cs.onSurfaceVariant,
+                                        fontSize = 12.5.sp
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Button(
+                                            onClick = { selectedTab = BillingSheetTab.REDEEM },
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text(strings.redeemCodeAction, fontWeight = FontWeight.Bold)
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                val msg = WhatsAppPaymentRedirectHelper.buildFallbackMessage(
+                                                    methodDisplayName = "International",
+                                                    targetPhone = state.globalConfig.whatsappNumber,
+                                                    planTitle = selectedPlan.title,
+                                                    amountFormatted = expectedPrice.formatted,
+                                                    referenceCode = clientReference,
+                                                    userEmail = state.userEmail
+                                                )
+                                                val url = WhatsAppPaymentRedirectHelper.buildWhatsAppUrl(
+                                                    targetNumber = state.globalConfig.whatsappNumber,
+                                                    messageText = msg
+                                                )
+                                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                                            },
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text("WhatsApp", fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1070,6 +1180,61 @@ internal fun copyToClipboard(context: Context, label: String, text: String) {
     val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
     cb.setPrimaryClip(ClipData.newPlainText(label, text))
     Toast.makeText(context, "$label copied", Toast.LENGTH_SHORT).show()
+}
+
+@Composable
+internal fun BankLogoBadge(
+    logoUrl: String,
+    displayName: String,
+    sizeDp: Int = 26
+) {
+    val cs = MaterialTheme.colorScheme
+    val trimmed = logoUrl.trim()
+    val decodedBitmap: ImageBitmap? = remember(trimmed) {
+        if (trimmed.startsWith("data:image", ignoreCase = true) && trimmed.contains(",")) {
+            runCatching {
+                val b64 = trimmed.substringAfter(",")
+                val bytes = Base64.decode(b64, Base64.DEFAULT)
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+            }.getOrNull()
+        } else null
+    }
+
+    Box(
+        modifier = Modifier
+            .size(sizeDp.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(cs.background)
+            .border(1.dp, cs.outlineVariant, RoundedCornerShape(6.dp)),
+        contentAlignment = Alignment.Center
+    ) {
+        when {
+            decodedBitmap != null -> {
+                Image(
+                    bitmap = decodedBitmap,
+                    contentDescription = displayName,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            trimmed.startsWith("http", ignoreCase = true) -> {
+                AsyncImage(
+                    model = trimmed,
+                    contentDescription = displayName,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            else -> {
+                Icon(
+                    imageVector = Icons.Rounded.AccountBalance,
+                    contentDescription = displayName,
+                    tint = cs.primary,
+                    modifier = Modifier.size((sizeDp * 0.6f).dp)
+                )
+            }
+        }
+    }
 }
 
 private fun generateClientBankilyRef(): String {

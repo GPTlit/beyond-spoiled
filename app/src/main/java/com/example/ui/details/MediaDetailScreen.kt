@@ -386,7 +386,7 @@ fun MediaDetailScreen(
                 if (!metaDetail?.cast.isNullOrEmpty()) {
                     Spacer(modifier = Modifier.height(10.dp))
                     Text(
-                        text = "Cast: " + metaDetail!!.cast!!.take(4).joinToString(", "),
+                        text = "${strings.castPrefix}: " + metaDetail!!.cast!!.take(4).joinToString(", "),
                         color = colorScheme.onSurfaceVariant,
                         fontSize = 12.sp
                     )
@@ -431,7 +431,7 @@ fun MediaDetailScreen(
                         Icon(imageVector = Icons.Default.PlayArrow, contentDescription = null)
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = if (item.progressFraction > 0f) "Resume" else "Play",
+                            text = if (item.progressFraction > 0f) strings.resumeLabel else strings.playLabel,
                             fontWeight = FontWeight.Bold,
                             fontSize = 15.sp
                         )
@@ -631,7 +631,7 @@ fun MediaDetailScreen(
                     OutlinedTextField(
                         value = userCommentInput,
                         onValueChange = { userCommentInput = it.take(300) },
-                        placeholder = { Text("Write a short thought or review…", fontSize = 13.sp) },
+                        placeholder = { Text(strings.writeReviewPlaceholder, fontSize = 13.sp) },
                         maxLines = 3,
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier
@@ -669,7 +669,7 @@ fun MediaDetailScreen(
 
                     Spacer(modifier = Modifier.height(22.dp))
                     Text(
-                        text = "SEASONS & EPISODES",
+                        text = strings.seasonsAndEpisodes,
                         color = colorScheme.onSurfaceVariant,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
@@ -693,7 +693,7 @@ fun MediaDetailScreen(
                                     onClick = { selectedSeason = seasonNum },
                                     text = {
                                         Text(
-                                            text = "Season $seasonNum",
+                                            text = "${strings.seasonWord} $seasonNum",
                                             color = if (selectedSeason == seasonNum) colorScheme.onBackground else colorScheme.onSurfaceVariant,
                                             fontWeight = if (selectedSeason == seasonNum) FontWeight.Bold else FontWeight.Normal
                                         )
@@ -720,14 +720,14 @@ fun MediaDetailScreen(
                                     .padding(10.dp)
                             ) {
                                 Text(
-                                    text = "Episode ${ep.episode ?: 1}",
+                                    text = "${strings.episodeWord} ${ep.episode ?: 1}",
                                     color = if (isSelected) Color(0xFF93C5FD) else colorScheme.tertiary,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Spacer(modifier = Modifier.height(3.dp))
                                 Text(
-                                    text = ep.title ?: "Episode ${ep.episode ?: 1}",
+                                    text = ep.title ?: "${strings.episodeWord} ${ep.episode ?: 1}",
                                     color = if (isSelected) Color.White else colorScheme.onSurface,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold,
@@ -756,9 +756,9 @@ fun MediaDetailScreen(
                 }
 
                 val similarTitle = when (item.type) {
-                    MediaType.TV_SHOW -> "Similar Shows"
-                    MediaType.ANIME -> "Similar Anime"
-                    else -> "Similar Movies"
+                    MediaType.TV_SHOW -> strings.similarShows
+                    MediaType.ANIME -> strings.similarAnime
+                    else -> strings.similarMovies
                 }
 
                 if (refinedSimilarItems.isNotEmpty()) {
@@ -774,7 +774,7 @@ fun MediaDetailScreen(
 
                 if (recommendedItems.isNotEmpty()) {
                     MediaRecommendationShelf(
-                        title = "Recommended Movies",
+                        title = strings.recommendedMovies,
                         items = recommendedItems,
                         titleTestTag = "recommended_section_title",
                         listTestTag = "recommended_section_list",
@@ -785,7 +785,7 @@ fun MediaDetailScreen(
 
                 if (topRatedItems.isNotEmpty()) {
                     MediaRecommendationShelf(
-                        title = "Top-Rated Movies",
+                        title = strings.topRatedMovies,
                         items = topRatedItems,
                         titleTestTag = "top_rated_section_title",
                         listTestTag = "top_rated_section_list",
@@ -796,7 +796,7 @@ fun MediaDetailScreen(
 
                 if (animeItems.isNotEmpty()) {
                     MediaRecommendationShelf(
-                        title = "Anime",
+                        title = strings.tabAnime,
                         items = animeItems,
                         titleTestTag = "anime_section_title",
                         listTestTag = "anime_section_list",

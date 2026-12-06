@@ -68,7 +68,10 @@ data class MatchPlayer(
     val interceptions: Int = 0,
     val recoveries: Int = 0,
     val dribbles: Int = 0,
-    val saves: Int = 0
+    val saves: Int = 0,
+    val detailedPosition: String? = null,
+    val layoutX: Float? = null,
+    val layoutY: Float? = null
 )
 
 data class TeamLineup(

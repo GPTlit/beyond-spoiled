@@ -59,6 +59,7 @@ import kotlinx.coroutines.delay
 fun BeyondHomeScreen(
     viewModel: HomeViewModel,
     onNavigate: (Screen) -> Unit,
+    onPlayMediaRequested: (com.example.data.model.MediaItem) -> Unit = { viewModel.quickPlayOrOpenDetails(it) },
     modifier: Modifier = Modifier
 ) {
     val currentUser by viewModel.currentUser.collectAsState()
@@ -124,13 +125,13 @@ fun BeyondHomeScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Default.Search,
-                        contentDescription = "Search",
+                        contentDescription = strings.searchTitle,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
-                        text = "Search movies, shows, anime, live TV...",
+                        text = strings.homeSearchPlaceholder,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 14.sp
                     )
@@ -146,14 +147,14 @@ fun BeyondHomeScreen(
                             Crossfade(targetState = activeHero, label = "hero_rotate") { hero ->
                                 HeroSpotlightBanner(
                                     item = hero,
-                                    onPlayClick = { viewModel.quickPlayOrOpenDetails(it) },
+                                    onPlayClick = { onPlayMediaRequested(it) },
                                     onDetailsClick = { viewModel.onMediaClicked(it) }
                                 )
                             }
                         } else {
                             HeroSpotlightBanner(
                                 item = activeHero,
-                                onPlayClick = { viewModel.quickPlayOrOpenDetails(it) },
+                                onPlayClick = { onPlayMediaRequested(it) },
                                 onDetailsClick = { viewModel.onMediaClicked(it) }
                             )
                         }
@@ -193,7 +194,7 @@ fun BeyondHomeScreen(
                 item(key = "continue_watching_section", contentType = "continue_watching") {
                     ContinueWatchingSection(
                         items = continueWatching,
-                        onItemClick = { viewModel.quickPlayOrOpenDetails(it) },
+                        onItemClick = { onPlayMediaRequested(it) },
                         onOverflowClick = { viewModel.openOverflow(it) }
                     )
                     Spacer(modifier = Modifier.height(18.dp))
@@ -221,7 +222,7 @@ fun BeyondHomeScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         BeyondInfinityLoader(
-                            subtitle = "Loading real catalogs from your Beyond add-ons..."
+                            subtitle = strings.loadingCatalogs
                         )
                     }
                 }
@@ -245,7 +246,7 @@ fun BeyondHomeScreen(
                         )
                         Spacer(modifier = Modifier.height(12.dp))
                         Text(
-                            text = "No Catalog Feeds Loaded",
+                            text = strings.noCatalogFeeds,
                             color = MaterialTheme.colorScheme.onSurface,
                             fontSize = 17.sp,
                             fontWeight = FontWeight.Bold
@@ -266,16 +267,6 @@ fun BeyondHomeScreen(
                             )
                         ) {
                             Text(strings.retryLabel, fontWeight = FontWeight.Bold)
-                        }
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Button(
-                            onClick = { viewModel.openAddons() },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                contentColor = MaterialTheme.colorScheme.onSurface
-                            )
-                        ) {
-                            Text("Open Add-ons")
                         }
                     }
                 }

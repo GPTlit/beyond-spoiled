@@ -85,52 +85,6 @@ fun AdminGlobalConfigSection(businessViewModel: BeyondBusinessViewModel) {
                 ConfigToggle("WhatsApp Business API Auto-Forward", cfg.whatsappBusinessEnabled) { cfg = cfg.copy(whatsappBusinessEnabled = it) }
 
                 HorizontalDivider(color = cs.outlineVariant)
-                Text("BANKILY, SEDAD, MASRIVI & BIMBANK NUMBERS", color = cs.onSurfaceVariant, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                cfg.paymentMethods.forEachIndexed { idx, method ->
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(cs.surface)
-                            .padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        ConfigToggle("${method.displayName} Enabled", method.isEnabled) { enabled ->
-                            val updated = cfg.paymentMethods.toMutableList().apply {
-                                this[idx] = method.copy(isEnabled = enabled)
-                            }
-                            cfg = cfg.copy(paymentMethods = updated)
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                value = method.phone,
-                                onValueChange = { p ->
-                                    val updated = cfg.paymentMethods.toMutableList().apply {
-                                        this[idx] = method.copy(phone = p)
-                                    }
-                                    cfg = cfg.copy(paymentMethods = updated)
-                                },
-                                label = { Text("Pay Number") },
-                                singleLine = true,
-                                modifier = Modifier.weight(1f)
-                            )
-                            OutlinedTextField(
-                                value = method.whatsappNumber,
-                                onValueChange = { wa ->
-                                    val updated = cfg.paymentMethods.toMutableList().apply {
-                                        this[idx] = method.copy(whatsappNumber = wa)
-                                    }
-                                    cfg = cfg.copy(paymentMethods = updated)
-                                },
-                                label = { Text("WhatsApp") },
-                                singleLine = true,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                }
-
-                HorizontalDivider(color = cs.outlineVariant)
                 ConfigToggle("Card Payments Enabled", cfg.cardPaymentsEnabled) { cfg = cfg.copy(cardPaymentsEnabled = it) }
                 OutlinedTextField(
                     value = cfg.cardPaymentLink,

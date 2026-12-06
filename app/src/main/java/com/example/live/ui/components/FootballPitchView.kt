@@ -50,9 +50,10 @@ import com.example.live.data.models.LineupConfirmationStatus
 import com.example.live.data.models.MatchPlayer
 import com.example.live.data.models.TeamLineup
 import com.example.live.data.models.TeamSide
+import java.util.Locale
 import kotlin.math.roundToInt
 
-private data class PositionedPlayer(
+internal data class PositionedPlayer(
     val player: MatchPlayer,
     val xFraction: Float,
     val yFraction: Float
@@ -605,7 +606,34 @@ private fun rememberShortPlayerName(fullName: String): String {
     }
 }
 
-private fun layoutPlayersOnPitch(
+private fun lateralLaneRank(player: MatchPlayer): Float {
+    player.layoutX?.let { lx ->
+        if (lx in 0.01f..0.99f) return lx
+    }
+    val raw = (player.detailedPosition ?: player.position).trim().uppercase(Locale.US)
+    return when {
+        raw == "LB" || raw == "LWB" || raw.startsWith("LW") || raw == "LM" -> 0.10f
+        raw == "LCB" || raw == "LCM" || raw == "LDM" || raw == "LAM" || raw == "LS" || raw.contains("LEFT") -> 0.32f
+        raw == "RCB" || raw == "RCM" || raw == "RDM" || raw == "RAM" || raw == "RS" || raw.contains("RIGHT") -> 0.68f
+        raw == "RB" || raw == "RWB" || raw.startsWith("RW") || raw == "RM" -> 0.90f
+        raw == "CB" || raw == "CDM" || raw == "CM" || raw == "CAM" || raw == "CF" || raw == "ST" || raw == "GK" -> 0.50f
+        else -> 0.50f
+    }
+}
+
+private fun depthBucketRank(player: MatchPlayer): Int {
+    val raw = (player.detailedPosition ?: player.position).trim().uppercase(Locale.US)
+    return when {
+        player.position == "DEF" || raw.endsWith("B") -> 0
+        raw.contains("DM") -> 1
+        raw.contains("AM") -> 3
+        player.position == "MID" || raw.endsWith("M") -> 2
+        player.position == "FWD" || raw == "ST" || raw == "CF" || raw.endsWith("W") -> 4
+        else -> 2
+    }
+}
+
+internal fun layoutPlayersOnPitch(
     starters: List<MatchPlayer>,
     formation: String?
 ): List<PositionedPlayer> {
@@ -624,10 +652,19 @@ private fun layoutPlayersOnPitch(
         .orEmpty()
 
     val rows: List<List<MatchPlayer>> = if (formationCounts.isNotEmpty() && formationCounts.sum() == outfield.size) {
+        val byPlace = outfield.sortedWith(
+            compareBy<MatchPlayer> { it.formationPlace ?: 99 }
+                .thenBy { depthBucketRank(it) }
+        )
         val grouped = mutableListOf<List<MatchPlayer>>()
         var cursor = 0
         for (count in formationCounts) {
-            grouped.add(outfield.subList(cursor, cursor + count))
+            val slice = byPlace.subList(cursor, cursor + count)
+                .sortedWith(
+                    compareBy<MatchPlayer> { lateralLaneRank(it) }
+                        .thenBy { it.formationPlace ?: 99 }
+                )
+            grouped.add(slice)
             cursor += count
         }
         grouped
@@ -640,11 +677,17 @@ private fun layoutPlayersOnPitch(
         if (defs.isNotEmpty()) buckets.add(defs)
         if (mids.isNotEmpty() || others.isNotEmpty()) buckets.add(mids + others)
         if (fwds.isNotEmpty()) buckets.add(fwds)
-        if (buckets.isEmpty()) listOf(outfield) else buckets
+        val nonEmpty = if (buckets.isEmpty()) listOf(outfield) else buckets
+        nonEmpty.map { row ->
+            row.sortedWith(
+                compareBy<MatchPlayer> { lateralLaneRank(it) }
+                    .thenBy { it.formationPlace ?: 99 }
+            )
+        }
     }
 
-    val minY = 0.14f
-    val maxY = 0.64f
+    val minY = 0.13f
+    val maxY = 0.67f
     val rowCount = rows.size
     rows.forEachIndexed { rowIdx, rowPlayers ->
         val y = if (rowCount == 1) {

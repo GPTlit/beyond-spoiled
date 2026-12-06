@@ -7,7 +7,11 @@ export function isOwnerEmail(email: string | null | undefined): boolean {
   const clean = (email ?? "").trim().toLowerCase();
   return (OWNER_EMAILS as readonly string[]).includes(clean);
 }
-export const DEFAULT_FIREBASE_PROJECT_ID = "gen-lang-client-0438011383";
+export const DEFAULT_FIREBASE_PROJECT_ID = "gen-lang-client-0415818693";
+export const ALLOWED_FIREBASE_PROJECT_IDS = [
+  "gen-lang-client-0415818693",
+  "gen-lang-client-0438011383",
+] as const;
 
 export interface VerifiedUser {
   userId: string;
@@ -93,12 +97,16 @@ async function verifyFirebaseJwtCryptographically(token: string): Promise<Verifi
 
   if (header?.alg !== "RS256" || !header?.kid) return null;
 
-  const projectId = (Deno.env.get("FIREBASE_PROJECT_ID") ?? DEFAULT_FIREBASE_PROJECT_ID).trim();
+  const envProjectId = (Deno.env.get("FIREBASE_PROJECT_ID") ?? "").trim();
+  const allowedProjectIds = envProjectId
+    ? [envProjectId, ...ALLOWED_FIREBASE_PROJECT_IDS]
+    : [...ALLOWED_FIREBASE_PROJECT_IDS];
   const nowSec = Math.floor(Date.now() / 1000);
   if (typeof payload?.exp !== "number" || payload.exp <= nowSec - 60) return null;
   if (typeof payload?.iat !== "number" || payload.iat > nowSec + 300) return null;
-  if (payload?.aud !== projectId) return null;
-  if (payload?.iss !== `https://securetoken.google.com/${projectId}`) return null;
+  const tokenAud = String(payload?.aud ?? "").trim();
+  if (!allowedProjectIds.includes(tokenAud)) return null;
+  if (payload?.iss !== `https://securetoken.google.com/${tokenAud}`) return null;
 
   const jwks = await fetchFirebaseJwks();
   const jwk = jwks.find((k: any) => k.kid === header.kid);
@@ -133,8 +141,11 @@ async function verifyGoogleIdTokenFallback(token: string): Promise<VerifiedUser 
   if (!resp.ok) return null;
   const info = await resp.json();
   const aud = String(info?.aud ?? "");
-  const expectedPrefix = Deno.env.get("GOOGLE_CLIENT_ID_PREFIX") ?? "349628823022-";
-  if (!aud.startsWith(expectedPrefix)) return null;
+  const envPrefix = (Deno.env.get("GOOGLE_CLIENT_ID_PREFIX") ?? "").trim();
+  const allowedPrefixes = envPrefix
+    ? [envPrefix, "605840041543-", "349628823022-"]
+    : ["605840041543-", "349628823022-"];
+  if (!allowedPrefixes.some((p) => aud.startsWith(p))) return null;
   if (String(info?.email_verified) !== "true") return null;
 
   const sub = String(info?.sub ?? "").trim();

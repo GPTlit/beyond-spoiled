@@ -43,16 +43,217 @@ import com.example.beyond.business.BeyondBusinessViewModel
 import com.example.beyond.ui.StatusPill
 import java.util.Locale
 
+import androidx.compose.material3.SwitchDefaults
+import com.example.beyond.business.FreeContentConfig
+import com.example.data.stremio.AddonManager
+
 @Composable
-fun AdminFeaturesSection(businessViewModel: BeyondBusinessViewModel) {
+fun AdminFeaturesSection(
+    businessViewModel: BeyondBusinessViewModel,
+    addonManager: AddonManager? = null,
+    onOpenFullAddons: () -> Unit = {}
+) {
     val cs = MaterialTheme.colorScheme
     val features by businessViewModel.adminFeatures.collectAsState()
+    val state by businessViewModel.state.collectAsState()
+    val remoteFreeCfg = state.globalConfig.freeContentConfig
+
+    var strictPaywall by remember(remoteFreeCfg) { mutableStateOf(remoteFreeCfg.strictPaywallEnabled) }
+    var freeSections by remember(remoteFreeCfg) { mutableStateOf(remoteFreeCfg.freeSections.toSet()) }
+    var freeMoviesText by remember(remoteFreeCfg) { mutableStateOf(remoteFreeCfg.freeMovies.joinToString(", ")) }
+    var freeChannelsText by remember(remoteFreeCfg) { mutableStateOf(remoteFreeCfg.freeChannels.joinToString(", ")) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().testTag("admin_features_section"),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(cs.surfaceVariant)
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "ADMIN PAYWALL & FREE EXCEPTIONS",
+                    color = cs.onSurface,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Strict Admin Paywall", color = cs.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "Lock playback, live TV, and downloads unless user has Premium or matches a free exception below.",
+                            color = cs.onSurfaceVariant,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Switch(
+                        checked = strictPaywall,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = Color(0xFF22C55E),
+                            checkedBorderColor = Color(0xFF16A34A)
+                        ),
+                        onCheckedChange = { strictPaywall = it }
+                    )
+                }
+
+                Text("FREE SECTIONS (NO SUBSCRIPTION NEEDED)", color = cs.onSurfaceVariant, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(listOf("movies", "series", "anime", "live_tv", "downloads")) { sec ->
+                        val active = freeSections.any { it.equals(sec, ignoreCase = true) }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (active) Color(0xFF16A34A) else cs.surface)
+                                .clickable {
+                                    freeSections = if (active) {
+                                        freeSections.filterNot { it.equals(sec, ignoreCase = true) }.toSet()
+                                    } else {
+                                        freeSections + sec
+                                    }
+                                }
+                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                                .testTag("admin_free_section_$sec")
+                        ) {
+                            Text(
+                                text = sec.replace("_", " ").uppercase(Locale.US),
+                                color = if (active) Color.White else cs.onSurface,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = freeMoviesText,
+                    onValueChange = { freeMoviesText = it },
+                    label = { Text("Free Movies / Series (comma-separated titles or IMDb IDs)") },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_free_movies_input")
+                )
+                OutlinedTextField(
+                    value = freeChannelsText,
+                    onValueChange = { freeChannelsText = it },
+                    label = { Text("Free Live Channels (comma-separated channel names or IDs)") },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_free_channels_input")
+                )
+
+                Button(
+                    onClick = {
+                        val updatedFreeCfg = FreeContentConfig(
+                            strictPaywallEnabled = strictPaywall,
+                            freeMovies = freeMoviesText.split(",").map { it.trim() }.filter { it.isNotBlank() }.distinct(),
+                            freeChannels = freeChannelsText.split(",").map { it.trim() }.filter { it.isNotBlank() }.distinct(),
+                            freeSections = freeSections.toList().sorted()
+                        )
+                        businessViewModel.adminSaveFreeContentAndAddons(updatedFreeCfg, null)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_save_paywall_rules_button")
+                ) {
+                    Text("Save Paywall & Free Rules", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        if (addonManager != null) {
+            item {
+                val installedAddons by addonManager.installedAddons.collectAsState()
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(cs.surfaceVariant)
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("ADMIN ADD-ONS MANAGER", color = cs.onSurface, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = "Managed exclusively by admins (${installedAddons.size} installed)",
+                                color = cs.onSurfaceVariant,
+                                fontSize = 11.5.sp
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onOpenFullAddons,
+                            modifier = Modifier.testTag("admin_open_full_addons_button")
+                        ) {
+                            Text("Manage All")
+                        }
+                    }
+
+                    installedAddons.forEach { addon ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(cs.surface)
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(addon.name, color = cs.onSurface, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                Text("${addon.category} · v${addon.version}", color = cs.onSurfaceVariant, fontSize = 11.sp)
+                            }
+                            Switch(
+                                checked = addon.isEnabled,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = Color(0xFF22C55E),
+                                    checkedBorderColor = Color(0xFF16A34A)
+                                ),
+                                onCheckedChange = {
+                                    addonManager.toggleAddon(addon.id)
+                                }
+                            )
+                        }
+                    }
+
+                    Button(
+                        onClick = {
+                            val currentFreeCfg = FreeContentConfig(
+                                strictPaywallEnabled = strictPaywall,
+                                freeMovies = freeMoviesText.split(",").map { it.trim() }.filter { it.isNotBlank() }.distinct(),
+                                freeChannels = freeChannelsText.split(",").map { it.trim() }.filter { it.isNotBlank() }.distinct(),
+                                freeSections = freeSections.toList().sorted()
+                            )
+                            businessViewModel.adminSaveFreeContentAndAddons(
+                                freeContentConfig = currentFreeCfg,
+                                addonsConfig = addonManager.exportAdminConfigs()
+                            )
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_sync_addons_cloud_button")
+                    ) {
+                        Text("Sync Add-ons to All Users", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
         item {
             Text("GLOBAL FEATURE ACCESS TIERS", color = cs.onSurfaceVariant, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
         }
@@ -72,6 +273,11 @@ fun AdminFeaturesSection(businessViewModel: BeyondBusinessViewModel) {
                     }
                     Switch(
                         checked = rule.isGloballyEnabled,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = Color(0xFF22C55E),
+                            checkedBorderColor = Color(0xFF16A34A)
+                        ),
                         onCheckedChange = { businessViewModel.adminUpdateFeature(rule.copy(isGloballyEnabled = it)) }
                     )
                 }

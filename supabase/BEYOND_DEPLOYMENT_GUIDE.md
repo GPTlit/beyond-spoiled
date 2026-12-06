@@ -37,7 +37,7 @@ Set secrets in **Supabase Dashboard -> Project Settings -> Edge Functions -> Sec
 | `WHATSAPP_ACCESS_TOKEN` | Meta WhatsApp Business Cloud API permanent access token (for automatic Bankily admin alerts) | Optional (app includes direct WhatsApp share fallback) |
 | `WHATSAPP_PHONE_NUMBER_ID` | Meta WhatsApp Business Phone Number ID | Optional |
 | `WHATSAPP_OWNER_PHONE` | Recipient WhatsApp phone number in international format (e.g. `22226749039`) | Optional |
-| `FIREBASE_PROJECT_ID` | Defaults to `gen-lang-client-0438011383` from `google-services.json` | Optional override |
+| `FIREBASE_PROJECT_ID` | Defaults to `gen-lang-client-0415818693` from `google-services.json` | Optional override |
 
 ## 4. Scheduled Cron Job for Automated Notifications
 

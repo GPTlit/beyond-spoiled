@@ -197,6 +197,7 @@ fun UniversalSearchScreen(
         (onlineResults + localFiltered).distinctBy { it.id }
     }
 
+    val strings = com.example.prefs.LocalAppStrings.current
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -206,7 +207,7 @@ fun UniversalSearchScreen(
             .testTag("search_screen")
     ) {
         Text(
-            text = "Search",
+            text = strings.searchTitle,
             color = MaterialTheme.colorScheme.onBackground,
             fontSize = 28.sp,
             fontWeight = FontWeight.Bold,
@@ -222,7 +223,7 @@ fun UniversalSearchScreen(
             },
             placeholder = {
                 Text(
-                    "Movies, anime, live TV, footballers...",
+                    strings.universalSearchPlaceholder,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             },
@@ -283,7 +284,7 @@ fun UniversalSearchScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = if (query.isBlank()) "POPULAR & SUGGESTED" else "RESULTS ($totalCount)",
+                text = if (query.isBlank()) strings.popularAndSuggested else "${strings.resultsHeader} ($totalCount)",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
@@ -307,7 +308,7 @@ fun UniversalSearchScreen(
             if (playerResults.isNotEmpty()) {
                 item(key = "players_section_header") {
                     Text(
-                        text = "PLAYERS",
+                        text = strings.playersHeader,
                         color = ScoreCenterColors.AccentBlue,
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.ExtraBold,
@@ -369,7 +370,7 @@ fun UniversalSearchScreen(
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
                             Text(
-                                text = "PROFILE",
+                                text = strings.profileBadge,
                                 color = ScoreCenterColors.AccentBlue,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.ExtraBold
@@ -432,7 +433,7 @@ fun UniversalSearchScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "${ch.category} · LIVE",
+                                text = "${ch.category} · ${strings.liveBadge}",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 fontSize = 12.sp,
                                 maxLines = 1,

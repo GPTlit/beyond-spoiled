@@ -143,6 +143,46 @@ fun LazyListScope.continuousFootballFixturesItems(
             groupedByDate.getOrPut(key) { mutableListOf() }.add(mwc)
         }
 
+        if (isLoadingOlder) {
+            item(key = "fixtures_loading_older_footer", contentType = "loading_footer") {
+                val strings = LocalAppStrings.current
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                        .testTag("fixtures_loading_older_footer"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    BeyondWaveLoader(subtitle = strings.loadEarlierMatchdays)
+                }
+            }
+        } else if (hasMoreOlder) {
+            item(key = "fixtures_load_older_button", contentType = "load_more_footer") {
+                val strings = LocalAppStrings.current
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    OutlinedButton(
+                        onClick = onLoadOlder,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .testTag("fixtures_load_older_button")
+                    ) {
+                        Text(
+                            text = strings.loadEarlierMatchdays,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+        }
+
         groupedByDate.forEach { (dateKey, dayMatches) ->
             item(key = "fixture_date_hdr_$dateKey", contentType = "date_header") {
                 FixtureDateDividerHeader(
@@ -167,44 +207,6 @@ fun LazyListScope.continuousFootballFixturesItems(
                 }
             }
         }
-
-        if (isLoadingOlder) {
-            item(key = "fixtures_loading_older_footer", contentType = "loading_footer") {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp)
-                        .testTag("fixtures_loading_older_footer"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    BeyondWaveLoader(subtitle = "Loading earlier matchdays…")
-                }
-            }
-        } else if (hasMoreOlder) {
-            item(key = "fixtures_load_older_button", contentType = "load_more_footer") {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    OutlinedButton(
-                        onClick = onLoadOlder,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .minimumInteractiveComponentSize()
-                            .testTag("fixtures_load_older_button")
-                    ) {
-                        Text(
-                            text = "Load Earlier Matchdays",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -214,7 +216,14 @@ private fun FixtureDateDividerHeader(
     matchCount: Int,
     sampleEpochSec: Long
 ) {
-    val label = formatFixtureDateHeaderLabel(dateKey, sampleEpochSec)
+    val strings = LocalAppStrings.current
+    val rawLabel = formatFixtureDateHeaderLabel(dateKey, sampleEpochSec)
+    val label = when (rawLabel) {
+        "Today" -> strings.todayLabel
+        "Yesterday" -> strings.yesterdayLabel
+        "Tomorrow" -> strings.tomorrowLabel
+        else -> rawLabel
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -233,7 +242,7 @@ private fun FixtureDateDividerHeader(
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = "$matchCount ${if (matchCount == 1) "match" else "matches"}",
+                text = "$matchCount",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.Medium

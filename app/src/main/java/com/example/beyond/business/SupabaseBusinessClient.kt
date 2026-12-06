@@ -178,7 +178,8 @@ class SupabaseBusinessClient(
                     whatsappNumber = o.optString("whatsapp_number", defaultWhatsapp).ifBlank { defaultWhatsapp },
                     accountName = o.optString("account_name", defaultAccountName).ifBlank { defaultAccountName },
                     instructions = o.optString("instructions"),
-                    isEnabled = o.optBoolean("is_enabled", true)
+                    isEnabled = o.optBoolean("is_enabled", true),
+                    logoUrl = o.optString("logo_url").takeIf { it != "null" }.orEmpty()
                 )
             }
             if (parsedByKey.isEmpty()) return defaults
@@ -199,7 +200,93 @@ class SupabaseBusinessClient(
                             put("account_name", m.accountName.trim())
                             put("instructions", m.instructions.trim())
                             put("is_enabled", m.isEnabled)
+                            put("logo_url", m.logoUrl.trim())
                         }
+                    )
+                }
+            }
+        }
+
+        fun parseFreeContentConfig(o: JSONObject?): FreeContentConfig {
+            if (o == null) return FreeContentConfig()
+            fun readStringList(key: String): List<String> {
+                val arr = o.optJSONArray(key) ?: return emptyList()
+                return buildList {
+                    for (i in 0 until arr.length()) {
+                        val s = arr.optString(i).trim()
+                        if (s.isNotBlank() && s != "null") add(s)
+                    }
+                }
+            }
+            return FreeContentConfig(
+                strictPaywallEnabled = o.optBoolean("strict_paywall_enabled", true),
+                freeMovies = readStringList("free_movies"),
+                freeChannels = readStringList("free_channels"),
+                freeSections = readStringList("free_sections")
+            )
+        }
+
+        fun serializeFreeContentConfig(cfg: FreeContentConfig): JSONObject {
+            return JSONObject().apply {
+                put("strict_paywall_enabled", cfg.strictPaywallEnabled)
+                put("free_movies", JSONArray(cfg.freeMovies.map { it.trim() }.filter { it.isNotBlank() }.distinct()))
+                put("free_channels", JSONArray(cfg.freeChannels.map { it.trim() }.filter { it.isNotBlank() }.distinct()))
+                put("free_sections", JSONArray(cfg.freeSections.map { it.trim().lowercase(Locale.US) }.filter { it.isNotBlank() }.distinct()))
+            }
+        }
+
+        fun parseAddonsConfig(arr: JSONArray?): List<AdminAddonConfig> {
+            if (arr == null) return emptyList()
+            return buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val id = o.optString("id").trim()
+                    val name = o.optString("name").trim()
+                    val url = o.optString("manifest_url").ifBlank { o.optString("manifestUrl") }.trim()
+                    if (id.isBlank() && url.isBlank()) continue
+                    add(
+                        AdminAddonConfig(
+                            id = id.ifBlank { "addon.$i" },
+                            name = name.ifBlank { id },
+                            manifestUrl = url,
+                            category = o.optString("category", "Catalogs").ifBlank { "Catalogs" },
+                            isEnabled = o.optBoolean("is_enabled", o.optBoolean("isEnabled", true))
+                        )
+                    )
+                }
+            }
+        }
+
+        fun serializeAddonsConfig(addons: List<AdminAddonConfig>): JSONArray {
+            return JSONArray().apply {
+                addons.forEach { a ->
+                    put(
+                        JSONObject().apply {
+                            put("id", a.id)
+                            put("name", a.name)
+                            put("manifest_url", a.manifestUrl.trim())
+                            put("category", a.category)
+                            put("is_enabled", a.isEnabled)
+                        }
+                    )
+                }
+            }
+        }
+
+        fun parseFeaturePermissions(arr: JSONArray?): List<FeaturePermissionRule> {
+            if (arr == null) return emptyList()
+            return buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    add(
+                        FeaturePermissionRule(
+                            featureKey = o.optString("feature_key"),
+                            label = o.optString("label"),
+                            description = o.optString("description"),
+                            accessTier = o.optString("access_tier", "FREE"),
+                            isGloballyEnabled = o.optBoolean("is_globally_enabled", true),
+                            rolloutPercent = o.optInt("rollout_percent", 100)
+                        )
                     )
                 }
             }
@@ -244,7 +331,9 @@ class SupabaseBusinessClient(
                 promoBannerEnabled = o.optBoolean("promo_banner_enabled", false),
                 promoBannerTitle = o.optString("promo_banner_title"),
                 promoBannerSubtitle = o.optString("promo_banner_subtitle"),
-                sectionsConfig = secMap
+                sectionsConfig = secMap,
+                freeContentConfig = parseFreeContentConfig(o.optJSONObject("free_content_config")),
+                addonsConfig = parseAddonsConfig(o.optJSONArray("addons_config"))
             )
         }
 

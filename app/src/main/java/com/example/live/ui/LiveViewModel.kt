@@ -696,15 +696,18 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
         rawLiveFixtures,
         rawDateFixtures,
         rawContinuousHistoryFixtures,
+        rawTwoMonthFixtures,
         favoriteCompetitions
-    ) { liveList, dateList, historyList, favorites ->
+    ) { liveList, dateList, historyList, upcomingTwoMonth, favorites ->
         val todayKey = footballRepository.dateKeyFor(MatchDateFilter.TODAY)
         sortContinuousFixtures(
-            matches = (liveList + dateList + historyList).distinctBy { it.id },
+            matches = (liveList + dateList + historyList + upcomingTwoMonth).distinctBy { it.id },
             todayKey = todayKey,
             favorites = favorites
         )
     }.flowOn(Dispatchers.Default)
+
+    fun todayDateKey(): String = footballRepository.dateKeyFor(MatchDateFilter.TODAY)
 
     val continuousFixtures: StateFlow<List<MatchWithChannels>> = combine(
         continuousRawMatches,
@@ -925,6 +928,9 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
             }
             footballRepository.refreshUpcomingTwoMonths(forceRefresh = false)
             runCatching { com.example.widget.BeyondAppWidgetProvider.requestUpdate(getApplication()) }
+            launchSafely {
+                footballRepository.retryMissingHighlightsForRecentFinished(maxMatches = 4)
+            }
         }
     }
 
@@ -1904,18 +1910,11 @@ internal fun sortContinuousFixtures(
 ): List<FootballMatch> {
     return matches
         .asSequence()
-        .filter { match -> match.dateKey <= todayKey || match.isLive }
         .sortedWith { a, b ->
-            val aTodayOrLive = a.dateKey >= todayKey || a.isLive
-            val bTodayOrLive = b.dateKey >= todayKey || b.isLive
-            if (aTodayOrLive != bTodayOrLive) {
-                return@sortedWith if (aTodayOrLive) -1 else 1
-            }
-            if (!aTodayOrLive) {
-                // Historical section: most recent matchdays first (Yesterday -> 2 Days Ago -> older)
-                val dateCmp = b.dateKey.compareTo(a.dateKey)
-                if (dateCmp != 0) return@sortedWith dateCmp
-            } else {
+            val dateCmp = a.dateKey.compareTo(b.dateKey)
+            if (dateCmp != 0) return@sortedWith dateCmp
+
+            if (a.dateKey == todayKey || a.isLive || b.isLive) {
                 // Today section: Live -> Upcoming -> Finished -> Postponed
                 val aStatusRank = when (a.status) {
                     MatchStatus.LIVE -> 0
