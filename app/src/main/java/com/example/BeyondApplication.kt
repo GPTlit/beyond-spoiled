@@ -20,6 +20,7 @@ class BeyondApplication : Application(), ImageLoaderFactory {
         super.onCreate()
         DevicePerformanceMonitor.init(this)
         com.example.beyond.notifications.BeyondNotificationSyncWorker.schedulePeriodic(this)
+        com.example.beyond.notifications.BeyondNotificationSyncWorker.enqueueWhenConnected(this)
     }
 
     override fun newImageLoader(): ImageLoader {

@@ -46,6 +46,7 @@ class BeyondNotificationSyncWorker(
     companion object {
         private const val PERIODIC_WORK_NAME = "beyond_heads_up_notif_sync_periodic"
         private const val IMMEDIATE_WORK_NAME = "beyond_heads_up_notif_sync_now"
+        private const val CONNECTED_WORK_NAME = "beyond_heads_up_notif_sync_connected"
         private const val PREFS_NAME = "beyond_notification_dispatch_state"
         private const val KEY_DAY_DATE = "dispatch_day_key"
         private const val KEY_DAY_COUNT = "dispatch_day_count"
@@ -63,6 +64,24 @@ class BeyondNotificationSyncWorker(
                 WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
                     PERIODIC_WORK_NAME,
                     ExistingPeriodicWorkPolicy.KEEP,
+                    req
+                )
+            } catch (_: Throwable) {
+            }
+        }
+
+        fun enqueueWhenConnected(context: Context) {
+            if (Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) return
+            try {
+                val constraints = Constraints.Builder()
+                    .setRequiredNetworkType(NetworkType.CONNECTED)
+                    .build()
+                val req = OneTimeWorkRequestBuilder<BeyondNotificationSyncWorker>()
+                    .setConstraints(constraints)
+                    .build()
+                WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
+                    CONNECTED_WORK_NAME,
+                    ExistingWorkPolicy.KEEP,
                     req
                 )
             } catch (_: Throwable) {
@@ -89,16 +108,20 @@ class BeyondNotificationSyncWorker(
             val appCtx = context.applicationContext
             BeyondFirebaseMessagingService.ensureNotificationChannels(appCtx)
 
+            val remoteDispatched = runCatching {
+                BeyondBusinessRepository(appCtx).syncPendingRemoteNotifications()
+            }.getOrDefault(0)
+
             val prefs = BeyondBusinessRepository.cachedNotificationPreferences(appCtx)
-            if (!prefs.pushEnabled) return 0
-            if (isInQuietHours(prefs, nowMs)) return 0
+            if (!prefs.pushEnabled) return remoteDispatched
+            if (isInQuietHours(prefs, nowMs)) return remoteDispatched
 
             val dispatchPrefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val todayKey = formatDayKey(nowMs)
             val storedDay = dispatchPrefs.getString(KEY_DAY_DATE, null)
             var sentToday = if (storedDay == todayKey) dispatchPrefs.getInt(KEY_DAY_COUNT, 0) else 0
             val sentKeys = (dispatchPrefs.getStringSet(KEY_SENT_KEYS, emptySet()) ?: emptySet()).toMutableSet()
-            var dispatched = 0
+            var dispatched = remoteDispatched
             val dailyCap = prefs.dailyCap.coerceAtLeast(1)
 
             fun canSend(eventKey: String): Boolean {

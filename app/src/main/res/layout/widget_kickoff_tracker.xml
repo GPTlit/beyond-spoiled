@@ -3,7 +3,7 @@
     android:id="@+id/widget_kickoff_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/widget_beyond_bg"
+    android:background="@drawable/widget_oled_bg"
     android:orientation="vertical"
     android:padding="14dp">
 
@@ -14,8 +14,8 @@
         android:orientation="horizontal">
 
         <ImageView
-            android:layout_width="18dp"
-            android:layout_height="18dp"
+            android:layout_width="16dp"
+            android:layout_height="16dp"
             android:contentDescription="@string/app_name"
             android:src="@drawable/beyond_logo_icon" />
 
@@ -26,19 +26,22 @@
             android:layout_marginStart="6dp"
             android:layout_weight="1"
             android:ellipsize="end"
+            android:letterSpacing="0.04"
             android:maxLines="1"
-            android:text="Kickoff Telemetry"
-            android:textColor="#FFD1D5DB"
-            android:textSize="11.5sp"
+            android:text="KICKOFF TELEMETRY"
+            android:textColor="#FFA3E635"
+            android:textSize="10.5sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/widget_kickoff_badge"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:background="@drawable/widget_beyond_live_bg"
-            android:paddingHorizontal="8dp"
-            android:paddingVertical="3dp"
+            android:background="@drawable/widget_beyond_pill_bg"
+            android:paddingLeft="8dp"
+            android:paddingTop="3dp"
+            android:paddingRight="8dp"
+            android:paddingBottom="3dp"
             android:text="SOON"
             android:textColor="#FFFFFFFF"
             android:textSize="10sp"
@@ -54,7 +57,7 @@
         android:maxLines="1"
         android:text="Waiting for Starred Fixtures"
         android:textColor="#FFFFFFFF"
-        android:textSize="16sp"
+        android:textSize="16.5sp"
         android:textStyle="bold" />
 
     <TextView
@@ -72,17 +75,17 @@
         android:id="@+id/widget_kickoff_progress"
         style="@android:style/Widget.ProgressBar.Horizontal"
         android:layout_width="match_parent"
-        android:layout_height="5dp"
+        android:layout_height="7dp"
         android:layout_marginTop="10dp"
         android:max="100"
-        android:progress="35"
-        android:progressBackgroundTint="#FF27272A"
-        android:progressTint="#FF22C55E" />
+        android:progress="45"
+        android:progressBackgroundTint="#FF1F232B"
+        android:progressTint="#FFA3E635" />
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="10dp"
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
@@ -105,7 +108,8 @@
             android:layout_marginStart="8dp"
             android:background="@drawable/widget_beyond_pill_bg"
             android:gravity="center"
-            android:paddingHorizontal="12dp"
+            android:paddingLeft="12dp"
+            android:paddingRight="12dp"
             android:text="Sync"
             android:textColor="#FFFFFFFF"
             android:textSize="11sp"

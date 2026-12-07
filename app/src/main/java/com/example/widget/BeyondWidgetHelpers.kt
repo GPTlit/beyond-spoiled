@@ -39,6 +39,8 @@ abstract class BaseBeyondWidgetProvider : AppWidgetProvider() {
 
     protected abstract suspend fun buildRemoteViews(context: Context): RemoteViews
 
+    internal suspend fun renderRemoteViewsForTest(context: Context): RemoteViews = buildRemoteViews(context)
+
     override fun onUpdate(
         context: Context,
         appWidgetManager: AppWidgetManager,

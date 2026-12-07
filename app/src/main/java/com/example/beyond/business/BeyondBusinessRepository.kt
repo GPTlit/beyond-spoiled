@@ -211,6 +211,12 @@ class BeyondBusinessRepository(
             onSuccess = { json ->
                 val next = parseBootstrapResponse(json, isSignedIn, detectedCountry, locationCountry)
                 _state.value = next
+                if (isSignedIn) {
+                    runCatching {
+                        com.example.beyond.notifications.BeyondRemoteNotificationDispatcher
+                            .dispatchUnseenRemoteNotifications(context, next.notificationHistory)
+                    }
+                }
                 runCatching { com.example.widget.BeyondWidgetHelpers.requestAllUpdates(context) }
                 Result.success(next)
             },
@@ -382,6 +388,23 @@ class BeyondBusinessRepository(
             put("timezone", TimeZone.getDefault().id)
         }
         return client.invokeClientApi("register_device_token", payload).map { }
+    }
+
+    suspend fun syncPendingRemoteNotifications(): Int = withContext(Dispatchers.IO) {
+        if (!client.isConfigured()) return@withContext 0
+        val res = client.invokeClientApi(
+            action = "get_pending_notifications",
+            payload = JSONObject(),
+            requireUserToken = true
+        )
+        res.fold(
+            onSuccess = { json ->
+                val history = parseNotifHistory(json.optJSONArray("notificationHistory"))
+                com.example.beyond.notifications.BeyondRemoteNotificationDispatcher
+                    .dispatchUnseenRemoteNotifications(context, history)
+            },
+            onFailure = { 0 }
+        )
     }
 
     suspend fun applyReferralCode(code: String): Result<String> {
@@ -899,12 +922,7 @@ class BeyondBusinessRepository(
             put("sendNow", sendNow)
             if (!scheduledForIso.isNullOrBlank()) put("scheduledFor", scheduledForIso)
         }).map { json ->
-            val st = json.optJSONObject("deliveryStats")
-            if (sendNow && st != null) {
-                "Sent to ${st.optInt("sent")} device(s), skipped ${st.optInt("skipped")}."
-            } else {
-                "Campaign saved."
-            }
+            formatCampaignDeliverySummary(sendNow, json.optJSONObject("deliveryStats"))
         }
     }
 
@@ -1336,6 +1354,21 @@ class BeyondBusinessRepository(
                 sp.getInt("cached_days_remaining", 0),
                 sp.getBoolean("cached_strict_paywall", false)
             )
+        }
+
+        internal fun formatCampaignDeliverySummary(sendNow: Boolean, stats: JSONObject?): String {
+            if (!sendNow || stats == null) return "Campaign saved."
+            val sent = stats.optInt("sent", 0)
+            val queued = stats.optInt("queued", 0)
+            val deliveredTotal = stats.optInt("deliveredTotal", sent + queued)
+            val skipped = stats.optInt("skipped", 0)
+            return when {
+                deliveredTotal > 0 ->
+                    "Delivered/queued to $deliveredTotal account(s) ($sent push, $queued offline/in-app queue)."
+                skipped > 0 ->
+                    "No eligible user accounts found ($skipped skipped)."
+                else -> "Broadcast saved & queued."
+            }
         }
     }
 }

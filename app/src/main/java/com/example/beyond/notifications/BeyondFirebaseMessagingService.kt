@@ -131,7 +131,8 @@ class BeyondFirebaseMessagingService : FirebaseMessagingService() {
             body: String,
             deepLinkType: String,
             deepLinkTargetId: String,
-            category: String = "general"
+            category: String = "general",
+            notificationKey: String? = null
         ) {
             ensureNotificationChannels(context)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -155,7 +156,7 @@ class BeyondFirebaseMessagingService : FirebaseMessagingService() {
                 putExtra(EXTRA_NOTIF_CATEGORY, category)
             }
 
-            val reqCode = ("$deepLinkType:$deepLinkTargetId:$title").hashCode()
+            val reqCode = (notificationKey ?: "$deepLinkType:$deepLinkTargetId:$title").hashCode()
             val pendingIntent = PendingIntent.getActivity(
                 context,
                 reqCode,

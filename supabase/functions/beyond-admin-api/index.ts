@@ -869,10 +869,10 @@ Deno.serve(async (req) => {
           .single();
         if (error) throw error;
 
-        let stats = { sent: 0, skipped: 0, failed: 0, fcmConfigured: false };
+        let stats = { sent: 0, queued: 0, deliveredTotal: 0, skipped: 0, failed: 0, fcmConfigured: false };
         if (sendNow) {
           let recipientIds: string[] = [];
-          if (targetAudience === "USER" && targetUserId) {
+          if ((targetAudience === "USER" || targetAudience === "SPECIFIC_USER") && targetUserId) {
             recipientIds = [targetUserId];
           } else {
             const { data: allUsers } = await supabase
@@ -896,6 +896,10 @@ Deno.serve(async (req) => {
             }
           }
 
+          if (verified.userId && !recipientIds.includes(verified.userId)) {
+            recipientIds.push(verified.userId);
+          }
+
           stats = await dispatchPushToUsers(supabase, {
             userIds: recipientIds,
             categoryKey: "admin_campaign",
@@ -904,12 +908,12 @@ Deno.serve(async (req) => {
             body: msgBody,
             deepLinkType,
             deepLinkId,
-            bypassPreferences: false,
+            bypassPreferences: true,
           });
 
           await supabase
             .from("beyond_notification_campaigns")
-            .update({ sent_count: stats.sent, failed_count: stats.failed })
+            .update({ sent_count: stats.deliveredTotal, failed_count: stats.failed })
             .eq("id", camp.id);
         }
 

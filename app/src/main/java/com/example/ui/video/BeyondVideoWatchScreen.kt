@@ -1,12 +1,20 @@
 package com.example.ui.video
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.net.Uri
+import android.os.Build
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
@@ -336,6 +344,8 @@ fun BeyondVideoWatchScreen(
     var isBuffering by remember(currentVideo.videoId) { mutableStateOf(true) }
     var isRefreshingExpiredStream by remember(currentVideo.videoId) { mutableStateOf(false) }
     var playerErrorText by remember(currentVideo.videoId) { mutableStateOf<String?>(null) }
+    var useEmbedFallback by remember(currentVideo.videoId) { mutableStateOf(false) }
+    var embedWebViewError by remember(currentVideo.videoId) { mutableStateOf(false) }
     var expiredRefreshAttempts by remember(currentVideo.videoId) { mutableIntStateOf(0) }
     var resumePositionMs by remember(currentVideo.videoId) { mutableLongStateOf(0L) }
     var currentPositionMs by remember(currentVideo.videoId) { mutableLongStateOf(0L) }
@@ -397,6 +407,8 @@ fun BeyondVideoWatchScreen(
     LaunchedEffect(currentVideo.videoId, extractionNonce) {
         isLoadingMetadata = true
         playerErrorText = null
+        useEmbedFallback = false
+        embedWebViewError = false
         val force = forceRefreshExtraction
         forceRefreshExtraction = false
         if (!force && !isPlayerReleasedRef.get()) {
@@ -427,7 +439,20 @@ fun BeyondVideoWatchScreen(
 
         val err = details.playabilityError
         if (err != null) {
-            playerErrorText = mapResolutionErrorToMessage(err, videoStrings)
+            if (shouldUseEmbedPlayerFallback(
+                    videoId = currentVideo.videoId,
+                    playabilityError = err,
+                    isLoadingMetadata = false,
+                    selectedSource = null,
+                    playerErrorText = null
+                )
+            ) {
+                useEmbedFallback = true
+                isBuffering = false
+                playerErrorText = null
+            } else {
+                playerErrorText = mapResolutionErrorToMessage(err, videoStrings)
+            }
         } else {
             // Preload page 1 of real video comments asynchronously without blocking player start
             val token = details.initialCommentsToken
@@ -468,6 +493,14 @@ fun BeyondVideoWatchScreen(
             preferredQualityHeight = preferredQualityHeight,
             preferredAudioLanguage = preferredAudioLanguage
         )
+    }
+
+    LaunchedEffect(isLoadingMetadata, watchDetails, selectedSource) {
+        if (!isLoadingMetadata && watchDetails != null && selectedSource == null && currentVideo.videoId.isNotBlank()) {
+            useEmbedFallback = true
+            isBuffering = false
+            playerErrorText = null
+        }
     }
 
     // Prepare ExoPlayer whenever resolved source or selected subtitle changes
@@ -558,7 +591,12 @@ fun BeyondVideoWatchScreen(
                 } else {
                     isBuffering = false
                     isRefreshingExpiredStream = false
-                    playerErrorText = videoStrings.errNetwork
+                    if (currentVideo.videoId.isNotBlank()) {
+                        useEmbedFallback = true
+                        playerErrorText = null
+                    } else {
+                        playerErrorText = videoStrings.errNetwork
+                    }
                 }
             }
         }
@@ -737,29 +775,43 @@ fun BeyondVideoWatchScreen(
                     )
                 }
         ) {
-            AndroidView(
-                factory = { ctx ->
-                    PlayerView(ctx).apply {
-                        useController = false
-                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                        setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
-                        layoutParams = FrameLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT
-                        )
-                        player = exoPlayer
-                    }
-                },
-                update = { pv ->
-                    if (pv.player !== exoPlayer) {
-                        pv.player = exoPlayer
-                    }
-                },
-                modifier = Modifier.fillMaxSize()
-            )
+            if (useEmbedFallback && !embedWebViewError) {
+                BeyondEmbedFallbackPlayer(
+                    videoId = currentVideo.videoId,
+                    isFullscreen = isFullscreen,
+                    onBack = onBack,
+                    onToggleFullscreen = { isFullscreen = !isFullscreen },
+                    onEmbedError = {
+                        embedWebViewError = true
+                        playerErrorText = videoStrings.errNetwork
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                AndroidView(
+                    factory = { ctx ->
+                        PlayerView(ctx).apply {
+                            useController = false
+                            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                            setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+                            layoutParams = FrameLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                            player = exoPlayer
+                        }
+                    },
+                    update = { pv ->
+                        if (pv.player !== exoPlayer) {
+                            pv.player = exoPlayer
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
 
             // Double tap feedback badge
-            if (doubleTapFeedbackSideRight != null) {
+            if (!useEmbedFallback && doubleTapFeedbackSideRight != null) {
                 val isRight = doubleTapFeedbackSideRight == true
                 Box(
                     modifier = Modifier
@@ -779,7 +831,7 @@ fun BeyondVideoWatchScreen(
             }
 
             // Buffering / Extracting overlay
-            if ((isLoadingMetadata || isBuffering || isRefreshingExpiredStream) && playerErrorText == null) {
+            if (!useEmbedFallback && (isLoadingMetadata || isBuffering || isRefreshingExpiredStream) && playerErrorText == null) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -825,6 +877,8 @@ fun BeyondVideoWatchScreen(
                             onClick = {
                                 forceRefreshExtraction = true
                                 expiredRefreshAttempts = 0
+                                useEmbedFallback = false
+                                embedWebViewError = false
                                 extractionNonce++
                             },
                             colors = ButtonDefaults.buttonColors(
@@ -843,7 +897,7 @@ fun BeyondVideoWatchScreen(
 
             // Transport & Controls Overlay
             androidx.compose.animation.AnimatedVisibility(
-                visible = controlsVisible && playerErrorText == null,
+                visible = !useEmbedFallback && controlsVisible && playerErrorText == null,
                 enter = fadeIn(),
                 exit = fadeOut()
             ) {
@@ -1989,4 +2043,132 @@ private tailrec fun Context.findWatchActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findWatchActivity()
     else -> null
+}
+
+internal fun buildEmbedFallbackUrl(videoId: String): String {
+    val cleanId = videoId.trim()
+    return "https://www.youtube-nocookie.com/embed/$cleanId?autoplay=1&playsinline=1&rel=0&modestbranding=1&iv_load_policy=3"
+}
+
+internal fun shouldUseEmbedPlayerFallback(
+    videoId: String,
+    playabilityError: VideoResolutionError?,
+    isLoadingMetadata: Boolean,
+    selectedSource: SelectedPlayableStream?,
+    playerErrorText: String?
+): Boolean {
+    if (videoId.isBlank()) return false
+    if (playabilityError is VideoResolutionError.PrivateVideo) return false
+    if (playabilityError != null) return true
+    if (!isLoadingMetadata && selectedSource == null) return true
+    if (playerErrorText != null) return true
+    return false
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun BeyondEmbedFallbackPlayer(
+    videoId: String,
+    isFullscreen: Boolean,
+    onBack: () -> Unit,
+    onToggleFullscreen: () -> Unit,
+    onEmbedError: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val embedUrl = remember(videoId) { buildEmbedFallbackUrl(videoId) }
+    val headers = remember { mapOf("Referer" to "https://www.youtube-nocookie.com/") }
+    Box(
+        modifier = modifier
+            .background(Color.Black)
+            .testTag("beyond_video_embed_fallback")
+    ) {
+        if (!Build.FINGERPRINT.equals("robolectric", ignoreCase = true)) {
+            AndroidView(
+                factory = { ctx ->
+                    runCatching {
+                        WebView(ctx).apply {
+                            layoutParams = FrameLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                            setBackgroundColor(android.graphics.Color.BLACK)
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            settings.mediaPlaybackRequiresUserGesture = false
+                            settings.loadWithOverviewMode = true
+                            settings.useWideViewPort = true
+                            settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                            webChromeClient = WebChromeClient()
+                            webViewClient = object : WebViewClient() {
+                                override fun onReceivedError(
+                                    view: WebView?,
+                                    request: WebResourceRequest?,
+                                    error: WebResourceError?
+                                ) {
+                                    if (request?.isForMainFrame == true) {
+                                        onEmbedError()
+                                    }
+                                }
+                            }
+                            loadUrl(embedUrl, headers)
+                        }
+                    }.getOrElse {
+                        FrameLayout(ctx).apply {
+                            setBackgroundColor(android.graphics.Color.BLACK)
+                        }
+                    }
+                },
+                update = { view ->
+                    if (view is WebView && view.url != embedUrl) {
+                        view.loadUrl(embedUrl, headers)
+                    }
+                },
+                onRelease = { view ->
+                    if (view is WebView) {
+                        runCatching {
+                            view.stopLoading()
+                            view.loadUrl("about:blank")
+                            view.destroy()
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.55f))
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Back",
+                    tint = Color.White
+                )
+            }
+            IconButton(
+                onClick = onToggleFullscreen,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.55f))
+            ) {
+                Icon(
+                    imageVector = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                    contentDescription = "Fullscreen",
+                    tint = Color.White
+                )
+            }
+        }
+    }
 }

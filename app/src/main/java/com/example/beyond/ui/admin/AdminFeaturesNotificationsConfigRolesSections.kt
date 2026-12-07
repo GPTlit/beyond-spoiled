@@ -378,7 +378,9 @@ fun AdminNotificationsSection(businessViewModel: BeyondBusinessViewModel) {
                             title = ""
                             body = ""
                         },
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("admin_send_notification_button")
                     ) { Text(strings.adminSendNotificationAction) }
                     OutlinedButton(
                         enabled = title.isNotBlank() && body.isNotBlank() && scheduledForIso.isNotBlank(),

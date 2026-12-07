@@ -17,6 +17,9 @@ interface DownloadDao {
     @Query("SELECT * FROM downloaded_media WHERE mediaId = :mediaId LIMIT 1")
     suspend fun getDownloadByMediaId(mediaId: String): DownloadedMediaEntity?
 
+    @Query("SELECT * FROM downloaded_media WHERE status = 'DOWNLOADING'")
+    suspend fun getInterruptedDownloads(): List<DownloadedMediaEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertOrUpdate(download: DownloadedMediaEntity)
 

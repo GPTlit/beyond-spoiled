@@ -250,6 +250,31 @@ Deno.serve(async (req) => {
         return jsonResponse({ ok: true });
       }
 
+      case "get_pending_notifications": {
+        const [
+          { data: notifHistory, error: histErr },
+          { data: announcements },
+        ] = await Promise.all([
+          supabase
+            .from("beyond_notification_history")
+            .select("*")
+            .eq("user_id", verified.userId)
+            .order("sent_at", { ascending: false })
+            .limit(40),
+          supabase
+            .from("beyond_announcements")
+            .select("*")
+            .eq("is_active", true)
+            .order("created_at", { ascending: false })
+            .limit(8),
+        ]);
+        if (histErr) throw histErr;
+        return jsonResponse({
+          notificationHistory: notifHistory ?? [],
+          announcements: announcements ?? [],
+        });
+      }
+
       case "apply_referral_code": {
         const rawCode = String(body?.referralCode ?? "").trim().toUpperCase();
         if (!rawCode) return jsonResponse({ error: "Enter a referral code" }, 400);

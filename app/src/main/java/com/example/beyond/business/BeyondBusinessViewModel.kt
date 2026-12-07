@@ -550,8 +550,18 @@ class BeyondBusinessViewModel(application: Application) : AndroidViewModel(appli
                 repository.adminCreateAndSendCampaign(
                     title, body, targetAudience, targetUserId, deepLinkType, deepLinkId, sendNow, scheduledForIso
                 ).onSuccess { msg ->
+                    if (sendNow) {
+                        com.example.beyond.notifications.BeyondRemoteNotificationDispatcher.dispatchAdminSelfBroadcast(
+                            context = getApplication(),
+                            title = title,
+                            body = body,
+                            deepLinkType = deepLinkType,
+                            deepLinkId = deepLinkId
+                        )
+                    }
                     _statusMessage.value = msg
                     loadAdminSection(8)
+                    repository.refreshBootstrap(isSignedIn = true)
                 }.onFailure { _statusMessage.value = it.message }
             } finally {
                 _isAdminBusy.value = false

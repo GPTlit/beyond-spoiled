@@ -340,8 +340,11 @@ fun BeyondApp(
     val businessStatusMsg by businessViewModel.statusMessage.collectAsState()
     val latestBankilyResult by businessViewModel.latestBankilySubmitResult.collectAsState()
 
-    LaunchedEffect(currentUser?.uid) {
+    LaunchedEffect(currentUser?.uid, currentUser?.email) {
         businessViewModel.onAuthUserChanged(currentUser)
+        if (currentUser != null) {
+            com.example.beyond.notifications.BeyondNotificationSyncWorker.enqueueImmediate(context)
+        }
     }
 
     LaunchedEffect(isProfileOpen, currentUser?.uid) {

@@ -27,7 +27,7 @@ class BeyondLiveScoreH2hWidgetProvider : BaseBeyondWidgetProvider() {
             views.setTextViewText(R.id.widget_h2h_status_pill, pillText)
 
             val scoreText = if (match.homeScore != null && match.awayScore != null) {
-                "${match.homeScore} - ${match.awayScore}"
+                "${match.homeScore} : ${match.awayScore}"
             } else {
                 "VS"
             }

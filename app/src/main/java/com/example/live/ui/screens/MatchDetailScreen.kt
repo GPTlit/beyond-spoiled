@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -46,6 +47,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -164,9 +166,12 @@ fun MatchDetailScreen(
     var reminderEnabled by remember { mutableStateOf(false) }
     var showChannelPicker by remember { mutableStateOf(false) }
     var activeWatchHighlight by remember { mutableStateOf<MatchHighlightClip?>(null) }
+    var unavailableHighlightClip by remember { mutableStateOf<MatchHighlightClip?>(null) }
 
     BackHandler {
-        if (activeWatchHighlight != null) {
+        if (unavailableHighlightClip != null) {
+            unavailableHighlightClip = null
+        } else if (activeWatchHighlight != null) {
             activeWatchHighlight = null
         } else {
             onBack()
@@ -199,19 +204,7 @@ fun MatchDetailScreen(
                 activeWatchHighlight = clip
             }
         } else if (clip.isEmbedOnly) {
-            val allClips = detailBundle?.highlights.orEmpty().ifEmpty { listOf(clip) }
-            val fallbackItem = BeyondVideoItem(
-                videoId = clip.id,
-                title = clip.title,
-                channelName = "${match.homeTeam.name} vs ${match.awayTeam.name}",
-                thumbnailUrl = clip.thumbnailUrl.orEmpty(),
-                durationLabel = clip.durationLabel.orEmpty()
-            )
-            if (onOpenVideoWatch != null) {
-                onOpenVideoWatch(fallbackItem, allClips, clip.id)
-            } else {
-                activeWatchHighlight = clip
-            }
+            unavailableHighlightClip = clip
         } else {
             onWatchChannel(clip.toPlayableChannel(match))
         }
@@ -1488,6 +1481,31 @@ fun MatchDetailScreen(
             onSelectMatchClip = { nextClip -> activeWatchHighlight = nextClip },
             onBack = { activeWatchHighlight = null },
             modifier = Modifier.fillMaxSize()
+        )
+    }
+    unavailableHighlightClip?.let { broken ->
+        AlertDialog(
+            onDismissRequest = { unavailableHighlightClip = null },
+            containerColor = ScoreCenterColors.CardBg,
+            title = {
+                Text(
+                    text = strings.highlightUnavailableTitle,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = broken.title.ifBlank { "This highlight clip cannot be played right now." },
+                    color = ScoreCenterColors.TextMuted
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { unavailableHighlightClip = null }) {
+                    Text("Close", color = ScoreCenterColors.AccentBlue, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            modifier = Modifier.testTag("highlight_embed_unavailable")
         )
     }
     }

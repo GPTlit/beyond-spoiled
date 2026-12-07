@@ -3,7 +3,7 @@
     android:id="@+id/widget_sq_play_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/widget_beyond_bg">
+    android:background="@drawable/widget_oled_bg">
 
     <ImageView
         android:id="@+id/widget_sq_play_img"
@@ -22,29 +22,51 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:gravity="bottom"
         android:orientation="vertical"
         android:padding="12dp">
 
-        <TextView
-            android:id="@+id/widget_sq_play_label"
-            android:layout_width="wrap_content"
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="QUICK PLAY"
-            android:textColor="#FFD1D5DB"
-            android:textSize="9.5sp"
-            android:textStyle="bold" />
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/widget_sq_play_label"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:letterSpacing="0.06"
+                android:text="NOW PLAYING"
+                android:textColor="#FFFDBA74"
+                android:textSize="9.5sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:background="@drawable/widget_amber_pill_bg"
+                android:gravity="center"
+                android:text="▶"
+                android:textColor="#FF000000"
+                android:textSize="10.5sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
 
         <TextView
             android:id="@+id/widget_sq_play_title"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
             android:ellipsize="end"
             android:maxLines="2"
             android:text="Beyond Cinema"
             android:textColor="#FFFFFFFF"
-            android:textSize="14sp"
+            android:textSize="14.5sp"
             android:textStyle="bold" />
     </LinearLayout>
 </FrameLayout>

@@ -109,6 +109,12 @@ class RealDownloadManager(
     init {
         scope.launch {
             runCatching { refreshCacheSize() }
+            runCatching {
+                val interrupted = downloadDao.getInterruptedDownloads()
+                if (interrupted.isNotEmpty()) {
+                    DownloadRecoveryWorker.enqueueIfNeeded(appContext)
+                }
+            }
         }
     }
 
@@ -468,6 +474,21 @@ class RealDownloadManager(
             existingTargetPath = entity.filePath,
             extras = extras
         )
+    }
+
+    suspend fun resumeInterruptedDownloads(): Int = withContext(Dispatchers.IO) {
+        val interrupted = runCatching { downloadDao.getInterruptedDownloads() }.getOrDefault(emptyList())
+        var count = 0
+        interrupted.forEach { entity ->
+            if (!activeJobs.containsKey(entity.id) &&
+                !pausedByUserIds.contains(entity.id) &&
+                entity.streamUrl.isNotBlank()
+            ) {
+                resumeDownload(entity)
+                count++
+            }
+        }
+        count
     }
 
     private fun startHttpDownloadInternal(

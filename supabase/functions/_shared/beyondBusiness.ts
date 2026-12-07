@@ -474,6 +474,7 @@ export async function dispatchPushToUsers(
 
   const fcmAuth = await getFcmOAuthToken();
   let sent = 0;
+  let queued = 0;
   let skipped = 0;
   let failed = 0;
 
@@ -536,8 +537,8 @@ export async function dispatchPushToUsers(
 
     const userTokens = tokensByUser.get(userId) ?? [];
     if (userTokens.length === 0 || !fcmAuth) {
-      // Persist in-app history log even if device has no active FCM token yet or FCM not yet set
-      await supabase.from("beyond_notification_history").insert({
+      // Persist in-app/offline queue row so target device displays real system notification as soon as it syncs online
+      const { error: queueErr } = await supabase.from("beyond_notification_history").insert({
         user_id: userId,
         category_key: opts.categoryKey,
         dedupe_key: dedupeKey,
@@ -547,7 +548,11 @@ export async function dispatchPushToUsers(
         deep_link_id: opts.deepLinkId ?? null,
         status: userTokens.length === 0 ? "IN_APP_QUEUED" : "FCM_UNCONFIGURED",
       });
-      skipped++;
+      if (queueErr) {
+        failed++;
+      } else {
+        queued++;
+      }
       continue;
     }
 
@@ -616,9 +621,23 @@ export async function dispatchPushToUsers(
         fcm_message_id: lastMsgId,
       });
     } else {
-      failed++;
+      const { error: fallbackQueueErr } = await supabase.from("beyond_notification_history").insert({
+        user_id: userId,
+        category_key: opts.categoryKey,
+        dedupe_key: dedupeKey,
+        title: opts.title,
+        body: opts.body,
+        deep_link_type: opts.deepLinkType,
+        deep_link_id: opts.deepLinkId ?? null,
+        status: "IN_APP_QUEUED",
+      });
+      if (fallbackQueueErr) {
+        failed++;
+      } else {
+        queued++;
+      }
     }
   }
 
-  return { sent, skipped, failed, fcmConfigured: Boolean(fcmAuth) };
+  return { sent, queued, deliveredTotal: sent + queued, skipped, failed, fcmConfigured: Boolean(fcmAuth) };
 }

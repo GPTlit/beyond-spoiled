@@ -118,6 +118,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         DevicePerformanceMonitor.refreshDynamicSignals(this)
+        com.example.beyond.notifications.BeyondNotificationSyncWorker.enqueueImmediate(this)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {

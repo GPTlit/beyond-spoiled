@@ -5,8 +5,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -37,11 +39,11 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material.icons.rounded.ClosedCaption
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -441,7 +443,7 @@ fun DownloadsScreen(
                                 )
                             }
                             IconButton(onClick = { onPlayLocalMedia(entry) }) {
-                                Icon(Icons.Default.PlayArrow, contentDescription = "Play", tint = colorScheme.onSurface)
+                                Icon(Icons.Rounded.PlayArrow, contentDescription = "Play", tint = colorScheme.onSurface)
                             }
                             IconButton(onClick = { onRemoveLocalMedia(entry.id) }) {
                                 Icon(Icons.Default.DeleteOutline, contentDescription = "Remove", tint = colorScheme.onSurfaceVariant)
@@ -1017,16 +1019,17 @@ private fun SlimDownloadBannerCard(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
+                            .size(38.dp)
                             .clip(CircleShape)
-                            .background(Color.White),
+                            .background(Color.Black)
+                            .border(1.dp, Color(0xFF343642), CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Default.PlayArrow,
+                            imageVector = Icons.Rounded.PlayArrow,
                             contentDescription = "Play Offline",
-                            tint = Color.Black,
-                            modifier = Modifier.size(20.dp)
+                            tint = Color.White,
+                            modifier = Modifier.size(21.dp)
                         )
                     }
                 }
@@ -1043,16 +1046,17 @@ private fun SlimDownloadBannerCard(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(36.dp)
+                                .size(38.dp)
                                 .clip(CircleShape)
-                                .background(Color.White),
+                                .background(Color.Black)
+                                .border(1.dp, Color(0xFF343642), CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Default.PlayArrow,
+                                imageVector = Icons.Rounded.PlayArrow,
                                 contentDescription = "Play Downloaded Part",
-                                tint = Color.Black,
-                                modifier = Modifier.size(20.dp)
+                                tint = Color.White,
+                                modifier = Modifier.size(21.dp)
                             )
                         }
                     }
@@ -1068,14 +1072,15 @@ private fun SlimDownloadBannerCard(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
+                            .size(38.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFF26262E)),
+                            .background(Color.Black)
+                            .border(1.dp, Color(0xFF343642), CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Pause,
-                            contentDescription = "Pause Download",
+                            imageVector = Icons.Rounded.Stop,
+                            contentDescription = "Stop Download",
                             tint = Color.White,
                             modifier = Modifier.size(19.dp)
                         )
@@ -1094,16 +1099,17 @@ private fun SlimDownloadBannerCard(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(36.dp)
+                                .size(38.dp)
                                 .clip(CircleShape)
-                                .background(Color.White),
+                                .background(Color.Black)
+                                .border(1.dp, Color(0xFF343642), CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Default.PlayArrow,
+                                imageVector = Icons.Rounded.PlayArrow,
                                 contentDescription = "Play Downloaded Part",
-                                tint = Color.Black,
-                                modifier = Modifier.size(20.dp)
+                                tint = Color.White,
+                                modifier = Modifier.size(21.dp)
                             )
                         }
                     }
@@ -1119,16 +1125,17 @@ private fun SlimDownloadBannerCard(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
+                            .size(38.dp)
                             .clip(CircleShape)
-                            .background(Color.White),
+                            .background(Color.Black)
+                            .border(1.dp, Color(0xFF343642), CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = "Resume Download",
-                            tint = Color.Black,
-                            modifier = Modifier.size(19.dp)
+                            imageVector = Icons.Rounded.Pause,
+                            contentDescription = "Pause or Resume Download",
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }

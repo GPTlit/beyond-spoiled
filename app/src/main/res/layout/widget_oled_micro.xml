@@ -6,16 +6,20 @@
     android:background="@drawable/widget_oled_bg"
     android:gravity="center_vertical"
     android:orientation="horizontal"
-    android:paddingHorizontal="12dp"
-    android:paddingVertical="8dp">
+    android:paddingLeft="12dp"
+    android:paddingTop="8dp"
+    android:paddingRight="12dp"
+    android:paddingBottom="8dp">
 
     <TextView
         android:id="@+id/widget_oled_badge"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:background="@drawable/widget_beyond_live_bg"
-        android:paddingHorizontal="7dp"
-        android:paddingVertical="2dp"
+        android:background="@drawable/widget_h2h_watch_cta_bg"
+        android:paddingLeft="8dp"
+        android:paddingTop="3dp"
+        android:paddingRight="8dp"
+        android:paddingBottom="3dp"
         android:text="LIVE"
         android:textColor="#FFFFFFFF"
         android:textSize="9.5sp"
@@ -31,6 +35,6 @@
         android:maxLines="1"
         android:text="Beyond"
         android:textColor="#FFFFFFFF"
-        android:textSize="12.5sp"
+        android:textSize="13sp"
         android:textStyle="bold" />
 </LinearLayout>

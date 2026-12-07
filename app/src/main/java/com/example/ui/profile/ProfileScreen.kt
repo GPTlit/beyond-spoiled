@@ -41,6 +41,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Check
@@ -90,6 +91,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -427,11 +429,106 @@ fun ProfileScreen(
                 }
             }
 
-            // 1a. Beyond Premium, Bankily, Codes, Referrals & Notifications + Owner/Admin Control Centre
+            // 1a. Prominent Owner / Admin Control Centre button (strictly visible ONLY to verified admins/owners)
             val isSignedInOwner = com.example.beyond.business.BeyondBusinessOwnerRegistry.isOwnerEmail(currentUser?.email) ||
                 com.example.beyond.business.BeyondBusinessOwnerRegistry.isOwnerEmail(businessState.userEmail)
             val showAdminButton = (businessState.adminAccess.isAdmin || isSignedInOwner) && onOpenAdminPanel != null
-            if (onOpenSubscription != null || onOpenNotificationSettings != null || showAdminButton) {
+            if (showAdminButton) {
+                item(key = "profile_admin_control_centre") {
+                    val roleLabel = if (businessState.adminAccess.isAdmin) {
+                        businessState.adminAccess.roleName
+                    } else {
+                        strings.ownerRoleLabel
+                    }
+                    val adminSubtitle = when {
+                        businessState.adminAccess.isAdmin -> strings.adminDashboardSub
+                        !businessState.lastError.isNullOrBlank() -> businessState.lastError.orEmpty()
+                        else -> strings.adminDashboardSub
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(Color(0xFF231D0F), Color(0xFF151822))
+                                )
+                            )
+                            .border(
+                                width = 1.dp,
+                                color = Color(0xFFFBBF24).copy(alpha = 0.55f),
+                                shape = RoundedCornerShape(16.dp)
+                            )
+                            .clickable { onOpenAdminPanel?.invoke() }
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                            .testTag("profile_admin_panel_button"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFFFBBF24).copy(alpha = 0.18f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Security,
+                                contentDescription = strings.controlCentreTitle,
+                                tint = Color(0xFFFBBF24),
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = strings.controlCentreTitle,
+                                    color = Color.White,
+                                    fontSize = 15.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color(0xFFFBBF24))
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = roleLabel,
+                                        color = Color.Black,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                }
+                            }
+                            Text(
+                                text = adminSubtitle,
+                                color = Color(0xFFD1D5DB),
+                                fontSize = 12.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = Color(0xFFFBBF24)
+                        )
+                    }
+                }
+            }
+
+            // 1b. Beyond Premium, Bankily, Codes, Referrals & Notifications
+            if (onOpenSubscription != null || onOpenNotificationSettings != null) {
                 item(key = "profile_business_and_membership") {
                     Column(
                         modifier = Modifier
@@ -472,28 +569,6 @@ fun ProfileScreen(
                                     fontWeight = FontWeight.Bold
                                 )
                             }
-                        }
-
-                        if (showAdminButton) {
-                            val roleLabel = if (businessState.adminAccess.isAdmin) {
-                                businessState.adminAccess.roleName
-                            } else {
-                                strings.ownerRoleLabel
-                            }
-                            val adminSubtitle = when {
-                                businessState.adminAccess.isAdmin -> strings.adminDashboardSub
-                                !businessState.lastError.isNullOrBlank() ->
-                                    "${businessState.lastError}"
-                                else -> strings.adminDashboardSub
-                            }
-                            ProfileActionRow(
-                                icon = Icons.Default.Security,
-                                title = "${strings.controlCentreTitle} ($roleLabel)",
-                                subtitle = adminSubtitle,
-                                onClick = { onOpenAdminPanel?.invoke() },
-                                modifier = Modifier.testTag("profile_admin_panel_button")
-                            )
-                            HorizontalDivider(color = colorScheme.outlineVariant)
                         }
 
                         if (onOpenSubscription != null) {

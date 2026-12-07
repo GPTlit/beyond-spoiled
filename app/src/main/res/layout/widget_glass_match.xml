@@ -26,7 +26,7 @@
             android:layout_weight="1"
             android:text="Match Schedule"
             android:textColor="#FFFFFFFF"
-            android:textSize="13sp"
+            android:textSize="13.5sp"
             android:textStyle="bold" />
 
         <TextView
@@ -34,10 +34,12 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:background="@drawable/widget_glass_pill_bg"
-            android:paddingHorizontal="8dp"
-            android:paddingVertical="3dp"
+            android:paddingLeft="9dp"
+            android:paddingTop="3dp"
+            android:paddingRight="9dp"
+            android:paddingBottom="3dp"
             android:text="NEXT 7D"
-            android:textColor="#FFE5E7EB"
+            android:textColor="#FFFFFFFF"
             android:textSize="10sp"
             android:textStyle="bold" />
     </LinearLayout>
@@ -50,8 +52,10 @@
         android:background="@drawable/widget_glass_pill_bg"
         android:ellipsize="end"
         android:maxLines="1"
-        android:paddingHorizontal="10dp"
-        android:paddingVertical="6dp"
+        android:paddingLeft="12dp"
+        android:paddingTop="8dp"
+        android:paddingRight="12dp"
+        android:paddingBottom="8dp"
         android:text="Next: Starred Fixtures Loading"
         android:textColor="#FFFFFFFF"
         android:textSize="12sp"
@@ -61,13 +65,15 @@
         android:id="@+id/widget_glass_row2"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
+        android:layout_marginTop="7dp"
         android:background="@drawable/widget_glass_pill_bg"
         android:ellipsize="end"
         android:maxLines="1"
-        android:paddingHorizontal="10dp"
-        android:paddingVertical="6dp"
+        android:paddingLeft="12dp"
+        android:paddingTop="8dp"
+        android:paddingRight="12dp"
+        android:paddingBottom="8dp"
         android:text="Tap to browse live &amp; upcoming matches"
-        android:textColor="#FFD1D5DB"
+        android:textColor="#FFE5E7EB"
         android:textSize="11.5sp" />
 </LinearLayout>
