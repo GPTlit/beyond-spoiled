@@ -43,9 +43,12 @@ import com.example.beyond.business.BeyondBusinessViewModel
 import com.example.beyond.ui.StatusPill
 import java.util.Locale
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
 import androidx.compose.material3.SwitchDefaults
 import com.example.beyond.business.FreeContentConfig
 import com.example.data.stremio.AddonManager
+import com.example.prefs.LocalAppStrings
 
 @Composable
 fun AdminFeaturesSection(
@@ -54,6 +57,7 @@ fun AdminFeaturesSection(
     onOpenFullAddons: () -> Unit = {}
 ) {
     val cs = MaterialTheme.colorScheme
+    val strings = LocalAppStrings.current
     val features by businessViewModel.adminFeatures.collectAsState()
     val state by businessViewModel.state.collectAsState()
     val remoteFreeCfg = state.globalConfig.freeContentConfig
@@ -69,48 +73,63 @@ fun AdminFeaturesSection(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
+            val accent = if (strictPaywall) Color(0xFFF59E0B) else Color(0xFF22C55E)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
                     .background(cs.surfaceVariant)
+                    .border(BorderStroke(1.2.dp, accent.copy(alpha = 0.65f)), RoundedCornerShape(14.dp))
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    text = "ADMIN PAYWALL & FREE EXCEPTIONS",
-                    color = cs.onSurface,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold
-                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Strict Admin Paywall", color = cs.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Text(strings.masterLockTitle, color = cs.onSurface, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
+                        Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "Lock playback, live TV, and downloads unless user has Premium or matches a free exception below.",
+                            text = if (strictPaywall) strings.masterLockLockedDesc else strings.masterLockFreeDesc,
                             color = cs.onSurfaceVariant,
                             fontSize = 12.sp
                         )
                     }
                     Switch(
                         checked = strictPaywall,
+                        modifier = Modifier.testTag("admin_features_master_paywall_switch"),
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.White,
-                            checkedTrackColor = Color(0xFF22C55E),
-                            checkedBorderColor = Color(0xFF16A34A)
+                            checkedTrackColor = Color(0xFFF59E0B),
+                            uncheckedThumbColor = Color.White,
+                            uncheckedTrackColor = Color(0xFF22C55E)
                         ),
-                        onCheckedChange = { strictPaywall = it }
+                        onCheckedChange = { next ->
+                            strictPaywall = next
+                            val updatedFreeCfg = FreeContentConfig(
+                                strictPaywallEnabled = next,
+                                freeMovies = freeMoviesText.split(",").map { it.trim() }.filter { it.isNotBlank() }.distinct(),
+                                freeChannels = freeChannelsText.split(",").map { it.trim() }.filter { it.isNotBlank() }.distinct(),
+                                freeSections = freeSections.toList().sorted()
+                            )
+                            businessViewModel.adminSaveFreeContentAndAddons(updatedFreeCfg, null)
+                        }
                     )
                 }
 
-                Text("FREE SECTIONS (NO SUBSCRIPTION NEEDED)", color = cs.onSurfaceVariant, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text(strings.adminFreeSectionsLabel, color = cs.onSurfaceVariant, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(listOf("movies", "series", "anime", "live_tv", "downloads")) { sec ->
                         val active = freeSections.any { it.equals(sec, ignoreCase = true) }
+                        val localizedSec = when (sec) {
+                            "movies" -> strings.tabMovies
+                            "series" -> strings.tabShows
+                            "anime" -> strings.tabAnime
+                            "live_tv" -> strings.navLive
+                            else -> strings.navDownloads
+                        }
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
@@ -126,7 +145,7 @@ fun AdminFeaturesSection(
                                 .testTag("admin_free_section_$sec")
                         ) {
                             Text(
-                                text = sec.replace("_", " ").uppercase(Locale.US),
+                                text = localizedSec,
                                 color = if (active) Color.White else cs.onSurface,
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold
@@ -138,7 +157,7 @@ fun AdminFeaturesSection(
                 OutlinedTextField(
                     value = freeMoviesText,
                     onValueChange = { freeMoviesText = it },
-                    label = { Text("Free Movies / Series (comma-separated titles or IMDb IDs)") },
+                    label = { Text(strings.adminFreeMoviesLabel) },
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("admin_free_movies_input")
@@ -146,7 +165,7 @@ fun AdminFeaturesSection(
                 OutlinedTextField(
                     value = freeChannelsText,
                     onValueChange = { freeChannelsText = it },
-                    label = { Text("Free Live Channels (comma-separated channel names or IDs)") },
+                    label = { Text(strings.adminFreeChannelsLabel) },
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("admin_free_channels_input")
@@ -166,7 +185,7 @@ fun AdminFeaturesSection(
                         .fillMaxWidth()
                         .testTag("admin_save_paywall_rules_button")
                 ) {
-                    Text("Save Paywall & Free Rules", fontWeight = FontWeight.Bold)
+                    Text(strings.adminSavePaywallRulesAction, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -188,9 +207,9 @@ fun AdminFeaturesSection(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("ADMIN ADD-ONS MANAGER", color = cs.onSurface, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text(strings.adminAddonsManagerTitle, color = cs.onSurface, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                             Text(
-                                text = "Managed exclusively by admins (${installedAddons.size} installed)",
+                                text = "${installedAddons.size}",
                                 color = cs.onSurfaceVariant,
                                 fontSize = 11.5.sp
                             )
@@ -199,7 +218,7 @@ fun AdminFeaturesSection(
                             onClick = onOpenFullAddons,
                             modifier = Modifier.testTag("admin_open_full_addons_button")
                         ) {
-                            Text("Manage All")
+                            Text(strings.adminManageAllAction)
                         }
                     }
 
@@ -248,14 +267,14 @@ fun AdminFeaturesSection(
                             .fillMaxWidth()
                             .testTag("admin_sync_addons_cloud_button")
                     ) {
-                        Text("Sync Add-ons to All Users", fontWeight = FontWeight.Bold)
+                        Text(strings.adminSyncAddonsAction, fontWeight = FontWeight.Bold)
                     }
                 }
             }
         }
 
         item {
-            Text("GLOBAL FEATURE ACCESS TIERS", color = cs.onSurfaceVariant, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+            Text(strings.adminFeatureTiersTitle, color = cs.onSurfaceVariant, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
         }
         items(features, key = { it.featureKey }) { rule ->
             Column(
@@ -303,9 +322,9 @@ fun AdminFeaturesSection(
 @Composable
 fun AdminNotificationsSection(businessViewModel: BeyondBusinessViewModel) {
     val cs = MaterialTheme.colorScheme
+    val strings = LocalAppStrings.current
     val campaigns by businessViewModel.adminCampaigns.collectAsState()
     val automations by businessViewModel.adminAutomationConfigs.collectAsState()
-    val history by businessViewModel.adminNotifHistory.collectAsState()
 
     var title by rememberSaveable { mutableStateOf("") }
     var body by rememberSaveable { mutableStateOf("") }
@@ -329,10 +348,9 @@ fun AdminNotificationsSection(businessViewModel: BeyondBusinessViewModel) {
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("SEND OR SCHEDULE PUSH CAMPAIGN", color = cs.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Notification Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = body, onValueChange = { body = it }, label = { Text("Message Body") }, modifier = Modifier.fillMaxWidth())
-                Text("Target Audience", color = cs.onSurfaceVariant, fontSize = 11.5.sp)
+                Text(strings.adminTabAlerts, color = cs.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text(strings.adminBroadcastTitle) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = body, onValueChange = { body = it }, label = { Text(strings.adminBroadcastBody) }, modifier = Modifier.fillMaxWidth())
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(listOf("ALL", "PREMIUM", "FREE", "SPECIFIC_USER")) { aud ->
                         val active = audience == aud
@@ -348,19 +366,8 @@ fun AdminNotificationsSection(businessViewModel: BeyondBusinessViewModel) {
                     }
                 }
                 if (audience == "SPECIFIC_USER") {
-                    OutlinedTextField(value = targetUserId, onValueChange = { targetUserId = it }, label = { Text("Target User ID (Firebase UID)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = targetUserId, onValueChange = { targetUserId = it }, label = { Text("UID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = deepLinkType, onValueChange = { deepLinkType = it.uppercase(Locale.US) }, label = { Text("Route Type") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = deepLinkId, onValueChange = { deepLinkId = it }, label = { Text("Target ID") }, singleLine = true, modifier = Modifier.weight(1f))
-                }
-                OutlinedTextField(
-                    value = scheduledForIso,
-                    onValueChange = { scheduledForIso = it },
-                    label = { Text("Optional Schedule ISO (e.g. 2026-12-06T18:00:00Z)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         enabled = title.isNotBlank() && body.isNotBlank(),
@@ -372,7 +379,7 @@ fun AdminNotificationsSection(businessViewModel: BeyondBusinessViewModel) {
                             body = ""
                         },
                         modifier = Modifier.weight(1f)
-                    ) { Text("Send Now") }
+                    ) { Text(strings.adminSendNotificationAction) }
                     OutlinedButton(
                         enabled = title.isNotBlank() && body.isNotBlank() && scheduledForIso.isNotBlank(),
                         onClick = {
@@ -383,14 +390,11 @@ fun AdminNotificationsSection(businessViewModel: BeyondBusinessViewModel) {
                             body = ""
                         },
                         modifier = Modifier.weight(1f)
-                    ) { Text("Schedule") }
+                    ) { Text(strings.adminScheduleAction) }
                 }
             }
         }
 
-        item {
-            Text("AUTOMATED NOTIFICATION RULES", color = cs.onSurfaceVariant, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-        }
         items(automations, key = { it.categoryKey }) { cfg ->
             Row(
                 modifier = Modifier
@@ -402,18 +406,14 @@ fun AdminNotificationsSection(businessViewModel: BeyondBusinessViewModel) {
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(cfg.label, color = cs.onSurface, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
-                    Text("Lead: ${cfg.defaultLeadMinutes}m · Cap: ${cfg.maxPerDay}/day · Cooldown: ${cfg.cooldownMinutes}m", color = cs.onSurfaceVariant, fontSize = 11.5.sp)
+                    Text("${cfg.defaultLeadMinutes}m · ${cfg.maxPerDay}/d", color = cs.onSurfaceVariant, fontSize = 11.5.sp)
                 }
                 Switch(checked = cfg.isEnabled, onCheckedChange = { businessViewModel.adminUpdateNotifAutomation(cfg.copy(isEnabled = it)) })
             }
         }
 
         if (campaigns.isNotEmpty()) {
-            item {
-                HorizontalDivider(color = cs.outlineVariant)
-                Spacer(modifier = Modifier.height(6.dp))
-                Text("CAMPAIGNS (${campaigns.size}) · DELIVERIES (${history.size})", color = cs.onSurfaceVariant, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-            }
+            item { HorizontalDivider(color = cs.outlineVariant) }
             items(campaigns, key = { it.id }) { c ->
                 Row(
                     modifier = Modifier
@@ -425,11 +425,11 @@ fun AdminNotificationsSection(businessViewModel: BeyondBusinessViewModel) {
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(c.title, color = cs.onSurface, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
-                        Text("${c.targetAudience} · Sent: ${c.sentCount} · Failed: ${c.failedCount}", color = cs.onSurfaceVariant, fontSize = 11.5.sp)
+                        Text("${c.targetAudience} · ${c.sentCount}", color = cs.onSurfaceVariant, fontSize = 11.5.sp)
                     }
                     if (c.status == "SCHEDULED" || c.status == "DRAFT") {
                         TextButton(onClick = { businessViewModel.adminCancelCampaign(c.id) }) {
-                            Text("Cancel", color = Color(0xFFF87171))
+                            Text(strings.cancelAction, color = Color(0xFFF87171))
                         }
                     } else {
                         StatusPill(c.status)

@@ -100,9 +100,46 @@ class FootballRepository(
         private const val HIGHLIGHTS_EMPTY_MID_TTL_MS = 60 * 60_000L
         private const val HIGHLIGHTS_EMPTY_LATE_TTL_MS = 6 * 60 * 60_000L
 
-        const val MAX_HISTORY_DAYS_BACK = 60
+        const val MAX_HISTORY_DAYS_BACK = 3
         private const val MAX_CONCURRENT_LEAGUE_CALLS = 4
         private const val MAX_PRIORITIZED_LEAGUES_SYNC = 12
+
+        private val TEAM_ALIAS_MAP = mapOf(
+            "psg" to listOf("paris saint germain", "paris saint-germain", "paris sg"),
+            "man city" to listOf("manchester city"),
+            "man united" to listOf("manchester united", "man utd"),
+            "inter milan" to listOf("inter", "internazionale", "fc internazionale"),
+            "ac milan" to listOf("milan", "ac milan"),
+            "al hilal" to listOf("al-hilal", "al hilal"),
+            "al nassr" to listOf("al-nassr", "al nassr"),
+            "al ittihad" to listOf("al-ittihad", "al ittihad"),
+            "al ahli" to listOf("al-ahli", "al ahli"),
+            "bayern munich" to listOf("bayern munchen", "fc bayern", "bayern munich")
+        )
+
+        fun teamMatchesStar(teamName: String, starredTeam: String): Boolean {
+            val a = teamName.trim().lowercase(Locale.US)
+            val b = starredTeam.trim().lowercase(Locale.US)
+            if (a.isBlank() || b.isBlank()) return false
+            if (a == b || a.contains(b) || b.contains(a)) return true
+            val aliases = TEAM_ALIAS_MAP[b] ?: emptyList()
+            if (aliases.any { alias -> a.contains(alias) }) return true
+            val normA = a.replace(Regex("\\b(fc|cf|sc|ac|as|afc|ssc|cd|ud|rcd|club)\\b"), "").replace(Regex("[^a-z0-9]"), "")
+            val normB = b.replace(Regex("\\b(fc|cf|sc|ac|as|afc|ssc|cd|ud|rcd|club)\\b"), "").replace(Regex("[^a-z0-9]"), "")
+            return normA.isNotBlank() && normB.isNotBlank() && (normA == normB || normA.contains(normB) || normB.contains(normA))
+        }
+
+        fun isMatchAllowedByStars(
+            match: FootballMatch,
+            starredComps: Set<CompetitionCategory>,
+            starredTeams: Set<String>
+        ): Boolean {
+            if (match.competitionCategory in starredComps) return true
+            if (starredTeams.isEmpty()) return false
+            return starredTeams.any { star ->
+                teamMatchesStar(match.homeTeam.name, star) || teamMatchesStar(match.awayTeam.name, star)
+            }
+        }
     }
 
     private val _isLoading = MutableStateFlow(false)
@@ -490,7 +527,7 @@ class FootballRepository(
                     )
                 }
 
-                val supplemented = if (primaryMatches.isEmpty() || isPastDate || isToday) {
+                val rawSupplemented = if (primaryMatches.isEmpty() || isPastDate || isToday) {
                     val fmMatches = runCatching {
                         fotMobProvider.fetchFootballMatchesForDate(dateKey)
                     }.getOrDefault(emptyList())
@@ -500,6 +537,7 @@ class FootballRepository(
                 } else {
                     deduplicateMatches(primaryMatches)
                 }
+                val supplemented = filterMatchesByUserStars(rawSupplemented)
 
                 if (supplemented.isNotEmpty() || (!isPastDate && firstError == null)) {
                     val savedAt = clockMs()
@@ -554,7 +592,7 @@ class FootballRepository(
                 if (supabaseClient.isConfigured()) {
                     val sbLive = supabaseClient.fetchLiveFixtures()
                     if (sbLive.isSuccess) {
-                        val dedupedSb = deduplicateMatches(sbLive.getOrNull().orEmpty())
+                        val dedupedSb = filterMatchesByUserStars(deduplicateMatches(sbLive.getOrNull().orEmpty()))
                         val metaCount = _freshnessInfo.value.matchesCount
                         if (dedupedSb.isNotEmpty() || metaCount > 0) {
                             val savedAt = clockMs()
@@ -601,7 +639,7 @@ class FootballRepository(
                     }.awaitAll().forEach { liveCollected.addAll(it) }
                 }
 
-                val deduped = deduplicateMatches(liveCollected)
+                val deduped = filterMatchesByUserStars(deduplicateMatches(liveCollected))
                 val savedAt = clockMs()
                 lastLiveRefreshMs = savedAt
                 fixtureDao.markStaleLiveAsFinished((savedAt / 1000L) - 3 * 3600L)
@@ -634,7 +672,7 @@ class FootballRepository(
                 if (supabaseClient.isConfigured()) {
                     val sbUpcoming = supabaseClient.fetchFixturesInRange(startKey, endKey)
                     if (sbUpcoming.isSuccess) {
-                        val mergedSb = deduplicateMatches(sbUpcoming.getOrNull().orEmpty())
+                        val mergedSb = filterMatchesByUserStars(deduplicateMatches(sbUpcoming.getOrNull().orEmpty()))
                         if (mergedSb.isNotEmpty()) {
                             val savedAt = clockMs()
                             lastUpcomingMonthRefreshMs = savedAt
@@ -676,7 +714,7 @@ class FootballRepository(
                     }.awaitAll().forEach { collected.addAll(it) }
                 }
 
-                val merged = deduplicateMatches(collected)
+                val merged = filterMatchesByUserStars(deduplicateMatches(collected))
                 if (merged.isNotEmpty()) {
                     val savedAt = clockMs()
                     lastUpcomingMonthRefreshMs = savedAt
@@ -1555,18 +1593,36 @@ class FootballRepository(
         return rawBundle?.copy(upcomingMatches = upcomingMatches)
     }
 
+    private suspend fun filterMatchesByUserStars(matches: List<FootballMatch>): List<FootballMatch> {
+        if (matches.isEmpty()) return emptyList()
+        val starredComps = runCatching { credentialVault.favoriteCompetitionsFlow.first() }
+            .getOrDefault(LiveCredentialVault.DEFAULT_STARRED_COMPETITIONS)
+        val starredTeams = runCatching { credentialVault.favoriteTeamsFlow.first() }
+            .getOrDefault(emptySet())
+        return matches.filter { isMatchAllowedByStars(it, starredComps, starredTeams) }
+    }
+
     private suspend fun resolvePrioritizedLeagueSlugs(): List<String> {
-        val favorites = runCatching { credentialVault.favoriteCompetitionsFlow.first() }.getOrDefault(emptySet())
+        val favorites = runCatching { credentialVault.favoriteCompetitionsFlow.first() }
+            .getOrDefault(LiveCredentialVault.DEFAULT_STARRED_COMPETITIONS)
+        val starredTeams = runCatching { credentialVault.favoriteTeamsFlow.first() }
+            .getOrDefault(emptySet())
+        val favSlugs = favorites.mapNotNull { it.defaultSlug }.distinct()
+        if (favSlugs.isEmpty() && starredTeams.isEmpty()) {
+            return emptyList()
+        }
+        val targetSlugs = if (favSlugs.isNotEmpty()) {
+            favSlugs
+        } else {
+            LivescoreFootballProvider.PRIORITIZED_LEAGUE_SLUGS.take(6)
+        }
         val catalog = getAvailableLeagues(forceRefresh = false)
         val activeSlugs = catalog.filter { it.active }.map { it.slug }.toSet()
-
-        val favSlugs = favorites.mapNotNull { it.defaultSlug }
-        val combined = (favSlugs + listOf("uefa.champions", "uefa.europa") + LivescoreFootballProvider.PRIORITIZED_LEAGUE_SLUGS).distinct()
         val resolved = if (activeSlugs.isNotEmpty()) {
-            val matching = combined.filter { it in activeSlugs }
-            if (matching.isNotEmpty()) matching else catalog.filter { it.active }.map { it.slug }
+            val matching = targetSlugs.filter { it in activeSlugs }
+            if (matching.isNotEmpty()) matching else targetSlugs
         } else {
-            combined
+            targetSlugs
         }
         return resolved.take(MAX_PRIORITIZED_LEAGUES_SYNC)
     }

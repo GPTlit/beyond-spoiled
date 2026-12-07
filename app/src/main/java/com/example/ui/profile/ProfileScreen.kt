@@ -17,6 +17,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -126,7 +128,7 @@ private enum class ProfileLibraryTab {
     TOURNAMENTS
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ProfileScreen(
     currentUser: FirebaseUser? = null,
@@ -146,6 +148,7 @@ fun ProfileScreen(
     appLanguage: AppLanguage = AppLanguage.EN,
     localMediaQueue: List<LocalMediaEntry> = emptyList(),
     favoriteCompetitions: Set<CompetitionCategory> = emptySet(),
+    favoriteTeams: Set<String> = emptySet(),
     onSaveCustomProfile: (
         displayName: String,
         handle: String,
@@ -163,6 +166,7 @@ fun ProfileScreen(
     onPlayLocalMedia: (LocalMediaEntry) -> Unit = {},
     onRemoveLocalMedia: (String) -> Unit = {},
     onToggleFavoriteCompetition: (CompetitionCategory) -> Unit = {},
+    onToggleFavoriteTeam: (String) -> Unit = {},
     onOpenTvRemote: (() -> Unit)? = null,
     onOpenPairPhoneQr: (() -> Unit)? = null,
     onOpenSignInQr: (() -> Unit)? = null,
@@ -265,10 +269,10 @@ fun ProfileScreen(
                 if (currentUser != null) {
                     val displayName = ownProfile?.displayName?.takeIf { it.isNotBlank() }
                         ?: currentUser.displayName
-                        ?: "Beyond Member"
+                        ?: strings.memberFallbackName
                     val handleLabel = ownProfile?.handle?.takeIf { it.isNotBlank() }?.let { "@$it" }
                         ?: currentUser.email
-                        ?: "Signed in with Google"
+                        ?: strings.signInWithGoogle
                     val avatarModel = ownProfile?.avatarUri?.takeIf { it.isNotBlank() }
                         ?: currentUser.photoUrl?.toString()
 
@@ -412,7 +416,7 @@ fun ProfileScreen(
                                 Icon(Icons.Default.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "Sign in with Phone QR",
+                                    text = strings.signInPhoneQrAction,
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 14.sp
                                 )
@@ -461,7 +465,7 @@ fun ProfileScreen(
                             }
                             if (isPrem) {
                                 Text(
-                                    text = "${businessState.entitlements.daysRemaining}d left",
+                                    text = String.format(Locale.getDefault(), strings.daysCountFormat, businessState.entitlements.daysRemaining),
                                     color = Color(0xFF4ADE80),
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold
@@ -473,15 +477,13 @@ fun ProfileScreen(
                             val roleLabel = if (businessState.adminAccess.isAdmin) {
                                 businessState.adminAccess.roleName
                             } else {
-                                "OWNER"
+                                strings.ownerRoleLabel
                             }
                             val adminSubtitle = when {
-                                businessState.adminAccess.isAdmin ->
-                                    "Manage users, Bankily proofs, plans, referrals, codes, add-ons, push campaigns & config"
+                                businessState.adminAccess.isAdmin -> strings.adminDashboardSub
                                 !businessState.lastError.isNullOrBlank() ->
-                                    "Backend sync issue: ${businessState.lastError} · Tap to view setup & retry"
-                                else ->
-                                    "Owner console · Tap to check Supabase connection & deploy status"
+                                    "${businessState.lastError}"
+                                else -> strings.adminDashboardSub
                             }
                             ProfileActionRow(
                                 icon = Icons.Default.Security,
@@ -498,7 +500,7 @@ fun ProfileScreen(
                                 icon = Icons.Rounded.WorkspacePremium,
                                 title = if (isPrem) strings.manageBillingTitle else strings.upgradeToPremiumTitle,
                                 subtitle = if (isPrem) {
-                                    "Plan: ${businessState.entitlements.activePlanKey ?: "Premium"} · ${strings.detectedRegionLabel}: ${businessState.effectiveCountryCode()}"
+                                    "${strings.localizedPlanTitle(businessState.entitlements.activePlanKey ?: "1_month", strings.beyondPremiumActive)} · ${strings.detectedRegionLabel}: ${businessState.effectiveCountryCode()}"
                                 } else {
                                     strings.upgradeToPremiumSub
                                 },
@@ -635,7 +637,7 @@ fun ProfileScreen(
                                 ) {
                                     CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                                     Spacer(modifier = Modifier.width(10.dp))
-                                    Text("Searching profiles…", color = colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                                    Text(strings.searchingUsersMsg, color = colorScheme.onSurfaceVariant, fontSize = 13.sp)
                                 }
                             }
                             is SocialUiState.Error -> {
@@ -650,7 +652,7 @@ fun ProfileScreen(
                                 val results = userSearchResults.data
                                 if (results.isEmpty()) {
                                     Text(
-                                        text = "No discoverable profiles matched \"${userSearchQuery.trim()}\".",
+                                        text = strings.noUsersFoundMsg,
                                         color = colorScheme.onSurfaceVariant,
                                         fontSize = 12.5.sp,
                                         modifier = Modifier.padding(vertical = 4.dp)
@@ -750,30 +752,158 @@ fun ProfileScreen(
                         val tournamentOptions = CompetitionCategory.entries.filter {
                             it != CompetitionCategory.ALL && it != CompetitionCategory.OTHER
                         }
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(tournamentOptions, key = { it.name }) { comp ->
-                                val starred = favoriteCompetitions.contains(comp)
-                                Row(
+                        var customTeamInput by rememberSaveable { mutableStateOf("") }
+                        val presetClubs = remember {
+                            listOf(
+                                "Real Madrid",
+                                "Barcelona",
+                                "Manchester City",
+                                "Arsenal",
+                                "Liverpool",
+                                "Manchester United",
+                                "Chelsea",
+                                "Al Hilal",
+                                "Al Nassr",
+                                "Al Ittihad",
+                                "Bayern Munich",
+                                "Inter Milan",
+                                "PSG",
+                                "Ajax"
+                            )
+                        }
+                        val allTeamChips = remember(favoriteTeams) {
+                            (favoriteTeams.toList() + presetClubs)
+                                .distinctBy { it.trim().lowercase(Locale.US) }
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(
+                                text = strings.starredLeaguesTitle,
+                                color = colorScheme.onSurfaceVariant,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                tournamentOptions.forEach { comp ->
+                                    val starred = favoriteCompetitions.contains(comp)
+                                    Row(
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(if (starred) colorScheme.primary else colorScheme.surfaceVariant)
+                                            .clickable { onToggleFavoriteCompetition(comp) }
+                                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                                            .testTag("star_league_${comp.name.lowercase(Locale.US)}"),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Star,
+                                            contentDescription = null,
+                                            tint = if (starred) Color(0xFFFFD60A) else colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = strings.localizedCompetition(comp.shortName),
+                                            color = if (starred) colorScheme.onPrimary else colorScheme.onSurface,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
+
+                            HorizontalDivider(color = colorScheme.outlineVariant)
+
+                            Text(
+                                text = strings.starredTeamsTitle,
+                                color = colorScheme.onSurfaceVariant,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = customTeamInput,
+                                    onValueChange = { customTeamInput = it },
+                                    placeholder = { Text(strings.addTeamStarHint, fontSize = 12.5.sp) },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(if (starred) colorScheme.primary else colorScheme.surfaceVariant)
-                                        .clickable { onToggleFavoriteCompetition(comp) }
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                        .weight(1f)
+                                        .testTag("star_team_input")
+                                )
+                                Button(
+                                    onClick = {
+                                        val clean = customTeamInput.trim()
+                                        if (clean.isNotBlank()) {
+                                            if (favoriteTeams.none { it.equals(clean, ignoreCase = true) }) {
+                                                onToggleFavoriteTeam(clean)
+                                            }
+                                            customTeamInput = ""
+                                        }
+                                    },
+                                    enabled = customTeamInput.isNotBlank(),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .height(50.dp)
+                                        .testTag("star_team_add_button")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Star,
-                                        contentDescription = null,
-                                        tint = if (starred) Color(0xFFFFD60A) else colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(15.dp)
+                                        contentDescription = strings.addTeamStarHint,
+                                        tint = Color(0xFFFFD60A),
+                                        modifier = Modifier.size(18.dp)
                                     )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = strings.localizedCompetition(comp.shortName),
-                                        color = if (starred) colorScheme.onPrimary else colorScheme.onSurface,
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
+                                }
+                            }
+
+                            if (favoriteTeams.isEmpty()) {
+                                Text(
+                                    text = strings.noStarredTeamsHint,
+                                    color = colorScheme.onSurfaceVariant,
+                                    fontSize = 12.sp
+                                )
+                            }
+
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                allTeamChips.forEach { team ->
+                                    val starred = favoriteTeams.any { it.equals(team, ignoreCase = true) }
+                                    Row(
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(if (starred) colorScheme.primary else colorScheme.surfaceVariant)
+                                            .clickable { onToggleFavoriteTeam(team) }
+                                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                                            .testTag("star_team_chip_${team.lowercase(Locale.US).replace(" ", "_")}"),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Star,
+                                            contentDescription = null,
+                                            tint = if (starred) Color(0xFFFFD60A) else colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = team,
+                                            color = if (starred) colorScheme.onPrimary else colorScheme.onSurface,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -811,7 +941,7 @@ fun ProfileScreen(
                             val reviewedDocs = ownLibrary.filter { it.rating != null || !it.comment.isNullOrBlank() }
                             if (reviewedDocs.isEmpty()) {
                                 Text(
-                                    text = "Rate and comment on any movie, series, or anime to showcase it here.",
+                                    text = String.format(Locale.getDefault(), strings.libraryEmptyFormat, strings.tabRatings),
                                     color = colorScheme.onSurfaceVariant,
                                     fontSize = 13.sp
                                 )
@@ -878,8 +1008,17 @@ fun ProfileScreen(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
+                                val emptyTabLabel = when (selectedLibraryTab) {
+                                    ProfileLibraryTab.FAVORITES -> strings.tabFavorites
+                                    ProfileLibraryTab.MOVIES -> strings.tabMovies
+                                    ProfileLibraryTab.SHOWS -> strings.tabShows
+                                    ProfileLibraryTab.ANIME -> strings.tabAnime
+                                    ProfileLibraryTab.ANTICIPATION -> strings.tabAnticipation
+                                    ProfileLibraryTab.RATINGS -> strings.tabRatings
+                                    ProfileLibraryTab.TOURNAMENTS -> strings.tabTournaments
+                                }
                                 Text(
-                                    text = "Nothing added in this list yet.",
+                                    text = String.format(Locale.getDefault(), strings.libraryEmptyFormat, emptyTabLabel),
                                     color = colorScheme.onSurfaceVariant,
                                     fontSize = 13.sp
                                 )
@@ -1095,7 +1234,7 @@ fun ProfileScreen(
                     ProfileActionRow(
                         icon = Icons.Default.Widgets,
                         title = strings.addBeyondHomeWidget,
-                        subtitle = "Pin live matches, continue watching & downloads to Home screen",
+                        subtitle = strings.homeWidgetSub,
                         onClick = {
                             val manager = AppWidgetManager.getInstance(context)
                             val provider = ComponentName(context, BeyondAppWidgetProvider::class.java)
@@ -1107,7 +1246,7 @@ fun ProfileScreen(
                             if (!pinned) {
                                 Toast.makeText(
                                     context,
-                                    "Long-press your Home screen and choose Widgets -> Beyond",
+                                    strings.widgetToastHomeFallback,
                                     Toast.LENGTH_LONG
                                 ).show()
                             }
@@ -1117,7 +1256,7 @@ fun ProfileScreen(
                     ProfileActionRow(
                         icon = Icons.Default.Widgets,
                         title = strings.addFeaturedMovieWidget,
-                        subtitle = "Rotating movie banner & Watch Now launcher on Home screen",
+                        subtitle = strings.featuredMovieWidgetSub,
                         onClick = {
                             val manager = AppWidgetManager.getInstance(context)
                             val provider = ComponentName(context, com.example.widget.BeyondMovieWidgetProvider::class.java)
@@ -1129,7 +1268,7 @@ fun ProfileScreen(
                             if (!pinned) {
                                 Toast.makeText(
                                     context,
-                                    "Long-press your Home screen and choose Widgets -> Beyond Featured Movie",
+                                    strings.widgetToastMovieFallback,
                                     Toast.LENGTH_LONG
                                 ).show()
                             }
@@ -1153,21 +1292,21 @@ fun ProfileScreen(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = "WhatsApp: +222 26749039",
+                            text = strings.contactWhatsApp,
                             color = colorScheme.onSurface,
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.Medium,
                             modifier = Modifier.testTag("contact_whatsapp")
                         )
                         Text(
-                            text = "Snapchat: myself15_10",
+                            text = strings.contactSnapchat,
                             color = colorScheme.onSurface,
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.Medium,
                             modifier = Modifier.testTag("contact_snapchat")
                         )
                         Text(
-                            text = "Instagram: ahmedsalem_cam10",
+                            text = strings.contactInstagram,
                             color = colorScheme.onSurface,
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.Medium,
@@ -1180,7 +1319,7 @@ fun ProfileScreen(
                     ProfileActionRow(
                         icon = Icons.Default.PrivacyTip,
                         title = strings.privacyPolicy,
-                        subtitle = "How Google Sign-In, profile discovery, and local preferences work",
+                        subtitle = strings.privacyPolicySub,
                         onClick = { showPrivacyDialog = true },
                         modifier = Modifier.testTag("profile_privacy_policy_button")
                     )
@@ -1188,7 +1327,7 @@ fun ProfileScreen(
                     ProfileActionRow(
                         icon = Icons.Default.Gavel,
                         title = strings.copyrightPolicy,
-                        subtitle = "Content sources, add-on neutrality, and DMCA contact notice",
+                        subtitle = strings.copyrightPolicySub,
                         onClick = { showCopyrightDialog = true },
                         modifier = Modifier.testTag("profile_copyright_policy_button")
                     )
@@ -1254,7 +1393,7 @@ fun ProfileScreen(
                     ) {
                         Text(publicUserState.message, color = colorScheme.onSurface)
                         Spacer(modifier = Modifier.height(12.dp))
-                        Button(onClick = onDismissPublicUser) { Text("Close") }
+                        Button(onClick = onDismissPublicUser) { Text(strings.closeAction) }
                     }
                 }
                 is SocialUiState.Success -> {
@@ -1277,16 +1416,13 @@ fun ProfileScreen(
             title = { Text(strings.privacyPolicy, fontWeight = FontWeight.Bold) },
             text = {
                 Text(
-                    "Beyond stores your theme and language choices locally on your device. " +
-                        "When you sign in with Google, your display name, @handle, bio, favorite titles, ratings, comments, " +
-                        "and starred tournaments are saved in Cloud Firestore only if you choose to make your profile discoverable. " +
-                        "You can turn off discoverability or sign out at any time.",
+                    strings.privacyPolicyDialogBody,
                     fontSize = 13.sp,
                     lineHeight = 19.sp
                 )
             },
             confirmButton = {
-                TextButton(onClick = { showPrivacyDialog = false }) { Text("Close") }
+                TextButton(onClick = { showPrivacyDialog = false }) { Text(strings.closeAction) }
             }
         )
     }
@@ -1297,15 +1433,13 @@ fun ProfileScreen(
             title = { Text(strings.copyrightPolicy, fontWeight = FontWeight.Bold) },
             text = {
                 Text(
-                    "Beyond does not host, upload, or distribute copyrighted movies, TV series, anime, or live broadcast streams. " +
-                        "Media metadata, streams, and playlists originate from user-enabled add-ons, public directories, and user-provided sources. " +
-                        "For copyright inquiries or notices, contact Spoiled Team via WhatsApp (+222 26749039), Snapchat (myself15_10), or Instagram (ahmedsalem_cam10).",
+                    strings.copyrightPolicyDialogBody,
                     fontSize = 13.sp,
                     lineHeight = 19.sp
                 )
             },
             confirmButton = {
-                TextButton(onClick = { showCopyrightDialog = false }) { Text("Close") }
+                TextButton(onClick = { showCopyrightDialog = false }) { Text(strings.closeAction) }
             }
         )
     }
@@ -1461,6 +1595,7 @@ private fun EditProfileDialog(
     onDismiss: () -> Unit,
     onSave: (String, String, String, String?, Boolean, List<String>) -> Unit
 ) {
+    val strings = LocalAppStrings.current
     var displayName by remember { mutableStateOf(initialDisplayName) }
     var handle by remember { mutableStateOf(initialHandle) }
     var bio by remember { mutableStateOf(initialBio) }
@@ -1477,7 +1612,7 @@ private fun EditProfileDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Customize Profile", fontWeight = FontWeight.Bold) },
+        title = { Text(strings.editProfileDialogTitle, fontWeight = FontWeight.Bold) },
         text = {
             Column(
                 modifier = Modifier
@@ -1497,27 +1632,27 @@ private fun EditProfileDialog(
                             )
                         }
                     ) {
-                        Text("Change Photo")
+                        Text(strings.changePhotoAction)
                     }
                 }
                 OutlinedTextField(
                     value = displayName,
                     onValueChange = { displayName = it },
-                    label = { Text("Display Name") },
+                    label = { Text(strings.displayNameLabel) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = handle,
                     onValueChange = { handle = it.replace(" ", "").lowercase(Locale.US) },
-                    label = { Text("@handle") },
+                    label = { Text(strings.handleLabel) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = bio,
                     onValueChange = { bio = it.take(180) },
-                    label = { Text("Bio") },
+                    label = { Text(strings.bioLabel) },
                     maxLines = 3,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -1526,7 +1661,7 @@ private fun EditProfileDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("Discoverable in User Search", fontSize = 13.sp, modifier = Modifier.weight(1f))
+                    Text(strings.discoverableInSearchLabel, fontSize = 13.sp, modifier = Modifier.weight(1f))
                     Switch(checked = discoverable, onCheckedChange = { discoverable = it })
                 }
             }
@@ -1546,11 +1681,11 @@ private fun EditProfileDialog(
             ) {
                 Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Save")
+                Text(strings.saveAction)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text(strings.cancelAction) }
         }
     )
 }

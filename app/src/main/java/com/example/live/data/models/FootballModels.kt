@@ -20,8 +20,10 @@ enum class CompetitionCategory(
     SERIE_A("Italian Serie A", "Serie A", 135, 5, "ita.1"),
     BUNDESLIGA("German Bundesliga", "Bundesliga", 78, 6, "ger.1"),
     LIGUE_1("French Ligue 1", "Ligue 1", 61, 7, "fra.1"),
-    EUROPA_LEAGUE("UEFA Europa League", "Europa", 3, 8, "uefa.europa"),
-    OTHER("Other Competitions", "Other", null, 9, null);
+    EREDIVISIE("Dutch Eredivisie", "Eredivisie", 88, 8, "ned.1"),
+    FA_CUP("English FA Cup", "FA Cup", 45, 9, "eng.fa"),
+    EUROPA_LEAGUE("UEFA Europa League", "Europa", 3, 10, "uefa.europa"),
+    OTHER("Other Competitions", "Other", null, 11, null);
 
     companion object {
         fun fromSlug(slug: String, leagueName: String = "", country: String = ""): CompetitionCategory {
@@ -36,10 +38,14 @@ enum class CompetitionCategory(
             return when {
                 leagueId == 307 || (lowerCountry.contains("saudi") && lowerName.contains("pro")) ||
                     lowerName.contains("saudi pro") || lowerName.contains("roshn saudi") -> SAUDI_PRO_LEAGUE
+                leagueId == 45 || (lowerCountry.contains("england") && lowerName.contains("fa cup")) ||
+                    lowerName == "fa cup" || lowerName.contains("emirates fa cup") -> FA_CUP
                 leagueId == 39 || (lowerCountry.contains("england") && lowerName.contains("premier league")) -> PREMIER_LEAGUE
                 leagueId == 140 || (lowerCountry.contains("spain") && (lowerName.contains("la liga") || lowerName.contains("laliga"))) -> LA_LIGA
                 leagueId == 2 || lowerName.contains("uefa champions league") ||
                     (lowerCountry.contains("world") && lowerName.contains("champions league")) -> CHAMPIONS_LEAGUE
+                leagueId == 88 || (lowerCountry.contains("netherlands") && lowerName.contains("eredivisie")) ||
+                    lowerName.contains("eredivisie") -> EREDIVISIE
                 leagueId == 78 || (lowerCountry.contains("germany") && lowerName.contains("bundesliga")) -> BUNDESLIGA
                 leagueId == 135 || (lowerCountry.contains("italy") && lowerName.contains("serie a")) -> SERIE_A
                 leagueId == 61 || (lowerCountry.contains("france") && lowerName.contains("ligue 1")) -> LIGUE_1

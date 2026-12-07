@@ -660,12 +660,15 @@ class IptvRepository(
         saveParsedChannelsPreservingUserState(providerEntity, priorityChannels, favoriteIds, historyMap)
         syncSourcesForChannels("Supabase Priority", priorityChannels)
 
-        // Persist server-processed Now/Next EPG metadata cleanly without XMLTV scraping on phone
+        // Persist server-processed Now/Next & upcoming EPG metadata without wiping cached XMLTV schedules
         val epgEntities = payload.channels.flatMap { item ->
-            listOfNotNull(item.nowNextEpg?.nowPlaying, item.nowNextEpg?.nextUp)
-        }
+            buildList {
+                item.nowNextEpg?.nowPlaying?.let(::add)
+                item.nowNextEpg?.nextUp?.let(::add)
+                addAll(item.nowNextEpg?.upcomingSchedule.orEmpty())
+            }
+        }.distinctBy { it.id }
         if (epgEntities.isNotEmpty()) {
-            epgDao.clearAll()
             epgDao.insertAll(epgEntities)
         }
         val serverEpg = buildMap {

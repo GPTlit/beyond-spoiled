@@ -134,6 +134,10 @@ class BeyondBusinessViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
+    fun onLocationPermissionUpdated(isSignedIn: Boolean) {
+        refreshNow(isSignedIn)
+    }
+
     fun clearStatusMessage() {
         _statusMessage.value = null
     }

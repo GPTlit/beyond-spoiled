@@ -1,10 +1,15 @@
 package com.example.live.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -50,24 +55,31 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -82,10 +94,13 @@ import com.example.live.ui.components.ChannelDetailsSheetDialog
 import com.example.live.ui.components.LiveChannelGridButton
 import com.example.live.ui.components.LiveEmptySetupCard
 import com.example.performance.LocalAdaptiveRuntimeConfig
+import com.example.prefs.AppLanguage
+import com.example.prefs.AppStrings
 import com.example.prefs.LocalAppStrings
 import com.example.ui.components.BeyondInfinityLoader
 import com.example.ui.components.BeyondWaveLoader
 import com.example.ui.tv.tvFocusable
+import kotlinx.coroutines.launch
 
 private val FILTER_SPORT_OPTIONS = listOf("Arabic Sports", "International Sports", "Football", "Sports")
 private val FILTER_DEFAULT_FEATURES = listOf(
@@ -102,6 +117,7 @@ fun LiveHubScreen(
 ) {
     val strings = LocalAppStrings.current
     val runtimeConfig = LocalAdaptiveRuntimeConfig.current
+    val coroutineScope = rememberCoroutineScope()
     val sidePadding = if (runtimeConfig.isAndroidTv) 28.dp else 16.dp
     val selectedTab by viewModel.selectedTab.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
@@ -165,39 +181,72 @@ fun LiveHubScreen(
 
     var hasAutoScrolledToToday by rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(selectedTab, continuousFixtures) {
-        if (selectedTab != LiveSectionTab.LIVE_MATCHES || hasAutoScrolledToToday || continuousFixtures.isEmpty()) {
+    val todayKey = viewModel.todayDateKey()
+    val todayAnchorIndex = remember(
+        continuousFixtures,
+        fixtureError,
+        isLoadingOlderFixtures,
+        hasMoreOlderFixtures,
+        todayKey
+    ) {
+        if (continuousFixtures.isEmpty()) -1 else {
+            val distinctCounts = linkedMapOf<String, MutableSet<String>>()
+            continuousFixtures.forEach { mwc ->
+                val key = mwc.match.dateKey.ifBlank { "Upcoming" }
+                distinctCounts.getOrPut(key) { mutableSetOf() }.add(mwc.match.id)
+            }
+            val targetDateKey = distinctCounts.keys.firstOrNull { it >= todayKey } ?: distinctCounts.keys.lastOrNull()
+            if (targetDateKey == null) -1 else {
+                // Inline items above date groups:
+                // 0: live_top_header, 1: live_two_step_switcher, 2: live_sticky_search
+                var offset = 3
+                if (!fixtureError.isNullOrBlank()) offset += 1
+                if (isLoadingOlderFixtures || hasMoreOlderFixtures) offset += 1
+                for ((k, ids) in distinctCounts) {
+                    if (k == targetDateKey) break
+                    offset += 1 + ids.size
+                }
+                offset
+            }
+        }
+    }
+
+    LaunchedEffect(continuousFixtures.isEmpty()) {
+        if (continuousFixtures.isEmpty()) {
+            hasAutoScrolledToToday = false
+        }
+    }
+
+    LaunchedEffect(selectedTab, continuousFixtures, todayAnchorIndex, isLoadingFixtures) {
+        if (selectedTab != LiveSectionTab.LIVE_MATCHES ||
+            hasAutoScrolledToToday ||
+            continuousFixtures.isEmpty() ||
+            todayAnchorIndex < 0
+        ) {
             return@LaunchedEffect
         }
-        val todayKey = viewModel.todayDateKey()
-        val distinctKeys = continuousFixtures.map { it.match.dateKey.ifBlank { "Upcoming" } }.distinct()
-        val targetDateKey = distinctKeys.firstOrNull { it >= todayKey } ?: distinctKeys.lastOrNull()
-        if (targetDateKey != null) {
-            val targetItemKey = "fixture_date_hdr_$targetDateKey"
-            val idx = listState.layoutInfo.totalItemsCount.takeIf { it > 0 }?.let {
-                // Header items occupy: 0 = live_top_header, 1 = live_two_step_switcher, 2 = stickyHeader, 3 = LoadEarlier?, then date groups
-                val keysBeforeTarget = distinctKeys.indexOf(targetDateKey)
-                val matchesBeforeTarget = continuousFixtures.count { (it.match.dateKey.ifBlank { "Upcoming" }) < targetDateKey }
-                val loadEarlierOffset = if (hasMoreOlderFixtures || isLoadingOlderFixtures) 1 else 0
-                val estimatedIdx = 3 + loadEarlierOffset + keysBeforeTarget + matchesBeforeTarget
-                estimatedIdx.coerceAtLeast(3)
-            }
-            hasAutoScrolledToToday = true
-            if (idx != null && distinctKeys.indexOf(targetDateKey) > 0) {
-                runCatching { listState.scrollToItem(index = idx) }
-            }
+        val hasTodayOrUpcoming = continuousFixtures.any { it.match.dateKey >= todayKey }
+        if (!hasTodayOrUpcoming && isLoadingFixtures) {
+            return@LaunchedEffect
         }
+        if (todayAnchorIndex > 3) {
+            runCatching { listState.scrollToItem(index = todayAnchorIndex) }
+        }
+        kotlinx.coroutines.yield()
+        hasAutoScrolledToToday = true
     }
 
     LaunchedEffect(
         listState,
         selectedTab,
+        hasAutoScrolledToToday,
         continuousFixtures.size,
         hasMoreOlderFixtures,
         isLoadingOlderFixtures,
         searchQuery
     ) {
         if (selectedTab != LiveSectionTab.LIVE_MATCHES ||
+            !hasAutoScrolledToToday ||
             searchQuery.isNotBlank() ||
             !hasMoreOlderFixtures ||
             isLoadingOlderFixtures
@@ -205,11 +254,52 @@ fun LiveHubScreen(
             return@LaunchedEffect
         }
         snapshotFlow {
-            val layout = listState.layoutInfo
-            layout.visibleItemsInfo.firstOrNull()?.index ?: Int.MAX_VALUE
-        }.collect { firstVisible ->
-            if (continuousFixtures.isNotEmpty() && firstVisible <= 3 && hasMoreOlderFixtures && !isLoadingOlderFixtures) {
+            val firstVisible = listState.layoutInfo.visibleItemsInfo.firstOrNull()?.index ?: Int.MAX_VALUE
+            firstVisible to listState.isScrollInProgress
+        }.collect { (firstVisible, scrolling) ->
+            if (hasAutoScrolledToToday &&
+                scrolling &&
+                continuousFixtures.isNotEmpty() &&
+                firstVisible <= 2 &&
+                hasMoreOlderFixtures &&
+                !isLoadingOlderFixtures
+            ) {
                 viewModel.loadOlderFixtures()
+            }
+        }
+    }
+
+    // Track scroll direction for compact top reveal bar (shows Top Header + Switcher when slightly scrolled up)
+    var revealFloatingHeader by remember { mutableStateOf(false) }
+    val nestedScrollConnection = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (available.y > 12f) {
+                    revealFloatingHeader = true
+                } else if (available.y < -12f) {
+                    revealFloatingHeader = false
+                }
+                return Offset.Zero
+            }
+        }
+    }
+    val isScrolledPastInlineHeader by remember {
+        derivedStateOf { listState.firstVisibleItemIndex >= 2 }
+    }
+    val showFloatingTopBar by remember {
+        derivedStateOf { revealFloatingHeader && isScrolledPastInlineHeader }
+    }
+
+    val todayJumpDirection by remember(selectedTab, todayAnchorIndex) {
+        derivedStateOf {
+            if (selectedTab != LiveSectionTab.LIVE_MATCHES || todayAnchorIndex < 0) null
+            else {
+                val firstVisible = listState.firstVisibleItemIndex
+                when {
+                    firstVisible < todayAnchorIndex - 1 -> 1 // Today is below (↓)
+                    firstVisible > todayAnchorIndex + 3 -> -1 // Today is above (↑)
+                    else -> null
+                }
             }
         }
     }
@@ -219,6 +309,7 @@ fun LiveHubScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
+            .nestedScroll(nestedScrollConnection)
             .testTag("live_hub_screen")
     ) {
         LazyColumn(
@@ -232,123 +323,39 @@ fun LiveHubScreen(
                         "live_channels_grid"
                     }
                 ),
-            contentPadding = PaddingValues(bottom = 28.dp),
+            contentPadding = PaddingValues(bottom = 84.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Scrollable Top Header: scrolls up when swiping down
+            // Scrollable Top Header: scrolls naturally when swiping down
             item(key = "live_top_header") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = sidePadding, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Beyond",
-                        color = MaterialTheme.colorScheme.onBackground,
-                        fontSize = 23.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.5).sp
-                    )
-
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (isProviderBusy || isLoadingFixtures) {
-                            CircularProgressIndicator(
-                                color = MaterialTheme.colorScheme.primary,
-                                strokeWidth = 2.dp,
-                                modifier = Modifier
-                                    .padding(end = 8.dp)
-                                    .size(20.dp)
-                            )
-                        } else {
-                            IconButton(
-                                onClick = { viewModel.refreshAll() },
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                                    .tvFocusable(shape = CircleShape)
-                                    .testTag("live_refresh_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Refresh,
-                                    contentDescription = "Refresh Live Feeds",
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-                    }
-                }
+                LiveTopHeaderBar(
+                    isBusy = isProviderBusy || isLoadingFixtures,
+                    sidePadding = sidePadding,
+                    onRefresh = { viewModel.refreshAll() },
+                    refreshTag = "live_refresh_button"
+                )
             }
 
             // Clean 2-Step Monochrome Switcher: [ Fixtures ] | [ Live Channels ]
             item(key = "live_two_step_switcher") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = sidePadding)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .padding(4.dp)
-                        .testTag("live_two_step_switcher"),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    LiveSectionTab.entries.forEach { tab ->
-                        val isSelected = tab == selectedTab
-                        val bgColor by animateColorAsState(
-                            targetValue = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                            animationSpec = if (runtimeConfig.enableRichMotion) {
-                                spring(stiffness = Spring.StiffnessMediumLow)
-                            } else {
-                                snap()
-                            },
-                            label = "liveStepBg_${tab.name}"
-                        )
-                        val popScale by animateFloatAsState(
-                            targetValue = if (isSelected && runtimeConfig.enableRichMotion) 1.02f else 1f,
-                            animationSpec = if (runtimeConfig.enableRichMotion) spring() else snap(),
-                            label = "liveStepScale_${tab.name}"
-                        )
-                        val tabTitle = when (tab) {
-                            LiveSectionTab.LIVE_MATCHES -> strings.liveMatchesTab
-                            LiveSectionTab.ALL_CHANNELS -> strings.liveChannelsTab
-                        }
-                        val labelText = if (tab == LiveSectionTab.ALL_CHANNELS && totalChannelCount > 0) {
-                            "$tabTitle ($totalChannelCount)"
-                        } else {
-                            tabTitle
-                        }
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(40.dp)
-                                .graphicsLayer {
-                                    scaleX = popScale
-                                    scaleY = popScale
-                                }
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(bgColor)
-                                .tvFocusable(shape = RoundedCornerShape(10.dp))
-                                .clickable { viewModel.selectTab(tab) }
-                                .testTag("live_tab_${tab.name.lowercase()}"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = labelText,
-                                color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                                fontSize = 13.5.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                                textAlign = TextAlign.Center,
-                                maxLines = 1
-                            )
+                LiveTwoStepSwitcherRow(
+                    selectedTab = selectedTab,
+                    totalChannelCount = totalChannelCount,
+                    sidePadding = sidePadding,
+                    enableRichMotion = runtimeConfig.enableRichMotion,
+                    strings = strings,
+                    containerTag = "live_two_step_switcher",
+                    tabTagPrefix = "live_tab_",
+                    onSelectTab = { tab ->
+                        viewModel.selectTab(tab)
+                        if (tab == LiveSectionTab.ALL_CHANNELS) {
+                            coroutineScope.launch { listState.scrollToItem(0) }
                         }
                     }
-                }
+                )
             }
 
-            // Sticky Thin Search Bar + Right-Side YouTube-style Filter Button
+            // Sticky Thin Search Bar + Right-Side Filter Button
             stickyHeader(key = "live_sticky_search") {
                 Box(
                     modifier = Modifier
@@ -415,7 +422,7 @@ fun LiveHubScreen(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Close,
-                                        contentDescription = "Clear Search",
+                                        contentDescription = strings.clearSearchAction,
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(16.dp)
                                     )
@@ -502,7 +509,7 @@ fun LiveHubScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Matching Live Channels (${displayedChannels.size})",
+                                text = "${strings.matchingLiveChannelsHeader} (${displayedChannels.size})",
                                 color = MaterialTheme.colorScheme.onBackground,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold
@@ -559,35 +566,31 @@ fun LiveHubScreen(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     BeyondInfinityLoader(
-                                        subtitle = if (searchQuery.isNotBlank()) {
-                                            "Searching live channels…"
-                                        } else {
-                                            "Loading Live TV channels…"
-                                        }
+                                        subtitle = strings.syncingLiveChannelsTitle
                                     )
                                 }
                             }
                             searchQuery.isNotBlank() && totalChannelCount > 0 -> {
                                 LiveEmptySetupCard(
-                                    title = "No Matching Channels",
-                                    message = "No live channels matched \"${searchQuery.trim()}\" in $selectedChannelCategory ($selectedCountryRegion).",
-                                    actionLabel = "Clear Search",
+                                    title = strings.noMatchingChannelsMsg,
+                                    message = "\"${searchQuery.trim()}\"",
+                                    actionLabel = strings.clearSearchAction,
                                     onActionClick = { viewModel.updateSearchQuery("") }
                                 )
                             }
                             activeFilterCount > 0 && totalChannelCount > 0 -> {
                                 LiveEmptySetupCard(
-                                    title = "No Matching Channels",
-                                    message = "Try adjusting or resetting your channel filters ($selectedChannelCategory · $selectedCountryRegion · $selectedLanguageFilter).",
+                                    title = strings.noMatchingChannelsMsg,
+                                    message = "$selectedChannelCategory · $selectedCountryRegion · $selectedLanguageFilter",
                                     actionLabel = strings.filterReset,
                                     onActionClick = { viewModel.resetChannelFilters() }
                                 )
                             }
                             else -> {
                                 LiveEmptySetupCard(
-                                    title = "Syncing Live TV Channels",
-                                    message = "Tap Refresh to sync priority Arabic & international Live TV streams.",
-                                    actionLabel = "Refresh Channels",
+                                    title = strings.syncingLiveChannelsTitle,
+                                    message = strings.connectionBeyondError,
+                                    actionLabel = strings.retryLabel,
                                     onActionClick = { viewModel.refreshAll() }
                                 )
                             }
@@ -596,11 +599,7 @@ fun LiveHubScreen(
                 } else {
                     if (totalChannelCount > displayedChannels.size || searchQuery.isNotBlank()) {
                         item(key = "live_channels_scope_hint") {
-                            val hintText = if (searchQuery.isBlank()) {
-                                "Showing ${displayedChannels.size} of $totalChannelCount channels · Search finds all $totalChannelCount"
-                            } else {
-                                "Showing ${displayedChannels.size} matches across $totalChannelCount channels"
-                            }
+                            val hintText = "${displayedChannels.size} / $totalChannelCount"
                             Text(
                                 text = hintText,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -669,7 +668,7 @@ fun LiveHubScreen(
                                     )
                                 } else {
                                     Text(
-                                        text = "Load More Channels",
+                                        text = strings.loadMoreChannelsAction,
                                         color = MaterialTheme.colorScheme.onSurface,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.SemiBold
@@ -679,6 +678,84 @@ fun LiveHubScreen(
                         }
                     }
                 }
+            }
+        }
+
+        // Scroll-up reveal Header + Switcher when deeply scrolled
+        AnimatedVisibility(
+            visible = showFloatingTopBar,
+            enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) + slideInVertically { -it },
+            exit = fadeOut(spring(stiffness = Spring.StiffnessMediumLow)) + slideOutVertically { -it },
+            modifier = Modifier.align(Alignment.TopCenter)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.background.copy(alpha = 0.96f))
+                    .padding(bottom = 8.dp)
+                    .testTag("live_floating_reveal_header")
+            ) {
+                LiveTopHeaderBar(
+                    isBusy = isProviderBusy || isLoadingFixtures,
+                    sidePadding = sidePadding,
+                    onRefresh = { viewModel.refreshAll() },
+                    refreshTag = "live_floating_refresh_button"
+                )
+                LiveTwoStepSwitcherRow(
+                    selectedTab = selectedTab,
+                    totalChannelCount = totalChannelCount,
+                    sidePadding = sidePadding,
+                    enableRichMotion = runtimeConfig.enableRichMotion,
+                    strings = strings,
+                    containerTag = "live_floating_two_step_switcher",
+                    tabTagPrefix = "live_floating_tab_",
+                    onSelectTab = { tab ->
+                        viewModel.selectTab(tab)
+                        revealFloatingHeader = false
+                        if (tab == LiveSectionTab.ALL_CHANNELS) {
+                            coroutineScope.launch { listState.scrollToItem(0) }
+                        }
+                    }
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
+        }
+
+        // Floating "Today ↓" / "Today ↑" pill whenever user scrolls away from Today's anchor
+        val jumpDir = todayJumpDirection
+        AnimatedVisibility(
+            visible = jumpDir != null && todayAnchorIndex >= 0,
+            enter = fadeIn() + slideInVertically { it },
+            exit = fadeOut() + slideOutVertically { it },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 18.dp)
+        ) {
+            val pillLabel = if (jumpDir == -1) strings.todayJumpUpLabel else strings.todayJumpDownLabel
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                shadowElevation = 6.dp,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(24.dp))
+                    .clickable {
+                        if (todayAnchorIndex >= 0) {
+                            coroutineScope.launch {
+                                listState.animateScrollToItem(todayAnchorIndex)
+                            }
+                        }
+                    }
+                    .testTag("live_today_jump_pill")
+            ) {
+                Text(
+                    text = pillLabel,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 11.dp)
+                )
             }
         }
 
@@ -739,7 +816,7 @@ fun LiveHubScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Close,
-                                contentDescription = "Close",
+                                contentDescription = strings.closeAction,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -755,7 +832,6 @@ fun LiveHubScreen(
                             .testTag("live_filter_scroll"),
                         verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        // Live Status Toggle (replaces visible LIVE badge/button on main screen)
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
                                 text = strings.filterLiveNow,
@@ -765,9 +841,9 @@ fun LiveHubScreen(
                                 letterSpacing = 0.5.sp
                             )
                             val liveLabel = if (liveMatches.isNotEmpty()) {
-                                "Live Now (${liveMatches.size})"
+                                "${strings.liveNowFilterOption} (${liveMatches.size})"
                             } else {
-                                "Live Now"
+                                strings.liveNowFilterOption
                             }
                             FilterChip(
                                 selected = draftLiveOnly,
@@ -799,45 +875,45 @@ fun LiveHubScreen(
                             )
                         }
 
-                        // Sports Section
                         FilterGroupSection(
                             title = strings.filterSports,
                             options = FILTER_SPORT_OPTIONS,
                             selectedOption = draftCategory,
                             tagPrefix = "filter_sport_",
+                            labelForOption = { localizeLiveFilterLabel(it, strings) },
                             onSelect = { option ->
                                 draftCategory = if (draftCategory.equals(option, ignoreCase = true)) "All" else option
                             }
                         )
 
-                        // Categories & Channel Features Section (Working, Movies, Kids, Favorites, Recent, etc.)
                         FilterGroupSection(
                             title = strings.filterCategories,
                             options = featureCategoryOptions,
                             selectedOption = draftCategory,
                             tagPrefix = "filter_category_",
+                            labelForOption = { localizeLiveFilterLabel(it, strings) },
                             onSelect = { option ->
                                 draftCategory = if (draftCategory.equals(option, ignoreCase = true)) "All" else option
                             }
                         )
 
-                        // Region Section (All Regions)
                         FilterGroupSection(
                             title = strings.filterRegion,
                             options = regionOptions,
                             selectedOption = draftRegion,
                             tagPrefix = "filter_region_",
+                            labelForOption = { localizeLiveFilterLabel(it, strings) },
                             onSelect = { option ->
                                 draftRegion = if (draftRegion.equals(option, ignoreCase = true)) "All Regions" else option
                             }
                         )
 
-                        // Languages Section (All Languages)
                         FilterGroupSection(
                             title = strings.filterLanguages,
                             options = languageOptions,
                             selectedOption = draftLanguage,
                             tagPrefix = "filter_language_",
+                            labelForOption = { localizeLiveFilterLabel(it, strings) },
                             onSelect = { option ->
                                 draftLanguage = if (draftLanguage.equals(option, ignoreCase = true)) "All Languages" else option
                             }
@@ -921,6 +997,164 @@ fun LiveHubScreen(
     }
 }
 
+@Composable
+private fun LiveTopHeaderBar(
+    isBusy: Boolean,
+    sidePadding: androidx.compose.ui.unit.Dp,
+    onRefresh: () -> Unit,
+    refreshTag: String
+) {
+    val strings = LocalAppStrings.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = sidePadding, vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "Beyond",
+            color = MaterialTheme.colorScheme.onBackground,
+            fontSize = 23.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = (-0.5).sp
+        )
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (isBusy) {
+                CircularProgressIndicator(
+                    color = MaterialTheme.colorScheme.primary,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier
+                        .padding(end = 8.dp)
+                        .size(20.dp)
+                )
+            } else {
+                IconButton(
+                    onClick = onRefresh,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .tvFocusable(shape = CircleShape)
+                        .testTag(refreshTag)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = strings.adminRefreshAction,
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LiveTwoStepSwitcherRow(
+    selectedTab: LiveSectionTab,
+    totalChannelCount: Int,
+    sidePadding: androidx.compose.ui.unit.Dp,
+    enableRichMotion: Boolean,
+    strings: AppStrings,
+    containerTag: String,
+    tabTagPrefix: String,
+    onSelectTab: (LiveSectionTab) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = sidePadding)
+            .clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .padding(4.dp)
+            .testTag(containerTag),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        LiveSectionTab.entries.forEach { tab ->
+            val isSelected = tab == selectedTab
+            val bgColor by animateColorAsState(
+                targetValue = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                animationSpec = if (enableRichMotion) {
+                    spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
+                } else {
+                    snap()
+                },
+                label = "liveStepBg_${containerTag}_${tab.name}"
+            )
+            val popScale by animateFloatAsState(
+                targetValue = if (isSelected && enableRichMotion) 1.02f else 1f,
+                animationSpec = if (enableRichMotion) spring(dampingRatio = Spring.DampingRatioNoBouncy) else snap(),
+                label = "liveStepScale_${containerTag}_${tab.name}"
+            )
+            val tabTitle = when (tab) {
+                LiveSectionTab.LIVE_MATCHES -> strings.liveMatchesTab
+                LiveSectionTab.ALL_CHANNELS -> strings.liveChannelsTab
+            }
+            val labelText = if (tab == LiveSectionTab.ALL_CHANNELS && totalChannelCount > 0) {
+                "$tabTitle ($totalChannelCount)"
+            } else {
+                tabTitle
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(40.dp)
+                    .graphicsLayer {
+                        scaleX = popScale
+                        scaleY = popScale
+                    }
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(bgColor)
+                    .tvFocusable(shape = RoundedCornerShape(10.dp))
+                    .clickable { onSelectTab(tab) }
+                    .testTag("$tabTagPrefix${tab.name.lowercase()}"),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = labelText,
+                    color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                    fontSize = 13.5.sp,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+private fun localizeLiveFilterLabel(option: String, strings: AppStrings): String {
+    if (strings.language == AppLanguage.EN) return option
+    val ar = strings.language == AppLanguage.AR
+    return when (option.lowercase()) {
+        "arabic sports" -> if (ar) "رياضة عربية" else "Sports arabes"
+        "international sports" -> if (ar) "رياضة عالمية" else "Sports internationaux"
+        "football" -> if (ar) "كرة القدم" else "Football"
+        "sports" -> if (ar) "رياضة" else "Sports"
+        "working" -> if (ar) "قنوات شغالة" else "Fonctionnelles"
+        "movies" -> if (ar) "أفلام" else "Films"
+        "entertainment" -> if (ar) "ترفيه" else "Divertissement"
+        "kids" -> if (ar) "أطفال" else "Enfants"
+        "news" -> if (ar) "أخبار" else "Actualités"
+        "documentary" -> if (ar) "وثائقي" else "Documentaires"
+        "favorites" -> if (ar) "المفضلة" else "Favoris"
+        "recent" -> if (ar) "المشاهدة مؤخراً" else "Récents"
+        "unavailable" -> if (ar) "غير متاحة" else "Indisponibles"
+        "arabic" -> if (ar) "العربية" else "Arabe"
+        "english" -> if (ar) "الإنجليزية" else "Anglais"
+        "french" -> if (ar) "الفرنسية" else "Français"
+        "spanish" -> if (ar) "الإسبانية" else "Espagnol"
+        "middle east", "mena" -> if (ar) "الشرق الأوسط" else "Moyen-Orient"
+        "north africa" -> if (ar) "شمال أفريقيا" else "Afrique du Nord"
+        "europe" -> if (ar) "أوروبا" else "Europe"
+        "north america" -> if (ar) "أمريكا الشمالية" else "Amérique du Nord"
+        "africa" -> if (ar) "أفريقيا" else "Afrique"
+        else -> option
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FilterGroupSection(
@@ -928,6 +1162,7 @@ private fun FilterGroupSection(
     options: List<String>,
     selectedOption: String,
     tagPrefix: String,
+    labelForOption: (String) -> String = { it },
     onSelect: (String) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -949,7 +1184,7 @@ private fun FilterGroupSection(
                     onClick = { onSelect(option) },
                     label = {
                         Text(
-                            text = option,
+                            text = labelForOption(option),
                             fontSize = 12.5.sp,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                         )

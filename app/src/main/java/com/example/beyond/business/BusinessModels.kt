@@ -562,9 +562,10 @@ data class BeyondBootstrapState(
         val normalized = mediaType.trim().uppercase(Locale.US)
         val featureKey = if (normalized == "ANIME") "anime_playback" else "movies_series_playback"
         if (!isFeatureGloballyEnabled(featureKey)) return false
+        val freeCfg = globalConfig.freeContentConfig
+        if (!freeCfg.strictPaywallEnabled) return true
         if (entitlements.effectiveIsPremium(nowMs)) return true
         if (entitlements.features[featureKey] == true) return true
-        val freeCfg = globalConfig.freeContentConfig
         if (isTokenMatched(freeCfg.freeMovies, listOf(mediaId, imdbId, title))) return true
         val sectionKey = when (normalized) {
             "ANIME" -> "anime"
@@ -578,8 +579,7 @@ data class BeyondBootstrapState(
         ) {
             return true
         }
-        val rule = featurePermissions.firstOrNull { it.featureKey == featureKey }
-        return !freeCfg.strictPaywallEnabled && (rule == null || rule.accessTier.equals("FREE", ignoreCase = true))
+        return false
     }
 
     fun isLiveChannelPlayable(
@@ -588,23 +588,23 @@ data class BeyondBootstrapState(
         nowMs: Long = System.currentTimeMillis()
     ): Boolean {
         if (!isFeatureGloballyEnabled("live_tv_playback")) return false
+        val freeCfg = globalConfig.freeContentConfig
+        if (!freeCfg.strictPaywallEnabled) return true
         if (entitlements.effectiveIsPremium(nowMs)) return true
         if (entitlements.features["live_tv_playback"] == true) return true
-        val freeCfg = globalConfig.freeContentConfig
         if (isTokenMatched(freeCfg.freeChannels, listOf(channelId, channelName))) return true
         if (freeCfg.freeSections.any { it.equals("live_tv", ignoreCase = true) }) return true
-        val rule = featurePermissions.firstOrNull { it.featureKey == "live_tv_playback" }
-        return !freeCfg.strictPaywallEnabled && (rule == null || rule.accessTier.equals("FREE", ignoreCase = true))
+        return false
     }
 
     fun isDownloadsAllowed(nowMs: Long = System.currentTimeMillis()): Boolean {
         if (!isFeatureGloballyEnabled("offline_downloads")) return false
+        val freeCfg = globalConfig.freeContentConfig
+        if (!freeCfg.strictPaywallEnabled) return true
         if (entitlements.effectiveIsPremium(nowMs)) return true
         if (entitlements.features["offline_downloads"] == true) return true
-        val freeCfg = globalConfig.freeContentConfig
         if (freeCfg.freeSections.any { it.equals("downloads", ignoreCase = true) }) return true
-        val rule = featurePermissions.firstOrNull { it.featureKey == "offline_downloads" }
-        return !freeCfg.strictPaywallEnabled && rule?.accessTier.equals("FREE", ignoreCase = true)
+        return false
     }
 
     fun resolvePrice(plan: SubscriptionPlan, countryCode: String): ResolvedPlanPrice {

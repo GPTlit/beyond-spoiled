@@ -37,11 +37,13 @@ import androidx.compose.ui.unit.sp
 import com.example.beyond.business.BeyondBusinessViewModel
 import com.example.beyond.business.LocalBankMethodConfig
 import com.example.beyond.ui.StatusPill
+import com.example.prefs.LocalAppStrings
 import java.util.Locale
 
 @Composable
 fun AdminGlobalConfigSection(businessViewModel: BeyondBusinessViewModel) {
     val cs = MaterialTheme.colorScheme
+    val strings = LocalAppStrings.current
     val state by businessViewModel.state.collectAsState()
     var cfg by remember(state.globalConfig) {
         val baseMethods = state.globalConfig.paymentMethods.ifEmpty {
@@ -72,45 +74,51 @@ fun AdminGlobalConfigSection(businessViewModel: BeyondBusinessViewModel) {
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("GLOBAL APP CONTROLS", color = cs.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                ConfigToggle("Maintenance Mode (Locks non-admin users)", cfg.maintenanceMode) { cfg = cfg.copy(maintenanceMode = it) }
-                OutlinedTextField(value = cfg.maintenanceMessage, onValueChange = { cfg = cfg.copy(maintenanceMessage = it) }, label = { Text("Maintenance Message") }, modifier = Modifier.fillMaxWidth())
+                Text(strings.adminTabConfig, color = cs.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                ConfigToggle(strings.adminMaintenanceModeLabel, cfg.maintenanceMode) { cfg = cfg.copy(maintenanceMode = it) }
+                OutlinedTextField(value = cfg.maintenanceMessage, onValueChange = { cfg = cfg.copy(maintenanceMessage = it) }, label = { Text(strings.maintenanceTitle) }, modifier = Modifier.fillMaxWidth())
 
                 HorizontalDivider(color = cs.outlineVariant)
-                ConfigToggle("Mauritanian Bank Payments Enabled", cfg.bankilyEnabled) { cfg = cfg.copy(bankilyEnabled = it) }
-                OutlinedTextField(value = cfg.bankilyPhone, onValueChange = { cfg = cfg.copy(bankilyPhone = it) }, label = { Text("Default Payment Number") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = cfg.bankilyAccountName, onValueChange = { cfg = cfg.copy(bankilyAccountName = it) }, label = { Text("Default Account Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = cfg.bankilyInstructions, onValueChange = { cfg = cfg.copy(bankilyInstructions = it) }, label = { Text("Default Instructions") }, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = cfg.whatsappNumber, onValueChange = { cfg = cfg.copy(whatsappNumber = it) }, label = { Text("Support / Review WhatsApp Number") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                ConfigToggle("WhatsApp Business API Auto-Forward", cfg.whatsappBusinessEnabled) { cfg = cfg.copy(whatsappBusinessEnabled = it) }
+                ConfigToggle(strings.payViaMauritanianBankTitle, cfg.bankilyEnabled) { cfg = cfg.copy(bankilyEnabled = it) }
+                OutlinedTextField(value = cfg.bankilyPhone, onValueChange = { cfg = cfg.copy(bankilyPhone = it) }, label = { Text(strings.adminPaymentReceiverLabel) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = cfg.bankilyInstructions, onValueChange = { cfg = cfg.copy(bankilyInstructions = it) }, label = { Text(strings.paymentInstructionsPrefix) }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = cfg.whatsappNumber, onValueChange = { cfg = cfg.copy(whatsappNumber = it) }, label = { Text("WhatsApp") }, singleLine = true, modifier = Modifier.fillMaxWidth())
 
                 HorizontalDivider(color = cs.outlineVariant)
-                ConfigToggle("Card Payments Enabled", cfg.cardPaymentsEnabled) { cfg = cfg.copy(cardPaymentsEnabled = it) }
+                ConfigToggle(strings.payViaInternationalCardTitle, cfg.cardPaymentsEnabled) { cfg = cfg.copy(cardPaymentsEnabled = it) }
                 OutlinedTextField(
                     value = cfg.cardPaymentLink,
                     onValueChange = { cfg = cfg.copy(cardPaymentLink = it) },
-                    label = { Text("Direct Card Payment Link (https://...)") },
+                    label = { Text("HTTPS URL") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                ConfigToggle("Referrals Program Enabled", cfg.referralsEnabled) { cfg = cfg.copy(referralsEnabled = it) }
+                ConfigToggle(strings.adminTabReferrals, cfg.referralsEnabled) { cfg = cfg.copy(referralsEnabled = it) }
 
                 HorizontalDivider(color = cs.outlineVariant)
-                ConfigToggle("Promo Banner Enabled", cfg.promoBannerEnabled) { cfg = cfg.copy(promoBannerEnabled = it) }
-                OutlinedTextField(value = cfg.promoBannerTitle, onValueChange = { cfg = cfg.copy(promoBannerTitle = it) }, label = { Text("Promo Banner Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = cfg.promoBannerSubtitle, onValueChange = { cfg = cfg.copy(promoBannerSubtitle = it) }, label = { Text("Promo Banner Subtitle") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                ConfigToggle(strings.subscribeUpgradeAction, cfg.promoBannerEnabled) { cfg = cfg.copy(promoBannerEnabled = it) }
+                OutlinedTextField(value = cfg.promoBannerTitle, onValueChange = { cfg = cfg.copy(promoBannerTitle = it) }, label = { Text(strings.adminBroadcastTitle) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = cfg.promoBannerSubtitle, onValueChange = { cfg = cfg.copy(promoBannerSubtitle = it) }, label = { Text(strings.adminBroadcastBody) }, singleLine = true, modifier = Modifier.fillMaxWidth())
 
                 HorizontalDivider(color = cs.outlineVariant)
-                Text("SECTION VISIBILITY", color = cs.onSurfaceVariant, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                 listOf("live_tv", "football", "movies", "anime", "manga", "downloads", "smart_remote").forEach { secKey ->
                     val on = cfg.sectionsConfig[secKey] != false
-                    ConfigToggle(secKey.replace("_", " ").uppercase(Locale.US), on) { next ->
+                    val secTitle = when (secKey) {
+                        "live_tv" -> strings.navLive
+                        "football" -> strings.sportFootballLabel
+                        "movies" -> strings.navMovies
+                        "anime" -> strings.navAnime
+                        "manga" -> strings.mangaTab
+                        "downloads" -> strings.navDownloads
+                        else -> strings.tvRemoteTitle
+                    }
+                    ConfigToggle(secTitle, on) { next ->
                         cfg = cfg.copy(sectionsConfig = cfg.sectionsConfig + (secKey to next))
                     }
                 }
 
                 Button(onClick = { businessViewModel.adminSaveGlobalConfig(cfg) }, modifier = Modifier.fillMaxWidth()) {
-                    Text("Save Global Controls", fontWeight = FontWeight.Bold)
+                    Text(strings.adminSaveConfigAction, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -124,10 +132,9 @@ fun AdminGlobalConfigSection(businessViewModel: BeyondBusinessViewModel) {
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("PUBLISH IN-APP ANNOUNCEMENT", color = cs.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                OutlinedTextField(value = annTitle, onValueChange = { annTitle = it }, label = { Text("Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = annBody, onValueChange = { annBody = it }, label = { Text("Body") }, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = annCta, onValueChange = { annCta = it }, label = { Text("CTA Label (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Text(strings.adminBroadcastTitle, color = cs.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                OutlinedTextField(value = annTitle, onValueChange = { annTitle = it }, label = { Text(strings.adminBroadcastTitle) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = annBody, onValueChange = { annBody = it }, label = { Text(strings.adminBroadcastBody) }, modifier = Modifier.fillMaxWidth())
                 Button(
                     enabled = annTitle.isNotBlank() && annBody.isNotBlank(),
                     onClick = {
@@ -137,7 +144,7 @@ fun AdminGlobalConfigSection(businessViewModel: BeyondBusinessViewModel) {
                         annCta = ""
                     },
                     modifier = Modifier.fillMaxWidth()
-                ) { Text("Publish Announcement") }
+                ) { Text(strings.adminSendNotificationAction) }
             }
         }
     }
@@ -154,6 +161,7 @@ internal fun ConfigToggle(label: String, checked: Boolean, onChange: (Boolean) -
 @Composable
 fun AdminAppVersionsSection(businessViewModel: BeyondBusinessViewModel) {
     val cs = MaterialTheme.colorScheme
+    val strings = LocalAppStrings.current
     val state by businessViewModel.state.collectAsState()
     val policy = state.versionPolicy
 
@@ -180,19 +188,19 @@ fun AdminAppVersionsSection(businessViewModel: BeyondBusinessViewModel) {
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("APP VERSION & UPDATE POLICY", color = cs.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Text(strings.adminTabVersions, color = cs.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = minCode, onValueChange = { minCode = it.filter { c -> c.isDigit() } }, label = { Text("Min Version Code") }, modifier = Modifier.weight(1f), singleLine = true)
-                    OutlinedTextField(value = minName, onValueChange = { minName = it }, label = { Text("Min Name") }, modifier = Modifier.weight(1f), singleLine = true)
+                    OutlinedTextField(value = minCode, onValueChange = { minCode = it.filter { c -> c.isDigit() } }, label = { Text("Min Code") }, modifier = Modifier.weight(1f), singleLine = true)
+                    OutlinedTextField(value = minName, onValueChange = { minName = it }, label = { Text("Min Version") }, modifier = Modifier.weight(1f), singleLine = true)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = latestCode, onValueChange = { latestCode = it.filter { c -> c.isDigit() } }, label = { Text("Latest Code") }, modifier = Modifier.weight(1f), singleLine = true)
-                    OutlinedTextField(value = latestName, onValueChange = { latestName = it }, label = { Text("Latest Name") }, modifier = Modifier.weight(1f), singleLine = true)
+                    OutlinedTextField(value = latestName, onValueChange = { latestName = it }, label = { Text("Latest Version") }, modifier = Modifier.weight(1f), singleLine = true)
                 }
-                OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Prompt Title") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("Release Notes") }, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = dlUrl, onValueChange = { dlUrl = it }, label = { Text("Update APK / Store URL") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                ConfigToggle("Force Update Below Latest", force) { force = it }
+                OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text(strings.updateAvailableTitle) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text(strings.adminBroadcastBody) }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = dlUrl, onValueChange = { dlUrl = it }, label = { Text("APK URL") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                ConfigToggle(strings.updateRequiredBanner, force) { force = it }
                 Button(
                     onClick = {
                         businessViewModel.adminSaveVersionPolicy(
@@ -210,7 +218,7 @@ fun AdminAppVersionsSection(businessViewModel: BeyondBusinessViewModel) {
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Save Version Policy", fontWeight = FontWeight.Bold)
+                    Text(strings.adminSaveVersionAction, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -220,6 +228,7 @@ fun AdminAppVersionsSection(businessViewModel: BeyondBusinessViewModel) {
 @Composable
 fun AdminRolesSection(businessViewModel: BeyondBusinessViewModel) {
     val cs = MaterialTheme.colorScheme
+    val strings = LocalAppStrings.current
     val roles by businessViewModel.adminRoles.collectAsState()
 
     var staffEmail by rememberSaveable { mutableStateOf("") }
@@ -244,18 +253,25 @@ fun AdminRolesSection(businessViewModel: BeyondBusinessViewModel) {
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("DELEGATE STAFF ROLE & CONTACT (OWNER ONLY)", color = cs.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                OutlinedTextField(value = staffEmail, onValueChange = { staffEmail = it }, label = { Text("Staff Google Email") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Text(strings.adminTabRoles, color = cs.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                OutlinedTextField(value = staffEmail, onValueChange = { staffEmail = it }, label = { Text("Email") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = staffName, onValueChange = { staffName = it }, label = { Text("Staff Name") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = staffWhatsapp, onValueChange = { staffWhatsapp = it }, label = { Text("WhatsApp Number") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = staffName, onValueChange = { staffName = it }, label = { Text(strings.displayNameLabel) }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = staffWhatsapp, onValueChange = { staffWhatsapp = it }, label = { Text("WhatsApp") }, singleLine = true, modifier = Modifier.weight(1f))
                 }
-                OutlinedTextField(value = staffNotes, onValueChange = { staffNotes = it }, label = { Text("Contact Notes (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = roleName, onValueChange = { roleName = it.uppercase(Locale.US) }, label = { Text("Role (PAYMENT_REVIEWER / CUSTOMER_SUPPORT / CUSTOM)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Text("Allowed Control Centre Sections:", color = cs.onSurfaceVariant, fontSize = 12.sp)
+                OutlinedTextField(value = roleName, onValueChange = { roleName = it.uppercase(Locale.US) }, label = { Text(strings.adminTabRoles) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 permKeys.forEach { pk ->
                     val granted = selectedPerms[pk] == true
-                    ConfigToggle(pk.uppercase(Locale.US), granted) { next ->
+                    val permLabel = when (pk) {
+                        "overview" -> strings.adminTabOverview
+                        "users" -> strings.adminTabUsers
+                        "subscriptions" -> strings.adminTabSubscriptions
+                        "payments" -> strings.adminTabPayments
+                        "codes" -> strings.adminTabCodes
+                        "notifications" -> strings.adminTabAlerts
+                        else -> strings.adminTabReferrals
+                    }
+                    ConfigToggle(permLabel, granted) { next ->
                         selectedPerms = selectedPerms + (pk to next)
                     }
                 }
@@ -277,7 +293,7 @@ fun AdminRolesSection(businessViewModel: BeyondBusinessViewModel) {
                         staffNotes = ""
                     },
                     modifier = Modifier.fillMaxWidth()
-                ) { Text("Assign / Update Staff Role") }
+                ) { Text(strings.adminGrantRoleAction) }
             }
         }
 
@@ -305,21 +321,14 @@ fun AdminRolesSection(businessViewModel: BeyondBusinessViewModel) {
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.Bold
                     )
-                    if (!r.whatsappNumber.isNullOrBlank() || !r.notes.isNullOrBlank()) {
-                        Text(
-                            text = listOfNotNull(
-                                r.whatsappNumber?.takeIf { it.isNotBlank() }?.let { "WhatsApp: $it" },
-                                r.notes?.takeIf { it.isNotBlank() }
-                            ).joinToString(" · "),
-                            color = Color(0xFF38BDF8),
-                            fontSize = 11.5.sp
-                        )
+                    if (!r.whatsappNumber.isNullOrBlank()) {
+                        Text("WhatsApp: ${r.whatsappNumber}", color = Color(0xFF38BDF8), fontSize = 11.5.sp)
                     }
                     Text("${r.roleName} · ${r.permissions.filterValues { it }.keys.joinToString(", ")}", color = cs.onSurfaceVariant, fontSize = 11.5.sp)
                 }
                 if (!r.roleName.equals("OWNER", ignoreCase = true)) {
                     TextButton(onClick = { businessViewModel.adminRemoveStaffRole(r.email) }) {
-                        Text("Remove", color = Color(0xFFF87171))
+                        Text(strings.adminRevokeAction, color = Color(0xFFF87171))
                     }
                 } else {
                     StatusPill("OWNER")
@@ -332,6 +341,7 @@ fun AdminRolesSection(businessViewModel: BeyondBusinessViewModel) {
 @Composable
 fun AdminAuditLogsSection(businessViewModel: BeyondBusinessViewModel) {
     val cs = MaterialTheme.colorScheme
+    val strings = LocalAppStrings.current
     val logs by businessViewModel.adminAuditLogs.collectAsState()
 
     LazyColumn(
@@ -340,7 +350,7 @@ fun AdminAuditLogsSection(businessViewModel: BeyondBusinessViewModel) {
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (logs.isEmpty()) {
-            item { Text("No audit events logged yet.", color = cs.onSurfaceVariant, fontSize = 13.sp) }
+            item { Text(strings.adminNoLogsMsg, color = cs.onSurfaceVariant, fontSize = 13.sp) }
         } else {
             items(logs, key = { it.id }) { log ->
                 Column(

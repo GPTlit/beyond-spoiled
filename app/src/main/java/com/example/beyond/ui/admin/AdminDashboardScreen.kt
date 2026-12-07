@@ -47,27 +47,29 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.beyond.business.BeyondBusinessViewModel
+import com.example.prefs.AppStrings
+import com.example.prefs.LocalAppStrings
 
 data class AdminSectionMeta(
     val index: Int,
     val permissionKey: String,
-    val title: String
+    val titleFor: (AppStrings) -> String
 )
 
 private val AllAdminSections = listOf(
-    AdminSectionMeta(0, "overview", "Overview"),
-    AdminSectionMeta(1, "users", "Users"),
-    AdminSectionMeta(2, "subscriptions", "Subscriptions"),
-    AdminSectionMeta(3, "plans", "Plans & Pricing"),
-    AdminSectionMeta(4, "payments", "Payments & Bankily"),
-    AdminSectionMeta(5, "referrals", "Referrals"),
-    AdminSectionMeta(6, "codes", "Redeem Codes"),
-    AdminSectionMeta(7, "features", "Features"),
-    AdminSectionMeta(8, "notifications", "Notifications"),
-    AdminSectionMeta(9, "global_config", "App Controls"),
-    AdminSectionMeta(10, "app_versions", "Versions"),
-    AdminSectionMeta(11, "roles", "Admin Roles"),
-    AdminSectionMeta(12, "audit_logs", "Audit Logs")
+    AdminSectionMeta(0, "overview") { it.adminTabOverview },
+    AdminSectionMeta(1, "users") { it.adminTabUsers },
+    AdminSectionMeta(2, "subscriptions") { it.adminTabSubscriptions },
+    AdminSectionMeta(3, "plans") { it.adminTabPlans },
+    AdminSectionMeta(4, "payments") { it.adminTabPayments },
+    AdminSectionMeta(5, "referrals") { it.adminTabReferrals },
+    AdminSectionMeta(6, "codes") { it.adminTabCodes },
+    AdminSectionMeta(7, "features") { it.adminTabPaywall },
+    AdminSectionMeta(8, "notifications") { it.adminTabAlerts },
+    AdminSectionMeta(9, "global_config") { it.adminTabConfig },
+    AdminSectionMeta(10, "app_versions") { it.adminTabVersions },
+    AdminSectionMeta(11, "roles") { it.adminTabRoles },
+    AdminSectionMeta(12, "audit_logs") { it.adminTabLogs }
 )
 
 @Composable
@@ -82,6 +84,7 @@ fun AdminDashboardScreen(
     onBack: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
+    val strings = LocalAppStrings.current
     val state by businessViewModel.state.collectAsState()
     val isBusy by businessViewModel.isAdminBusy.collectAsState()
     val access = state.adminAccess
@@ -128,11 +131,11 @@ fun AdminDashboardScreen(
                         .minimumInteractiveComponentSize()
                         .testTag("admin_back_button")
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = cs.onBackground)
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.backLabel, tint = cs.onBackground)
                 }
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
-                    text = if (isSignedInOwner) "Beyond Control Centre (OWNER)" else "Beyond Control Centre",
+                    text = if (isSignedInOwner) "${strings.controlCentreTitle} (${strings.ownerRoleLabel})" else strings.controlCentreTitle,
                     color = cs.onBackground,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold
@@ -161,13 +164,13 @@ fun AdminDashboardScreen(
                             Spacer(modifier = Modifier.width(10.dp))
                             Column {
                                 Text(
-                                    text = "Supabase Backend Connection Needed",
+                                    text = strings.adminBackendConnectionNeededTitle,
                                     color = cs.onSurface,
                                     fontSize = 16.sp,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "Signed in as Owner: $effectiveOwnerEmail",
+                                    text = "${strings.ownerRoleLabel}: $effectiveOwnerEmail",
                                     color = Color(0xFF4ADE80),
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold
@@ -177,13 +180,9 @@ fun AdminDashboardScreen(
 
                         Text(
                             text = if (!isBackendConfigured) {
-                                "1. Add SUPABASE_URL and SUPABASE_ANON_KEY in AI Studio's Secrets panel (left sidebar) for this project.\n" +
-                                    "2. Deploy the SQL migrations (supabase db push) and Edge Functions (beyond-client-api & beyond-admin-api) on your Supabase project.\n" +
-                                    "3. Rebuild/refresh the app and tap Retry Connection."
+                                "SUPABASE_URL / SUPABASE_ANON_KEY -> supabase db push -> beyond-client-api & beyond-admin-api"
                             } else {
-                                "Supabase keys are present, but server admin verification did not complete yet.\n" +
-                                    (state.lastError?.let { "Server response: $it\n" } ?: "") +
-                                    "Make sure supabase/migrations and the beyond-client-api / beyond-admin-api Edge Functions are deployed on your Supabase project."
+                                (state.lastError ?: strings.adminBackendConnectionNeededTitle)
                             },
                             color = cs.onSurfaceVariant,
                             fontSize = 13.sp,
@@ -204,18 +203,13 @@ fun AdminDashboardScreen(
                                 Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                             }
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Retry Supabase Connection", fontWeight = FontWeight.Bold)
+                            Text(strings.adminRetryConnectionAction, fontWeight = FontWeight.Bold)
                         }
                     }
                 } else {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Icon(Icons.Rounded.Security, contentDescription = null, tint = Color(0xFFF87171), modifier = Modifier.size(40.dp))
-                        Text("Admin access required", color = cs.onBackground, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                        Text(
-                            text = "Only the Beyond Owner or authorized staff roles can view this panel.",
-                            color = cs.onSurfaceVariant,
-                            fontSize = 13.sp
-                        )
+                        Text(strings.adminNoAccessMsg, color = cs.onBackground, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -244,12 +238,12 @@ fun AdminDashboardScreen(
                     .minimumInteractiveComponentSize()
                     .testTag("admin_back_button")
             ) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = cs.onBackground)
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.backLabel, tint = cs.onBackground)
             }
             Spacer(modifier = Modifier.width(4.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Beyond Control Centre",
+                    text = strings.controlCentreTitle,
                     color = cs.onBackground,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold
@@ -269,7 +263,7 @@ fun AdminDashboardScreen(
                 onClick = { businessViewModel.loadAdminSection(selectedIndex) },
                 modifier = Modifier.minimumInteractiveComponentSize()
             ) {
-                Icon(Icons.Rounded.Refresh, contentDescription = "Refresh section", tint = cs.onBackground)
+                Icon(Icons.Rounded.Refresh, contentDescription = strings.adminRefreshAction, tint = cs.onBackground)
             }
         }
 
@@ -291,7 +285,7 @@ fun AdminDashboardScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = sec.title,
+                        text = sec.titleFor(strings),
                         color = if (active) cs.onPrimary else cs.onSurface,
                         fontSize = 12.5.sp,
                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium

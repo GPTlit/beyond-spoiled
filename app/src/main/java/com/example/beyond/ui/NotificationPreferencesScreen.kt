@@ -50,6 +50,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -66,7 +67,7 @@ import kotlin.math.roundToInt
 
 private val NotifSwitchGreen = Color(0xFF22C55E)
 private val NotifSwitchGreenDark = Color(0xFF16A34A)
-private val MasterPushBlue = Color(0xFF3B82F6)
+private val MasterPushGreen = Color(0xFF22C55E)
 private val MoviesRed = Color(0xFFEF4444)
 private val MoviesYellow = Color(0xFFFACC15)
 private val FootballGreen = Color(0xFF22C55E)
@@ -135,7 +136,7 @@ fun NotificationPreferencesScreen(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = if (isSignedIn) "Synced across your account for background push" else "Sign in to sync push preferences",
+                    text = if (isSignedIn) strings.syncedWithAccountSub else strings.signInToSyncAlertsSub,
                     color = cs.onSurfaceVariant,
                     fontSize = 12.sp
                 )
@@ -147,14 +148,13 @@ fun NotificationPreferencesScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // 1. Master Push Control (Blue theme card + green ON toggle)
+            // 1. Master Push Control (Green filled card, no outer ring)
             item {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
-                        .background(MasterPushBlue.copy(alpha = 0.14f))
-                        .border(BorderStroke(1.2.dp, MasterPushBlue.copy(alpha = 0.7f)), RoundedCornerShape(16.dp))
+                        .background(MasterPushGreen.copy(alpha = 0.14f))
                         .padding(14.dp)
                         .testTag("notif_card_master_push"),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -164,20 +164,20 @@ fun NotificationPreferencesScreen(
                             modifier = Modifier
                                 .size(30.dp)
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(MasterPushBlue.copy(alpha = 0.22f)),
+                                .background(MasterPushGreen.copy(alpha = 0.22f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 Icons.Rounded.NotificationsActive,
                                 contentDescription = null,
-                                tint = MasterPushBlue,
+                                tint = MasterPushGreen,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(
                             text = strings.masterPushTitle.uppercase(),
-                            color = MasterPushBlue,
+                            color = MasterPushGreen,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.ExtraBold,
                             letterSpacing = 0.8.sp
@@ -185,7 +185,7 @@ fun NotificationPreferencesScreen(
                     }
                     PrefSwitchRow(
                         title = strings.masterPushTitle,
-                        subtitle = "Deliver match kickoffs, lineups, highlights & movie releases even when closed",
+                        subtitle = strings.masterPushSub,
                         checked = prefs.pushEnabled,
                         onCheckedChange = { wantEnable ->
                             if (wantEnable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -200,14 +200,20 @@ fun NotificationPreferencesScreen(
                 }
             }
 
-            // 2. Movies & TV Shows (Red & Yellow theme card + green ON toggles)
+            // 2. Movies & TV Shows (Yellow-Red tinted card, no outer ring)
             item {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
-                        .background(MoviesRed.copy(alpha = 0.10f))
-                        .border(BorderStroke(1.2.dp, MoviesYellow.copy(alpha = 0.75f)), RoundedCornerShape(16.dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(
+                                    MoviesYellow.copy(alpha = 0.14f),
+                                    MoviesRed.copy(alpha = 0.13f)
+                                )
+                            )
+                        )
                         .padding(14.dp)
                         .testTag("notif_card_movies_shows"),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -247,21 +253,21 @@ fun NotificationPreferencesScreen(
                     }
                     PrefSwitchRow(
                         title = strings.newMoviesAlertTitle,
-                        subtitle = "Latest releases & trending films",
+                        subtitle = strings.newMoviesAlertSub,
                         checked = prefs.newMovies,
                         enabled = prefs.pushEnabled,
                         onCheckedChange = { updatePrefs(prefs.copy(newMovies = it)) }
                     )
                     PrefSwitchRow(
                         title = strings.newTvShowsAlertTitle,
-                        subtitle = "Updates for series & shows you follow",
+                        subtitle = strings.newTvShowsAlertSub,
                         checked = prefs.newTvShows,
                         enabled = prefs.pushEnabled,
                         onCheckedChange = { updatePrefs(prefs.copy(newTvShows = it)) }
                     )
                     PrefSwitchRow(
                         title = strings.personalizedRecsTitle,
-                        subtitle = "Smart picks based on your taste",
+                        subtitle = strings.personalizedRecsSub,
                         checked = prefs.personalizedRecs,
                         enabled = prefs.pushEnabled,
                         onCheckedChange = { updatePrefs(prefs.copy(personalizedRecs = it)) }
@@ -269,14 +275,13 @@ fun NotificationPreferencesScreen(
                 }
             }
 
-            // 3. Football Alerts (Green football icon + Green title + White & Green Match Kickoff Reminders card)
+            // 3. Football Alerts (Green football surface, no outer ring)
             item {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
-                        .background(FootballGreen.copy(alpha = 0.11f))
-                        .border(BorderStroke(1.2.dp, FootballGreen.copy(alpha = 0.7f)), RoundedCornerShape(16.dp))
+                        .background(FootballGreen.copy(alpha = 0.13f))
                         .padding(14.dp)
                         .testTag("notif_card_football_alerts"),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -308,20 +313,19 @@ fun NotificationPreferencesScreen(
                         )
                     }
 
-                    // Match Kickoff Reminders — crisp White & Green surface
+                    // Match Kickoff Reminders — clean white surface without outer ring
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
                             .background(Color.White)
-                            .border(BorderStroke(1.5.dp, NotifSwitchGreenDark), RoundedCornerShape(14.dp))
                             .padding(horizontal = 12.dp, vertical = 10.dp)
                             .testTag("notif_match_kickoff_card"),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         PrefSwitchRow(
                             title = strings.matchKickoffRemindersTitle,
-                            subtitle = "Alert before kickoff (${prefs.reminderMinutesBefore} min before)",
+                            subtitle = String.format(java.util.Locale.getDefault(), strings.kickoffBeforeFormat, prefs.reminderMinutesBefore),
                             checked = prefs.matchReminders,
                             enabled = prefs.pushEnabled,
                             titleColor = KickoffGreenDark,
@@ -346,7 +350,7 @@ fun NotificationPreferencesScreen(
 
                     PrefSwitchRow(
                         title = strings.morningMatchScheduleTitle,
-                        subtitle = "Daily fixtures summary at ${prefs.morningHourLocal}:00 local time",
+                        subtitle = String.format(java.util.Locale.getDefault(), strings.morningAtFormat, prefs.morningHourLocal),
                         checked = prefs.morningSchedule,
                         enabled = prefs.pushEnabled,
                         onCheckedChange = { updatePrefs(prefs.copy(morningSchedule = it)) }
@@ -366,28 +370,28 @@ fun NotificationPreferencesScreen(
                     }
                     PrefSwitchRow(
                         title = strings.lineupAlertsTitle,
-                        subtitle = "When starting XI drops ~45-60m before kickoff",
+                        subtitle = strings.lineupAlertsSub,
                         checked = prefs.lineupAlerts,
                         enabled = prefs.pushEnabled,
                         onCheckedChange = { updatePrefs(prefs.copy(lineupAlerts = it)) }
                     )
                     PrefSwitchRow(
                         title = strings.highlightsAlertsTitle,
-                        subtitle = "Verified highlights ready right after full-time",
+                        subtitle = strings.highlightsAlertsSub,
                         checked = prefs.highlightsAlerts,
                         enabled = prefs.pushEnabled,
                         onCheckedChange = { updatePrefs(prefs.copy(highlightsAlerts = it)) }
                     )
                     PrefSwitchRow(
-                        title = "Live Goals & Red Cards",
-                        subtitle = "Instant key events for followed matches/teams",
+                        title = strings.liveGoalsCardsTitle,
+                        subtitle = strings.liveGoalsCardsSub,
                         checked = prefs.liveGoalsCards,
                         enabled = prefs.pushEnabled,
                         onCheckedChange = { updatePrefs(prefs.copy(liveGoalsCards = it)) }
                     )
                     PrefSwitchRow(
-                        title = "Halftime & Full-Time Scores",
-                        subtitle = "Milestone score updates",
+                        title = strings.halftimeFulltimeTitle,
+                        subtitle = strings.halftimeFulltimeSub,
                         checked = prefs.liveHalftimeFulltime,
                         enabled = prefs.pushEnabled,
                         onCheckedChange = { updatePrefs(prefs.copy(liveHalftimeFulltime = it)) }
@@ -413,12 +417,12 @@ fun NotificationPreferencesScreen(
                     )
                     PrefSwitchRow(
                         title = "${strings.quietHoursTitle} (${prefs.quietStartHour}:00 - ${prefs.quietEndHour}:00)",
-                        subtitle = "Mute non-urgent automated pushes overnight",
+                        subtitle = String.format(java.util.Locale.getDefault(), strings.quietHoursSub, prefs.quietStartHour, prefs.quietEndHour),
                         checked = prefs.quietHoursEnabled,
                         onCheckedChange = { updatePrefs(prefs.copy(quietHoursEnabled = it)) }
                     )
                     Text(
-                        text = "Max automated alerts per day: ${prefs.dailyCap}",
+                        text = String.format(java.util.Locale.getDefault(), strings.maxAlertsPerDayFormat, prefs.dailyCap),
                         color = cs.onSurface,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium
@@ -439,7 +443,7 @@ fun NotificationPreferencesScreen(
 
             item {
                 Text(
-                    text = "FOLLOWED TEAMS, LEAGUES, MATCHES & MEDIA (${state.follows.size})",
+                    text = "${strings.followedItemsTitle} (${state.follows.size})",
                     color = cs.onSurfaceVariant,
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Bold
@@ -449,7 +453,7 @@ fun NotificationPreferencesScreen(
             if (state.follows.isEmpty()) {
                 item {
                     Text(
-                        text = "Tap the alert bell on any match, movie, TV show, or tournament to follow it here.",
+                        text = strings.followedEmptyHint,
                         color = cs.onSurfaceVariant,
                         fontSize = 12.5.sp
                     )
@@ -469,7 +473,7 @@ fun NotificationPreferencesScreen(
                             Text(follow.followType, color = cs.onSurfaceVariant, fontSize = 11.sp)
                         }
                         IconButton(onClick = { onToggleFollow(follow) }) {
-                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Unfollow", tint = cs.onSurfaceVariant)
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = strings.unfollowAction, tint = cs.onSurfaceVariant)
                         }
                     }
                 }
@@ -479,7 +483,7 @@ fun NotificationPreferencesScreen(
                 item {
                     HorizontalDivider(color = cs.outlineVariant)
                     Text(
-                        text = "RECENT NOTIFICATIONS (${state.notificationHistory.size})",
+                        text = "${strings.recentNotificationsTitle} (${state.notificationHistory.size})",
                         color = cs.onSurfaceVariant,
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.Bold

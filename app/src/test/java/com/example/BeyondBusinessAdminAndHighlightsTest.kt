@@ -2,10 +2,16 @@ package com.example
 
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.performClick
@@ -15,6 +21,8 @@ import com.example.beyond.business.AppUpdateRequirement
 import com.example.beyond.business.AppVersionPolicy
 import com.example.beyond.business.BeyondBootstrapState
 import com.example.beyond.business.BeyondBusinessViewModel
+import com.example.beyond.business.FeaturePermissionRule
+import com.example.beyond.business.FreeContentConfig
 import com.example.beyond.business.GlobalAppConfig
 import com.example.beyond.business.LocalBankMethodConfig
 import com.example.beyond.business.UserEntitlements
@@ -27,8 +35,16 @@ import com.example.live.data.api.HighlightChannelTier
 import com.example.live.data.api.YouTubeHighlightsProvider
 import com.example.live.data.models.CompetitionCategory
 import com.example.live.data.models.FootballMatch
+import com.example.live.data.models.MatchDetailBundle
+import com.example.live.data.models.MatchHighlightClip
 import com.example.live.data.models.MatchStatus
 import com.example.live.data.models.TeamInfo
+import com.example.live.domain.models.MatchWithChannels
+import com.example.live.ui.components.FootballMatchCard
+import com.example.live.ui.screens.MatchDetailScreen
+import com.example.prefs.AppLanguage
+import com.example.prefs.LocalAppStrings
+import com.example.prefs.stringsFor
 import com.example.ui.profile.ProfileScreen
 import com.example.ui.theme.BeyondSpoiledTheme
 import kotlinx.coroutines.runBlocking
@@ -386,10 +402,10 @@ class BeyondBusinessAdminAndHighlightsTest {
                 )
             }
         }
-        composeRule.onNodeWithText("150 MRU", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithText("400 MRU", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithText("750 MRU", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithText("1200 MRU", substring = true).assertIsDisplayed()
+        composeRule.onAllNodesWithText("150 MRU", substring = true).onFirst().assertIsDisplayed()
+        composeRule.onAllNodesWithText("400 MRU", substring = true).onFirst().assertIsDisplayed()
+        composeRule.onAllNodesWithText("750 MRU", substring = true).onFirst().assertIsDisplayed()
+        composeRule.onAllNodesWithText("1200 MRU", substring = true).onFirst().assertIsDisplayed()
 
         // Selecting a plan advances cleanly to checkout step
         composeRule.onNodeWithTag("plan_choose_1_month").performClick()
@@ -401,9 +417,11 @@ class BeyondBusinessAdminAndHighlightsTest {
         composeRule.onNodeWithTag("payment_method_masrivi").assertExists()
         composeRule.onNodeWithTag("payment_method_bimbank").assertExists()
 
-        // Selecting Sedad updates receiver number display (default 26749039)
+        // Selecting Sedad updates receiver number display inside white/black copy box (no Payment Proof Reference!)
         composeRule.onNodeWithTag("payment_method_sedad").performClick()
-        composeRule.onNodeWithText("Sedad: 26749039").assertExists()
+        composeRule.onNodeWithTag("bank_phone_copy_box").assertExists()
+        composeRule.onNodeWithText("26749039", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithText("Payment Proof Reference", substring = true, ignoreCase = true).assertDoesNotExist()
         composeRule.onNodeWithTag("bankily_submit_button").assertExists()
 
         // Direct Card Payment Link button visible when enabled
@@ -446,5 +464,165 @@ class BeyondBusinessAdminAndHighlightsTest {
         assertEquals("Ahmed", role.displayName)
         assertEquals("+22226749039", role.whatsappNumber)
         assertEquals("Payment verification agent", role.notes)
+    }
+
+    @Test
+    fun `master app lock makes entire app free when off and enforces paywall when on`() {
+        val now = 1_765_000_000_000L
+        val lockedState = BeyondBootstrapState(
+            entitlements = UserEntitlements(tier = "FREE", isPremium = false),
+            featurePermissions = listOf(
+                FeaturePermissionRule("movies_series_playback", "Movies", accessTier = "PREMIUM", isGloballyEnabled = true),
+                FeaturePermissionRule("live_tv_playback", "Live TV", accessTier = "PREMIUM", isGloballyEnabled = true),
+                FeaturePermissionRule("offline_downloads", "Downloads", accessTier = "PREMIUM", isGloballyEnabled = true)
+            ),
+            globalConfig = GlobalAppConfig(
+                freeContentConfig = FreeContentConfig(
+                    strictPaywallEnabled = true,
+                    freeMovies = listOf("free_movie_1"),
+                    freeChannels = listOf("free_ch_1")
+                )
+            )
+        )
+        assertFalse(lockedState.isMediaPlayable("paid_movie_9", title = "Paid Film", mediaType = "MOVIE", nowMs = now))
+        assertTrue(lockedState.isMediaPlayable("free_movie_1", title = "Free Film", mediaType = "MOVIE", nowMs = now))
+        assertFalse(lockedState.isLiveChannelPlayable("paid_ch_9", "Paid Channel", nowMs = now))
+        assertTrue(lockedState.isLiveChannelPlayable("free_ch_1", "Free Channel", nowMs = now))
+        assertFalse(lockedState.isDownloadsAllowed(nowMs = now))
+
+        val freeAppState = lockedState.copy(
+            globalConfig = lockedState.globalConfig.copy(
+                freeContentConfig = lockedState.globalConfig.freeContentConfig.copy(
+                    strictPaywallEnabled = false
+                )
+            )
+        )
+        assertTrue(freeAppState.isMediaPlayable("paid_movie_9", title = "Paid Film", mediaType = "MOVIE", nowMs = now))
+        assertTrue(freeAppState.isMediaPlayable("paid_anime_9", title = "Paid Anime", mediaType = "ANIME", nowMs = now))
+        assertTrue(freeAppState.isLiveChannelPlayable("paid_ch_9", "Paid Channel", nowMs = now))
+        assertTrue(freeAppState.isDownloadsAllowed(nowMs = now))
+    }
+
+    @Test
+    fun `arabic localization translates billing swipe card referrals and hides proof reference`() {
+        val arStrings = stringsFor(AppLanguage.AR)
+        val state = BeyondBootstrapState(
+            userCountryCode = "MR",
+            userEmail = "member@beyond.app",
+            myReferralCode = "BEY-92AF41",
+            entitlements = UserEntitlements(
+                tier = "PREMIUM",
+                isPremium = true,
+                activePlanKey = "1_month",
+                expiresAtEpochMs = System.currentTimeMillis() + 86_400_000L
+            ),
+            globalConfig = GlobalAppConfig(
+                bankilyEnabled = true,
+                paymentMethods = LocalBankMethodConfig.defaultMauritanianMethods()
+            )
+        )
+        composeRule.setContent {
+            CompositionLocalProvider(LocalAppStrings provides arStrings) {
+                BeyondSpoiledTheme {
+                    SubscriptionAndBankilySheet(
+                        state = state,
+                        isSignedIn = true,
+                        isBusy = false,
+                        latestBankilyResult = null,
+                        onSubmitBankily = { _, _, _, _, _, _, _ -> },
+                        onInitiateCardCheckout = { _, _ -> },
+                        onRedeemCode = {},
+                        onApplyReferralCode = {},
+                        onSignInRequested = {},
+                        onClearBankilyResult = {},
+                        onBack = {}
+                    )
+                }
+            }
+        }
+        composeRule.onAllNodesWithText(arStrings.planOneMonthTitle, substring = true).onFirst().assertExists()
+        composeRule.onNodeWithText(arStrings.includedInPlanTitle).assertExists()
+
+        // Switch to Arabic Referrals tab and verify referral copy
+        composeRule.onNodeWithTag("billing_tab_referrals").performClick()
+        composeRule.onNodeWithText(arStrings.rewardTiersTitle, substring = true).assertExists()
+        composeRule.onNodeWithTag("billing_lazy_column")
+            .performScrollToNode(hasTestTag("referral_apply_button"))
+        composeRule.onNodeWithText(arStrings.referralRulesTitle).assertExists()
+        composeRule.onNodeWithText(arStrings.applyFriendReferralTitle).assertExists()
+    }
+
+    @Test
+    fun `delayed match shows arabic delayed badge and highlights player removes youtube branding`() {
+        val arStrings = stringsFor(AppLanguage.AR)
+        val delayedMatch = FootballMatch(
+            id = "m_delayed_1",
+            competitionId = 140,
+            competitionName = "LaLiga",
+            competitionCategory = CompetitionCategory.LA_LIGA,
+            homeTeam = TeamInfo(86, "Real Madrid"),
+            awayTeam = TeamInfo(83, "Barcelona"),
+            kickoffEpochSeconds = 1_765_010_000L,
+            dateKey = "2026-12-05",
+            status = MatchStatus.POSTPONED,
+            statusShort = "PST"
+        )
+        val clip = MatchHighlightClip(
+            id = "clip_ar_1",
+            title = "Real Madrid 2-1 Barcelona Highlights",
+            videoUrl = "https://www.youtube.com/embed/ReAlBaRcA01",
+            thumbnailUrl = "https://i.ytimg.com/vi/ReAlBaRcA01/hqdefault.jpg",
+            minute = "90+2'",
+            isEmbedOnly = true,
+            durationLabel = "05:10",
+            youtubeVideoId = "ReAlBaRcA01"
+        )
+        val bundle = MatchDetailBundle(
+            matchId = delayedMatch.id,
+            highlights = listOf(clip)
+        )
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalAppStrings provides arStrings) {
+                BeyondSpoiledTheme {
+                    androidx.compose.foundation.layout.Column(modifier = Modifier.fillMaxSize()) {
+                        FootballMatchCard(
+                            item = MatchWithChannels(delayedMatch, emptyList()),
+                            onMatchClick = {},
+                            onWatchClick = {}
+                        )
+                        MatchDetailScreen(
+                            matchWithChannels = MatchWithChannels(delayedMatch, emptyList()),
+                            allChannels = emptyList(),
+                            detailBundle = bundle,
+                            isLoadingDetails = false,
+                            detailError = null,
+                            onWatchChannel = {},
+                            onAssignChannelToMatch = {},
+                            onOpenLiveSettings = {},
+                            onBack = {},
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Delayed status pill localized cleanly
+        composeRule.onNodeWithTag("match_delayed_badge_${delayedMatch.id}", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onAllNodesWithText(arStrings.delayedLabel, useUnmergedTree = true).onFirst().assertIsDisplayed()
+
+        // Zero "YouTube" labels anywhere on highlight cards
+        composeRule.onNodeWithTag("match_detail_list")
+            .performScrollToNode(hasTestTag("match_highlights_card"))
+        composeRule.onNodeWithText("YouTube", substring = true, ignoreCase = true).assertDoesNotExist()
+        composeRule.onNodeWithTag("highlight_beyond_badge_${clip.id}", useUnmergedTree = true).assertExists()
+
+        // Open Beyond Highlights Player and check custom tabs
+        composeRule.onNodeWithTag("match_highlight_item_${clip.id}").performScrollTo().performClick()
+        composeRule.onNodeWithTag("highlight_embed_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("beyond_player_tab_clips").assertIsDisplayed()
+        composeRule.onNodeWithTag("beyond_player_tab_comments").assertIsDisplayed()
+        composeRule.onNodeWithText("YouTube", substring = true, ignoreCase = true).assertDoesNotExist()
     }
 }

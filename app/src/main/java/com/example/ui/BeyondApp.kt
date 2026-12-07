@@ -169,6 +169,24 @@ fun BeyondApp(
         contract = ActivityResultContracts.RequestPermission()
     ) { _ -> }
 
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            businessViewModel.onLocationPermissionUpdated(businessViewModel.state.value.userId != null)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        val hasCoarse = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasCoarse) {
+            locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+        }
+    }
+
     fun ensureNotificationPermissionIfNeeded() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
@@ -281,6 +299,7 @@ fun BeyondApp(
     val currentUser by viewModel.currentUser.collectAsState()
     val isAuthBusy by viewModel.isAuthBusy.collectAsState()
     val favoriteCompetitions by liveViewModel.favoriteCompetitions.collectAsState()
+    val favoriteTeams by liveViewModel.favoriteTeams.collectAsState()
     val socialStatusMessage by viewModel.socialStatusMessage.collectAsState()
 
     val businessState by businessViewModel.state.collectAsState()
@@ -1105,6 +1124,7 @@ fun BeyondApp(
             appLanguage = appLanguage,
             localMediaQueue = localMediaQueue,
             favoriteCompetitions = favoriteCompetitions,
+            favoriteTeams = favoriteTeams,
             onSaveCustomProfile = { displayName, handle, bio, avatarUri, discoverable, comps ->
                 viewModel.updateProfileCustomization(
                     displayName = displayName,
@@ -1127,6 +1147,7 @@ fun BeyondApp(
             },
             onRemoveLocalMedia = { id -> viewModel.removeLocalMediaEntry(id) },
             onToggleFavoriteCompetition = { comp -> liveViewModel.toggleFavoriteCompetition(comp) },
+            onToggleFavoriteTeam = { team -> liveViewModel.toggleFavoriteTeam(team) },
             onOpenTvRemote = if (!runtimeConfig.isAndroidTv) {
                 { phoneRemotePhase = PhoneRemoteOverlayPhase.QR_SCANNER }
             } else null,
@@ -1416,10 +1437,12 @@ fun BeyondApp(
             )
         }
 
-        // Promo banner / in-app announcements strip when on main tabs (non-fullscreen)
-        if (!hasFullPageOverlay && !isSearchOpen && pagerState.currentPage == 0 &&
-            (businessState.globalConfig.promoBannerEnabled || businessState.announcements.any { it.isActive && it.id !in dismissedAnnouncementIds }) &&
+        val hasVisibleAnnouncement = businessState.announcements.any { it.isActive && it.id !in dismissedAnnouncementIds }
+        val showUpgradePromoBanner = businessState.globalConfig.promoBannerEnabled &&
+            businessState.globalConfig.freeContentConfig.strictPaywallEnabled &&
             !businessState.entitlements.effectiveIsPremium()
+        if (!hasFullPageOverlay && !isSearchOpen && pagerState.currentPage == 0 &&
+            (showUpgradePromoBanner || (hasVisibleAnnouncement && !businessState.entitlements.effectiveIsPremium()))
         ) {
             PromoAndAnnouncementsBanner(
                 config = businessState.globalConfig,

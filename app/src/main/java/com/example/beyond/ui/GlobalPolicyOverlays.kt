@@ -47,6 +47,7 @@ import com.example.beyond.business.AppAnnouncement
 import com.example.beyond.business.AppUpdateRequirement
 import com.example.beyond.business.AppVersionPolicy
 import com.example.beyond.business.GlobalAppConfig
+import com.example.prefs.LocalAppStrings
 
 @Composable
 fun MaintenanceModeOverlay(
@@ -56,6 +57,7 @@ fun MaintenanceModeOverlay(
     onRetryRefresh: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
+    val strings = LocalAppStrings.current
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -81,15 +83,13 @@ fun MaintenanceModeOverlay(
                 modifier = Modifier.size(44.dp)
             )
             Text(
-                text = "Beyond Maintenance",
+                text = strings.maintenanceTitle,
                 color = cs.onSurface,
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = config.maintenanceMessage.ifBlank {
-                    "We are performing scheduled upgrades to keep streams smooth and reliable. Please check back shortly."
-                },
+                text = config.maintenanceMessage.ifBlank { strings.maintenanceDefaultMsg },
                 color = cs.onSurfaceVariant,
                 fontSize = 14.sp,
                 textAlign = TextAlign.Center
@@ -99,14 +99,14 @@ fun MaintenanceModeOverlay(
                 onClick = onRetryRefresh,
                 modifier = Modifier.fillMaxWidth().height(46.dp)
             ) {
-                Text("Check Again", fontWeight = FontWeight.Bold)
+                Text(strings.checkAgainAction, fontWeight = FontWeight.Bold)
             }
             if (!isSignedIn) {
                 OutlinedButton(
                     onClick = onSignInClick,
                     modifier = Modifier.fillMaxWidth().height(44.dp)
                 ) {
-                    Text("Owner / Admin Sign-In")
+                    Text(strings.ownerAdminSignInAction)
                 }
             }
         }
@@ -119,6 +119,7 @@ fun AccountSuspendedOverlay(
     onSignOutClick: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
+    val strings = LocalAppStrings.current
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -137,19 +138,19 @@ fun AccountSuspendedOverlay(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "Account Suspended",
+                text = strings.accountSuspendedTitle,
                 color = Color(0xFFF87171),
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = reason?.takeIf { it.isNotBlank() } ?: "This account has been suspended by an administrator.",
+                text = reason?.takeIf { it.isNotBlank() } ?: strings.accountSuspendedDefaultMsg,
                 color = cs.onSurfaceVariant,
                 fontSize = 14.sp,
                 textAlign = TextAlign.Center
             )
             Button(onClick = onSignOutClick, modifier = Modifier.fillMaxWidth().height(46.dp)) {
-                Text("Sign Out")
+                Text(strings.signOut)
             }
         }
     }
@@ -162,6 +163,7 @@ fun AppVersionUpdateDialog(
     onDismissRecommended: () -> Unit
 ) {
     val context = LocalContext.current
+    val strings = LocalAppStrings.current
     val isRequired = requirement == AppUpdateRequirement.REQUIRED_UPDATE
 
     AlertDialog(
@@ -169,11 +171,11 @@ fun AppVersionUpdateDialog(
             if (!isRequired) onDismissRecommended()
         },
         icon = { Icon(Icons.Rounded.SystemUpdate, contentDescription = null) },
-        title = { Text(policy.updateTitle.ifBlank { "Update Available" }, fontWeight = FontWeight.Bold) },
+        title = { Text(policy.updateTitle.ifBlank { strings.updateAvailableTitle }, fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = "Latest version: v${policy.latestVersionName} (Build ${policy.latestVersionCode})",
+                    text = "v${policy.latestVersionName} (${policy.latestVersionCode})",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -182,7 +184,7 @@ fun AppVersionUpdateDialog(
                 }
                 if (isRequired) {
                     Text(
-                        text = "This update is required to continue using Beyond.",
+                        text = strings.updateRequiredBanner,
                         color = Color(0xFFFBBF24),
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.Medium
@@ -198,20 +200,20 @@ fun AppVersionUpdateDialog(
                         runCatching {
                             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                         }.onFailure {
-                            Toast.makeText(context, "Unable to open download link", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, strings.updateAvailableTitle, Toast.LENGTH_SHORT).show()
                         }
                     } else {
-                        Toast.makeText(context, "Check the Beyond store page or website for v${policy.latestVersionName}", Toast.LENGTH_LONG).show()
+                        Toast.makeText(context, "v${policy.latestVersionName}", Toast.LENGTH_LONG).show()
                     }
                 }
             ) {
-                Text("Update Now")
+                Text(strings.updateNowAction)
             }
         },
         dismissButton = if (!isRequired) {
             {
                 TextButton(onClick = onDismissRecommended) {
-                    Text("Later")
+                    Text(strings.laterAction)
                 }
             }
         } else null
@@ -228,6 +230,7 @@ fun PromoAndAnnouncementsBanner(
     modifier: Modifier = Modifier
 ) {
     val cs = MaterialTheme.colorScheme
+    val strings = LocalAppStrings.current
     val topAnnouncement = announcements.firstOrNull { it.isActive && it.id !in dismissedIds }
 
     Column(
@@ -280,7 +283,7 @@ fun PromoAndAnnouncementsBanner(
                     }
                 }
                 IconButton(onClick = { onDismissAnnouncement(topAnnouncement.id) }) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Dismiss", tint = cs.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.Close, contentDescription = strings.dismissAction, tint = cs.onSurfaceVariant, modifier = Modifier.size(18.dp))
                 }
             }
         }

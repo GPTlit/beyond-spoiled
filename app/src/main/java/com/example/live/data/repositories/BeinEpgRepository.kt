@@ -108,10 +108,14 @@ class BeinEpgRepository(
 
     suspend fun refreshIfStale(): EpgSyncReport = withContext(Dispatchers.IO) {
         if (isHybridActive()) {
-            return@withContext EpgSyncReport(
-                programmeCount = epgDao.getCount(),
-                sourceUsed = "Supabase server-processed EPG"
-            )
+            val count = epgDao.getCount()
+            val lastSync = credentialVault.getLastEpgSyncMs()
+            if (count >= 40 && System.currentTimeMillis() - lastSync < EPG_STALE_MS) {
+                return@withContext EpgSyncReport(
+                    programmeCount = count,
+                    sourceUsed = "Supabase & XMLTV schedule cache"
+                )
+            }
         }
         refreshForBackgroundMatching(forceRefresh = false)
     }

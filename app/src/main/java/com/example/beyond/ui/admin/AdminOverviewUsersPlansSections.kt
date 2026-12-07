@@ -42,71 +42,146 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.SwitchDefaults
 import com.example.beyond.business.AdminUserDetail
 import com.example.beyond.business.AdminUserSummary
 import com.example.beyond.business.BeyondBusinessViewModel
 import com.example.beyond.business.RegionalPrice
 import com.example.beyond.business.SubscriptionPlan
 import com.example.beyond.ui.StatusPill
+import com.example.prefs.LocalAppStrings
 import java.util.Locale
 
 @Composable
 fun AdminOverviewSection(businessViewModel: BeyondBusinessViewModel) {
     val cs = MaterialTheme.colorScheme
+    val strings = LocalAppStrings.current
     val overview by businessViewModel.adminOverview.collectAsState()
+    val state by businessViewModel.state.collectAsState()
+    val freeCfg = state.globalConfig.freeContentConfig
+    var lockEnabled by remember(freeCfg.strictPaywallEnabled) { mutableStateOf(freeCfg.strictPaywallEnabled) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().testTag("admin_overview_section"),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // Prominent One-Tap Master App Lock / Free App Switch
+        item(key = "master_app_lock_card") {
+            val accent = if (lockEnabled) Color(0xFFF59E0B) else Color(0xFF22C55E)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(accent.copy(alpha = 0.13f))
+                    .border(BorderStroke(1.3.dp, accent.copy(alpha = 0.7f)), RoundedCornerShape(16.dp))
+                    .padding(14.dp)
+                    .testTag("admin_master_lock_card"),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = strings.masterLockTitle,
+                            color = cs.onSurface,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(accent.copy(alpha = 0.22f))
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = if (lockEnabled) strings.masterLockLockedBadge else strings.masterLockFreeBadge,
+                                color = accent,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    Switch(
+                        checked = lockEnabled,
+                        modifier = Modifier.testTag("admin_master_paywall_switch"),
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = Color(0xFFF59E0B),
+                            uncheckedThumbColor = Color.White,
+                            uncheckedTrackColor = Color(0xFF22C55E)
+                        ),
+                        onCheckedChange = { next ->
+                            lockEnabled = next
+                            businessViewModel.adminSaveFreeContentAndAddons(
+                                freeContentConfig = freeCfg.copy(strictPaywallEnabled = next),
+                                addonsConfig = null
+                            )
+                        }
+                    )
+                }
+                Text(
+                    text = if (lockEnabled) strings.masterLockLockedDesc else strings.masterLockFreeDesc,
+                    color = cs.onSurfaceVariant,
+                    fontSize = 12.sp
+                )
+            }
+        }
+
         val ov = overview
         if (ov == null) {
             item {
-                Text("Loading overview analytics…", color = cs.onSurfaceVariant, fontSize = 13.sp)
+                Text(strings.loadingMatchesLabel, color = cs.onSurfaceVariant, fontSize = 13.sp)
             }
             return@LazyColumn
         }
 
         item {
-            Text("REVENUE (CONFIRMED VS PENDING)", color = cs.onSurfaceVariant, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+            Text(strings.adminRevenueSectionTitle, color = cs.onSurfaceVariant, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
             Spacer(modifier = Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                KpiCard("Confirmed MRU", "${ov.confirmedRevenueMru.toInt()} MRU", Color(0xFF4ADE80), Modifier.weight(1f))
-                KpiCard("Confirmed USD", "$${String.format(Locale.US, "%.2f", ov.confirmedRevenueUsd)}", Color(0xFF4ADE80), Modifier.weight(1f))
+                KpiCard(strings.adminApprovedMruLabel, "${ov.confirmedRevenueMru.toInt()} MRU", Color(0xFF4ADE80), Modifier.weight(1f))
+                KpiCard(strings.adminConfirmedUsdLabel, "$${String.format(Locale.US, "%.2f", ov.confirmedRevenueUsd)}", Color(0xFF4ADE80), Modifier.weight(1f))
             }
             Spacer(modifier = Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                KpiCard("Pending Bankily", "${ov.pendingBankilyCount} (${ov.pendingBankilyMru.toInt()} MRU)", Color(0xFFFBBF24), Modifier.weight(1f))
-                KpiCard("Redemptions", ov.totalRedemptions.toString(), Color(0xFF38BDF8), Modifier.weight(1f))
+                KpiCard(strings.adminPendingPaymentsLabel, "${ov.pendingBankilyCount} (${ov.pendingBankilyMru.toInt()} MRU)", Color(0xFFFBBF24), Modifier.weight(1f))
+                KpiCard(strings.adminRedemptionsLabel, ov.totalRedemptions.toString(), Color(0xFF38BDF8), Modifier.weight(1f))
             }
         }
 
         item {
-            Text("USERS & SUBSCRIPTIONS", color = cs.onSurfaceVariant, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+            Text(strings.adminUsersSectionTitle, color = cs.onSurfaceVariant, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
             Spacer(modifier = Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                KpiCard("Total Users", ov.totalUsers.toString(), cs.onSurface, Modifier.weight(1f))
-                KpiCard("Active 7d", ov.activeUsers7d.toString(), Color(0xFF38BDF8), Modifier.weight(1f))
+                KpiCard(strings.adminTotalUsersLabel, ov.totalUsers.toString(), cs.onSurface, Modifier.weight(1f))
+                KpiCard(strings.adminActive7dLabel, ov.activeUsers7d.toString(), Color(0xFF38BDF8), Modifier.weight(1f))
             }
             Spacer(modifier = Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                KpiCard("Active Premium", ov.activePremiumUsers.toString(), Color(0xFF4ADE80), Modifier.weight(1f))
-                KpiCard("Free / Expired", ov.freeOrExpiredUsers.toString(), cs.onSurfaceVariant, Modifier.weight(1f))
+                KpiCard(strings.adminActiveSubsLabel, ov.activePremiumUsers.toString(), Color(0xFF4ADE80), Modifier.weight(1f))
+                KpiCard(strings.adminFreeExpiredLabel, ov.freeOrExpiredUsers.toString(), cs.onSurfaceVariant, Modifier.weight(1f))
             }
             Spacer(modifier = Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                KpiCard("Suspended", ov.suspendedUsers.toString(), Color(0xFFF87171), Modifier.weight(1f))
-                KpiCard("Referrals (Qual)", "${ov.totalReferrals} (${ov.successfulReferrals})", cs.onSurface, Modifier.weight(1f))
+                KpiCard(strings.adminSuspendedLabel, ov.suspendedUsers.toString(), Color(0xFFF87171), Modifier.weight(1f))
+                KpiCard(strings.adminReferralsQualLabel, "${ov.totalReferrals} (${ov.successfulReferrals})", cs.onSurface, Modifier.weight(1f))
             }
         }
 
         item {
-            Text("ENGAGEMENT & SYSTEM", color = cs.onSurfaceVariant, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+            Text(strings.adminSystemSectionTitle, color = cs.onSurfaceVariant, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
             Spacer(modifier = Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                KpiCard("Pushes Delivered", ov.notificationsDelivered.toString(), cs.onSurface, Modifier.weight(1f))
-                KpiCard("Active Banners", ov.activeAnnouncements.toString(), cs.onSurface, Modifier.weight(1f))
+                KpiCard(strings.adminPushesDeliveredLabel, ov.notificationsDelivered.toString(), cs.onSurface, Modifier.weight(1f))
+                KpiCard(strings.adminActiveBannersLabel, ov.activeAnnouncements.toString(), cs.onSurface, Modifier.weight(1f))
             }
         }
     }
@@ -133,6 +208,7 @@ fun AdminUsersAndSubscriptionsSection(
     focusSubscriptions: Boolean
 ) {
     val cs = MaterialTheme.colorScheme
+    val strings = LocalAppStrings.current
     val users by businessViewModel.adminUsers.collectAsState()
     val detail by businessViewModel.selectedAdminUserDetail.collectAsState()
     var query by rememberSaveable { mutableStateOf("") }
@@ -152,19 +228,19 @@ fun AdminUsersAndSubscriptionsSection(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    label = { Text("Search email, name, @handle, referral") },
+                    label = { Text(strings.adminSearchUsersHint) },
                     singleLine = true,
                     modifier = Modifier.weight(1f)
                 )
                 Button(onClick = { businessViewModel.adminSearchUsers(query) }) {
-                    Text("Find")
+                    Text(strings.adminFindAction)
                 }
             }
             Spacer(modifier = Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                Text("Showing ${visibleUsers.size} user(s)", color = cs.onSurfaceVariant, fontSize = 12.sp)
+                Text("${strings.adminTabUsers}: ${visibleUsers.size}", color = cs.onSurfaceVariant, fontSize = 12.sp)
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Premium only", color = cs.onSurfaceVariant, fontSize = 12.sp)
+                    Text(strings.adminPremiumOnlyToggle, color = cs.onSurfaceVariant, fontSize = 12.sp)
                     Spacer(modifier = Modifier.width(6.dp))
                     Switch(checked = filterOnlyPremium, onCheckedChange = { filterOnlyPremium = it })
                 }
@@ -242,6 +318,7 @@ private fun AdminUserDetailDialog(
     onSetSuspended: (suspend: Boolean, reason: String?) -> Unit,
     onSetFeatureOverride: (featureKey: String, granted: Boolean?, reason: String) -> Unit
 ) {
+    val strings = LocalAppStrings.current
     val u = detail.user
     var planKey by remember { mutableStateOf("1_month") }
     var daysText by remember { mutableStateOf("30") }
@@ -259,14 +336,14 @@ private fun AdminUserDetailDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("Email: ${u.email.orEmpty()} | Country: ${u.countryCode}", fontSize = 12.sp)
-                Text("Tier: ${if (u.isPremium) "PREMIUM (${u.activePlanKey ?: "custom"})" else "FREE"} | Status: ${u.accountStatus}", fontSize = 12.sp)
+                Text("${u.email.orEmpty()} | ${u.countryCode}", fontSize = 12.sp)
+                Text("${if (u.isPremium) strings.statusActive else strings.statusNone} | ${u.accountStatus}", fontSize = 12.sp)
                 if (!u.premiumExpiresAt.isNullOrBlank()) {
-                    Text("Expires: ${u.premiumExpiresAt}", fontSize = 12.sp, color = Color(0xFF4ADE80))
+                    Text(String.format(Locale.getDefault(), strings.activePlanUntilFormat, u.premiumExpiresAt.take(10)), fontSize = 12.sp, color = Color(0xFF4ADE80))
                 }
 
                 HorizontalDivider()
-                Text("SUBSCRIPTION CONTROL", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                Text(strings.adminTabSubscriptions, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("1_month", "3_months", "6_months", "12_months").forEach { pk ->
                         OutlinedButton(
@@ -281,83 +358,63 @@ private fun AdminUserDetailDialog(
                             },
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                         ) {
-                            Text(pk.replace("_", ""), fontSize = 11.sp, fontWeight = if (planKey == pk) FontWeight.Bold else FontWeight.Normal)
+                            Text(strings.localizedPlanTitle(pk, pk), fontSize = 10.sp, fontWeight = if (planKey == pk) FontWeight.Bold else FontWeight.Normal)
                         }
                     }
                 }
                 OutlinedTextField(
                     value = daysText,
                     onValueChange = { daysText = it.filter { ch -> ch.isDigit() } },
-                    label = { Text("Days (+/-)") },
+                    label = { Text(strings.adminGrantDaysHint) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = reason,
                     onValueChange = { reason = it },
-                    label = { Text("Admin reason / note") },
+                    label = { Text(strings.bioLabel) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                    Text("Count as confirmed paid revenue", fontSize = 12.sp, modifier = Modifier.weight(1f))
-                    Switch(checked = countsAsPaid, onCheckedChange = { countsAsPaid = it })
-                }
                 val parsedDays = daysText.toIntOrNull()?.coerceIn(1, 3650) ?: 30
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Button(onClick = { onModifySub("GRANT", planKey, parsedDays, reason, countsAsPaid) }, modifier = Modifier.weight(1f)) {
-                        Text("Grant", fontSize = 12.sp)
-                    }
-                    Button(onClick = { onModifySub("EXTEND", planKey, parsedDays, reason, countsAsPaid) }, modifier = Modifier.weight(1f)) {
-                        Text("Extend", fontSize = 12.sp)
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedButton(onClick = { onModifySub("SHORTEN", planKey, parsedDays, reason, false) }, modifier = Modifier.weight(1f)) {
-                        Text("Shorten", fontSize = 12.sp)
+                        Text(strings.adminGrantAction, fontSize = 12.sp)
                     }
                     OutlinedButton(onClick = { onModifySub("REVOKE", planKey, 0, reason, false) }, modifier = Modifier.weight(1f)) {
-                        Text("Revoke", fontSize = 12.sp, color = Color(0xFFF87171))
+                        Text(strings.adminRevokeAction, fontSize = 12.sp, color = Color(0xFFF87171))
                     }
                 }
 
                 HorizontalDivider()
-                Text("ACCOUNT ACCESS", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                 val isSuspended = u.accountStatus.equals("SUSPENDED", ignoreCase = true)
                 OutlinedButton(
                     onClick = { onSetSuspended(!isSuspended, reason.ifBlank { "Admin action" }) },
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(if (isSuspended) "Reactivate Account" else "Suspend Account", color = if (isSuspended) Color(0xFF4ADE80) else Color(0xFFF87171))
+                    Text(if (isSuspended) strings.adminUnbanAction else strings.adminBanAction, color = if (isSuspended) Color(0xFF4ADE80) else Color(0xFFF87171))
                 }
 
                 HorizontalDivider()
-                Text("PER-USER FEATURE OVERRIDES", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                listOf("offline_downloads", "batch_downloads", "4k_hdr_streams", "smart_remote", "live_tv").forEach { fKey ->
+                Text(strings.adminFreeOverridesTitle, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                listOf("offline_downloads", "live_tv", "4k_hdr_streams").forEach { fKey ->
                     val currentOverride = detail.featureOverrides[fKey]
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("$fKey (${currentOverride?.toString() ?: "default"})", fontSize = 11.5.sp, modifier = Modifier.weight(1f))
+                        Text("$fKey (${currentOverride?.toString() ?: "-"})", fontSize = 11.5.sp, modifier = Modifier.weight(1f))
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            TextButton(onClick = { onSetFeatureOverride(fKey, true, "Admin grant") }) { Text("Allow", fontSize = 11.sp) }
-                            TextButton(onClick = { onSetFeatureOverride(fKey, false, "Admin block") }) { Text("Block", fontSize = 11.sp) }
-                            TextButton(onClick = { onSetFeatureOverride(fKey, null, "Reset") }) { Text("Reset", fontSize = 11.sp) }
+                            TextButton(onClick = { onSetFeatureOverride(fKey, true, "Admin grant") }) { Text(strings.adminAddOverrideAction, fontSize = 11.sp) }
+                            TextButton(onClick = { onSetFeatureOverride(fKey, false, "Admin block") }) { Text(strings.adminBanAction, fontSize = 11.sp) }
                         }
                     }
                 }
-
-                HorizontalDivider()
-                Text(
-                    text = "History: ${detail.payments.size} payments · ${detail.redemptions.size} redemptions · ${detail.referralsMade.size} referrals",
-                    fontSize = 12.sp
-                )
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
+            TextButton(onClick = onDismiss) { Text(strings.closeAction) }
         }
     )
 }
@@ -365,14 +422,9 @@ private fun AdminUserDetailDialog(
 @Composable
 fun AdminPlansAndPricingSection(businessViewModel: BeyondBusinessViewModel) {
     val cs = MaterialTheme.colorScheme
+    val strings = LocalAppStrings.current
     val plans by businessViewModel.adminPlans.collectAsState()
-    val regionalPricing by businessViewModel.adminRegionalPricing.collectAsState()
     var editingPlan by remember { mutableStateOf<SubscriptionPlan?>(null) }
-
-    var regCountry by rememberSaveable { mutableStateOf("MR") }
-    var regCurrency by rememberSaveable { mutableStateOf("MRU") }
-    var regPlan by rememberSaveable { mutableStateOf("1_month") }
-    var regAmount by rememberSaveable { mutableStateOf("150") }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().testTag("admin_plans_section"),
@@ -380,7 +432,7 @@ fun AdminPlansAndPricingSection(businessViewModel: BeyondBusinessViewModel) {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Text("SUBSCRIPTION PLANS", color = cs.onSurfaceVariant, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+            Text(strings.adminTabPlans, color = cs.onSurfaceVariant, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
         }
         items(plans, key = { it.planKey }) { plan ->
             Row(
@@ -393,67 +445,14 @@ fun AdminPlansAndPricingSection(businessViewModel: BeyondBusinessViewModel) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("${plan.title} (${plan.planKey})", color = cs.onSurface, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                    Text(strings.localizedPlanTitle(plan.planKey, plan.title), color = cs.onSurface, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        text = "$${plan.priceUsd} USD · ${plan.priceMru.toInt()} MRU · ${plan.durationDays}d · Trial ${plan.trialDays}d",
+                        text = "$${plan.priceUsd} USD · ${plan.priceMru.toInt()} MRU · ${String.format(Locale.getDefault(), strings.daysCountFormat, plan.durationDays)}",
                         color = cs.onSurfaceVariant,
                         fontSize = 12.sp
                     )
                 }
-                StatusPill(if (plan.isActive) "ACTIVE" else "HIDDEN")
-            }
-        }
-
-        item {
-            HorizontalDivider(color = cs.outlineVariant)
-            Spacer(modifier = Modifier.height(6.dp))
-            Text("REGIONAL PRICING OVERRIDES", color = cs.onSurfaceVariant, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-            Spacer(modifier = Modifier.height(6.dp))
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(cs.surfaceVariant)
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = regCountry, onValueChange = { regCountry = it.uppercase(Locale.US) }, label = { Text("Country") }, modifier = Modifier.weight(1f), singleLine = true)
-                    OutlinedTextField(value = regCurrency, onValueChange = { regCurrency = it.uppercase(Locale.US) }, label = { Text("Currency") }, modifier = Modifier.weight(1f), singleLine = true)
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = regPlan, onValueChange = { regPlan = it }, label = { Text("Plan Key") }, modifier = Modifier.weight(1f), singleLine = true)
-                    OutlinedTextField(value = regAmount, onValueChange = { regAmount = it }, label = { Text("Amount") }, modifier = Modifier.weight(1f), singleLine = true)
-                }
-                Button(
-                    onClick = {
-                        val amt = regAmount.toDoubleOrNull() ?: return@Button
-                        businessViewModel.adminSaveRegionalPrice(regCountry, regCurrency, regPlan, amt)
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Save Regional Price")
-                }
-            }
-        }
-
-        items(regionalPricing, key = { "${it.countryCode}:${it.planKey}" }) { rp ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(cs.surfaceVariant)
-                    .clickable {
-                        regCountry = rp.countryCode
-                        regCurrency = rp.currencyCode
-                        regPlan = rp.planKey
-                        regAmount = rp.amount.toInt().toString()
-                    }
-                    .padding(12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text("${rp.countryCode} · ${rp.planKey}", color = cs.onSurface, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                Text("${rp.amount} ${rp.currencyCode}", color = Color(0xFF4ADE80), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                StatusPill(if (plan.isActive) "ACTIVE" else "REVOKED")
             }
         }
     }
@@ -476,6 +475,7 @@ private fun EditPlanDialog(
     onDismiss: () -> Unit,
     onSave: (SubscriptionPlan) -> Unit
 ) {
+    val strings = LocalAppStrings.current
     var title by remember { mutableStateOf(plan.title) }
     var usd by remember { mutableStateOf(plan.priceUsd.toString()) }
     var mru by remember { mutableStateOf(plan.priceMru.toInt().toString()) }
@@ -486,17 +486,15 @@ private fun EditPlanDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Edit ${plan.planKey}", fontWeight = FontWeight.Bold) },
+        title = { Text(strings.localizedPlanTitle(plan.planKey, plan.title), fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Title") }, singleLine = true)
-                OutlinedTextField(value = usd, onValueChange = { usd = it }, label = { Text("Price USD") }, singleLine = true)
-                OutlinedTextField(value = mru, onValueChange = { mru = it }, label = { Text("Price MRU") }, singleLine = true)
-                OutlinedTextField(value = discount, onValueChange = { discount = it }, label = { Text("Discount %") }, singleLine = true)
-                OutlinedTextField(value = promo, onValueChange = { promo = it }, label = { Text("Promo Badge") }, singleLine = true)
-                OutlinedTextField(value = trial, onValueChange = { trial = it }, label = { Text("Trial Days") }, singleLine = true)
+                OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text(strings.adminPlanNameLabel) }, singleLine = true)
+                OutlinedTextField(value = usd, onValueChange = { usd = it }, label = { Text("${strings.adminPriceLabel} (USD)") }, singleLine = true)
+                OutlinedTextField(value = mru, onValueChange = { mru = it }, label = { Text("${strings.adminPriceLabel} (MRU)") }, singleLine = true)
+                OutlinedTextField(value = discount, onValueChange = { discount = it }, label = { Text("${strings.savePrefix} %") }, singleLine = true)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                    Text("Visible to users")
+                    Text(strings.statusActive)
                     Switch(checked = active, onCheckedChange = { active = it })
                 }
             }
@@ -516,8 +514,8 @@ private fun EditPlanDialog(
                         )
                     )
                 }
-            ) { Text("Save") }
+            ) { Text(strings.adminSavePlanAction) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = { TextButton(onClick = onDismiss) { Text(strings.cancelAction) } }
     )
 }

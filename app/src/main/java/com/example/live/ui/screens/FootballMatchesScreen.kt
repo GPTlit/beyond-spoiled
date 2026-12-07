@@ -222,6 +222,8 @@ private fun FixtureDateDividerHeader(
         "Today" -> strings.todayLabel
         "Yesterday" -> strings.yesterdayLabel
         "Tomorrow" -> strings.tomorrowLabel
+        "2 Days Ago" -> strings.twoDaysAgoLabel
+        "3 Days Ago" -> strings.threeDaysAgoLabel
         else -> rawLabel
     }
     Column(

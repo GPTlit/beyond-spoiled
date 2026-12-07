@@ -306,33 +306,6 @@ fun MangaCatalogSection(
                 fontSize = 12.5.sp,
                 fontWeight = FontWeight.SemiBold
             )
-
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(colorScheme.surfaceVariant)
-                    .tvFocusable(shape = RoundedCornerShape(8.dp))
-                    .clickable { showEndpointDialog = true }
-                    .padding(horizontal = 10.dp, vertical = 5.dp)
-                    .testTag("manga_api_settings_button"),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Tune,
-                    contentDescription = "Configure Manga API URL",
-                    tint = colorScheme.primary,
-                    modifier = Modifier.size(14.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = sourceLabel,
-                    color = colorScheme.onSurface,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
         }
 
         Spacer(modifier = Modifier.height(10.dp))
@@ -462,12 +435,6 @@ fun MangaCatalogSection(
                                 Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(strings.retryLabel)
-                            }
-                            OutlinedButton(
-                                onClick = { showEndpointDialog = true },
-                                modifier = Modifier.tvFocusable(shape = RoundedCornerShape(10.dp))
-                            ) {
-                                Text("API Server")
                             }
                         }
                     }

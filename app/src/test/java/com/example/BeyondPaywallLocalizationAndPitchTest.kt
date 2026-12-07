@@ -3,6 +3,8 @@ package com.example
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -147,7 +149,7 @@ class BeyondPaywallLocalizationAndPitchTest {
                 )
             }
         }
-        composeRule.onNodeWithText("$5 USD", substring = true).assertIsDisplayed()
+        composeRule.onAllNodesWithText("$5 USD", substring = true).onFirst().assertIsDisplayed()
         composeRule.onNodeWithTag("plan_choose_1_month").performClick()
         composeRule.onNodeWithTag("bankily_checkout_card").assertDoesNotExist()
         composeRule.onNodeWithTag("billing_lazy_column").performScrollToNode(hasTestTag("card_checkout_card"))

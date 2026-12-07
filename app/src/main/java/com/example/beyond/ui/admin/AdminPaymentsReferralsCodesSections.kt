@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -62,12 +61,17 @@ import com.example.beyond.business.ReferralConfigRule
 import com.example.beyond.ui.BankLogoBadge
 import com.example.beyond.ui.StatusPill
 import com.example.beyond.ui.copyToClipboard
+import com.example.prefs.AppLanguage
+import com.example.prefs.LocalAppStrings
 import kotlinx.coroutines.launch
 import java.util.Locale
 
 @Composable
 fun AdminPaymentsAndBankilySection(businessViewModel: BeyondBusinessViewModel) {
     val cs = MaterialTheme.colorScheme
+    val strings = LocalAppStrings.current
+    val isAr = strings.language == AppLanguage.AR
+    val isFr = strings.language == AppLanguage.FR
     val businessState by businessViewModel.state.collectAsState()
     val payments by businessViewModel.adminPayments.collectAsState()
     val cardProviders by businessViewModel.adminCardProviders.collectAsState()
@@ -94,13 +98,31 @@ fun AdminPaymentsAndBankilySection(businessViewModel: BeyondBusinessViewModel) {
         if (statusFilter == "ALL") payments else payments.filter { it.status.equals(statusFilter, ignoreCase = true) }
     }
 
+    fun localizedQueueFilterLabel(st: String): String = when (st) {
+        "PENDING" -> strings.statusPending
+        "NEEDS_MORE_PROOF" -> when {
+            isAr -> "يحتاج إثباتاً أوضح"
+            isFr -> "Preuve requise"
+            else -> "Needs Proof"
+        }
+        "APPROVED" -> strings.statusApproved
+        "REJECTED" -> strings.statusRejected
+        "ALL" -> strings.compAll
+        else -> st
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize().testTag("admin_payments_section"),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Text("MAURITANIAN PAYMENTS VERIFICATION QUEUE", color = cs.onSurfaceVariant, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+            Text(
+                text = strings.adminPendingSubmissionsTitle.uppercase(Locale.US),
+                color = cs.onSurfaceVariant,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold
+            )
             Spacer(modifier = Modifier.height(6.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(listOf("PENDING", "NEEDS_MORE_PROOF", "APPROVED", "REJECTED", "ALL")) { st ->
@@ -112,14 +134,29 @@ fun AdminPaymentsAndBankilySection(businessViewModel: BeyondBusinessViewModel) {
                             .clickable { statusFilter = st }
                             .padding(horizontal = 12.dp, vertical = 7.dp)
                     ) {
-                        Text(st, color = if (active) cs.onPrimary else cs.onSurface, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = localizedQueueFilterLabel(st),
+                            color = if (active) cs.onPrimary else cs.onSurface,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                 }
             }
         }
 
         if (filtered.isEmpty()) {
-            item { Text("No payments in $statusFilter status.", color = cs.onSurfaceVariant, fontSize = 13.sp) }
+            item {
+                Text(
+                    text = when {
+                        isAr -> "لا توجد مدفوعات في حالة: ${localizedQueueFilterLabel(statusFilter)}"
+                        isFr -> "Aucun paiement (${localizedQueueFilterLabel(statusFilter)})"
+                        else -> "No payments in ${localizedQueueFilterLabel(statusFilter)} status."
+                    },
+                    color = cs.onSurfaceVariant,
+                    fontSize = 13.sp
+                )
+            }
         } else {
             items(filtered, key = { it.id }) { p ->
                 Column(
@@ -137,7 +174,7 @@ fun AdminPaymentsAndBankilySection(businessViewModel: BeyondBusinessViewModel) {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "${p.userDisplayName ?: p.userEmail ?: p.userId} · ${p.planKey}",
+                            text = "${p.userDisplayName ?: p.userEmail ?: p.userId} · ${strings.localizedPlanTitle(p.planKey, p.planKey)}",
                             color = cs.onSurface,
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
@@ -146,20 +183,20 @@ fun AdminPaymentsAndBankilySection(businessViewModel: BeyondBusinessViewModel) {
                         StatusPill(p.status)
                     }
                     Text(
-                        text = "${p.paymentMethod.uppercase(Locale.US)} · ${p.amountExpected.toInt()} ${p.currency} · Ref: ${p.referenceCode} · Mode: ${p.activationMode}",
+                        text = "${p.paymentMethod.uppercase(Locale.US)} · ${p.amountExpected.toInt()} ${p.currency} · #${p.referenceCode} · ${p.activationMode}",
                         color = cs.onSurfaceVariant,
                         fontSize = 12.sp
                     )
                     if (!p.targetPhone.isNullOrBlank()) {
                         Text(
-                            text = "Paid To: ${p.targetPhone} · WhatsApp: ${p.targetWhatsapp ?: globalCfg.whatsappNumber}",
+                            text = "${strings.adminPaymentReceiverLabel}: ${p.targetPhone} · WhatsApp: ${p.targetWhatsapp ?: globalCfg.whatsappNumber}",
                             color = cs.onSurfaceVariant,
                             fontSize = 11.5.sp
                         )
                     }
                     if (!p.senderPhone.isNullOrBlank() || !p.transactionReference.isNullOrBlank()) {
                         Text(
-                            text = "Sender: ${p.senderPhone.orEmpty()} · Tx: ${p.transactionReference.orEmpty()}",
+                            text = "${strings.senderPhoneLabel}: ${p.senderPhone.orEmpty()} · ${strings.txIdLabel}: ${p.transactionReference.orEmpty()}",
                             color = cs.onSurface,
                             fontSize = 12.sp
                         )
@@ -177,7 +214,12 @@ fun AdminPaymentsAndBankilySection(businessViewModel: BeyondBusinessViewModel) {
                         )
                     }
                     if (!p.generatedCode.isNullOrBlank()) {
-                        Text("Generated Code: ${p.generatedCode}", color = Color(0xFF4ADE80), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "${strings.promoCodeInputLabel}: ${p.generatedCode}",
+                            color = Color(0xFF4ADE80),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             }
@@ -186,7 +228,12 @@ fun AdminPaymentsAndBankilySection(businessViewModel: BeyondBusinessViewModel) {
         item {
             HorizontalDivider(color = cs.outlineVariant)
             Spacer(modifier = Modifier.height(6.dp))
-            Text("DIRECT CARD PAYMENT LINK", color = cs.onSurfaceVariant, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+            Text(
+                text = strings.payViaInternationalCardTitle.uppercase(Locale.US),
+                color = cs.onSurfaceVariant,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold
+            )
             Spacer(modifier = Modifier.height(6.dp))
             Column(
                 modifier = Modifier
@@ -201,13 +248,21 @@ fun AdminPaymentsAndBankilySection(businessViewModel: BeyondBusinessViewModel) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Enable Pay by Card", color = cs.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Text(strings.payViaInternationalCardTitle, color = cs.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     Switch(checked = cardEnabled, onCheckedChange = { cardEnabled = it })
                 }
                 OutlinedTextField(
                     value = cardPaymentLink,
                     onValueChange = { cardPaymentLink = it },
-                    label = { Text("Card Payment Link (https://...)") },
+                    label = {
+                        Text(
+                            when {
+                                isAr -> "رابط الدفع بالبطاقة (https://...)"
+                                isFr -> "Lien paiement par carte (https://...)"
+                                else -> "Card Payment Link (https://...)"
+                            }
+                        )
+                    },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -227,7 +282,7 @@ fun AdminPaymentsAndBankilySection(businessViewModel: BeyondBusinessViewModel) {
                         .fillMaxWidth()
                         .testTag("admin_save_card_link_button")
                 ) {
-                    Text("Save Card Payment Link", fontWeight = FontWeight.Bold)
+                    Text(strings.adminSavePaymentSettingsAction, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -242,10 +297,18 @@ fun AdminPaymentsAndBankilySection(businessViewModel: BeyondBusinessViewModel) {
                 logoUploadIdx = null
                 if (uri != null && targetIdx != null && targetIdx in localMethods.indices) {
                     coroutineScope.launch {
-                        businessViewModel.repository.encodeImageUriToBase64Jpeg(uri).onSuccess { encoded ->
-                            localMethods = localMethods.toMutableList().apply {
+                        businessViewModel.repository.encodeBankLogoUriToBase64(uri).onSuccess { encoded ->
+                            val updatedMethods = localMethods.toMutableList().apply {
                                 this[targetIdx] = this[targetIdx].copy(logoUrl = encoded)
                             }
+                            localMethods = updatedMethods
+                            businessViewModel.adminSavePaymentSettings(
+                                bankilyEnabled = globalCfg.bankilyEnabled,
+                                cardPaymentsEnabled = cardEnabled,
+                                cardPaymentLink = cardPaymentLink,
+                                whatsappNumber = globalCfg.whatsappNumber,
+                                paymentMethods = updatedMethods
+                            )
                         }
                     }
                 }
@@ -253,7 +316,17 @@ fun AdminPaymentsAndBankilySection(businessViewModel: BeyondBusinessViewModel) {
 
             HorizontalDivider(color = cs.outlineVariant)
             Spacer(modifier = Modifier.height(6.dp))
-            Text("BANKILY, SEDAD, MASRIVI & BIMBANK NUMBERS & LOGOS", color = cs.onSurfaceVariant, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+            Text(
+                text = strings.adminBankMethodsTitle.uppercase(Locale.US),
+                color = cs.onSurfaceVariant,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = strings.adminAutoSavedHint,
+                color = Color(0xFF4ADE80),
+                fontSize = 11.sp
+            )
             Spacer(modifier = Modifier.height(6.dp))
             Column(
                 modifier = Modifier
@@ -310,7 +383,7 @@ fun AdminPaymentsAndBankilySection(businessViewModel: BeyondBusinessViewModel) {
                                         this[idx] = m.copy(phone = v)
                                     }
                                 },
-                                label = { Text("Payment Number") },
+                                label = { Text(strings.adminPaymentReceiverLabel) },
                                 singleLine = true,
                                 modifier = Modifier.weight(1f)
                             )
@@ -321,7 +394,7 @@ fun AdminPaymentsAndBankilySection(businessViewModel: BeyondBusinessViewModel) {
                                         this[idx] = m.copy(whatsappNumber = v)
                                     }
                                 },
-                                label = { Text("WhatsApp Redirect") },
+                                label = { Text("WhatsApp") },
                                 singleLine = true,
                                 modifier = Modifier.weight(1f)
                             )
@@ -331,15 +404,29 @@ fun AdminPaymentsAndBankilySection(businessViewModel: BeyondBusinessViewModel) {
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             OutlinedTextField(
-                                value = if (m.logoUrl.startsWith("data:image")) "(Uploaded logo image)" else m.logoUrl,
+                                value = if (m.logoUrl.startsWith("data:image")) {
+                                    when {
+                                        isAr -> "(تم رفع الشعار وحفظه)"
+                                        isFr -> "(Logo importé et enregistré)"
+                                        else -> "(Uploaded logo saved)"
+                                    }
+                                } else m.logoUrl,
                                 onValueChange = { v ->
-                                    if (!v.startsWith("(Uploaded")) {
+                                    if (!v.startsWith("(")) {
                                         localMethods = localMethods.toMutableList().apply {
                                             this[idx] = m.copy(logoUrl = v)
                                         }
                                     }
                                 },
-                                label = { Text("Bank Logo URL") },
+                                label = {
+                                    Text(
+                                        when {
+                                            isAr -> "رابط أو ملف الشعار"
+                                            isFr -> "URL ou fichier logo"
+                                            else -> "Bank Logo URL"
+                                        }
+                                    )
+                                },
                                 singleLine = true,
                                 modifier = Modifier
                                     .weight(1f)
@@ -354,7 +441,7 @@ fun AdminPaymentsAndBankilySection(businessViewModel: BeyondBusinessViewModel) {
                                 },
                                 modifier = Modifier.testTag("admin_bank_logo_upload_${m.methodKey}")
                             ) {
-                                Text("Upload Logo", fontSize = 11.5.sp)
+                                Text(strings.adminUploadLogoAction, fontSize = 11.5.sp)
                             }
                         }
                     }
@@ -373,7 +460,7 @@ fun AdminPaymentsAndBankilySection(businessViewModel: BeyondBusinessViewModel) {
                         .fillMaxWidth()
                         .testTag("admin_save_bank_methods_button")
                 ) {
-                    Text("Save Bank Numbers & Logos", fontWeight = FontWeight.Bold)
+                    Text(strings.adminSavePaymentSettingsAction, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -382,7 +469,12 @@ fun AdminPaymentsAndBankilySection(businessViewModel: BeyondBusinessViewModel) {
             item {
                 HorizontalDivider(color = cs.outlineVariant)
                 Spacer(modifier = Modifier.height(6.dp))
-                Text("CARD PAYMENT PROVIDERS", color = cs.onSurfaceVariant, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    text = strings.payViaInternationalCardTitle.uppercase(Locale.US),
+                    color = cs.onSurfaceVariant,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold
+                )
             }
             items(cardProviders, key = { it.providerKey }) { cp ->
                 CardProviderEditorRow(
@@ -397,14 +489,30 @@ fun AdminPaymentsAndBankilySection(businessViewModel: BeyondBusinessViewModel) {
         var adminNote by remember { mutableStateOf(target.adminNote.orEmpty()) }
         AlertDialog(
             onDismissRequest = { reviewTarget = null },
-            title = { Text("Review ${target.paymentMethod.uppercase(Locale.US)} #${target.referenceCode}", fontWeight = FontWeight.Bold) },
+            title = {
+                Text(
+                    text = "${target.paymentMethod.uppercase(Locale.US)} #${target.referenceCode}",
+                    fontWeight = FontWeight.Bold
+                )
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("${target.userEmail ?: target.userId} · ${target.planKey} (${target.amountExpected.toInt()} ${target.currency})", fontSize = 12.5.sp)
+                    Text(
+                        text = "${target.userEmail ?: target.userId} · ${strings.localizedPlanTitle(target.planKey, target.planKey)} (${target.amountExpected.toInt()} ${target.currency})",
+                        fontSize = 12.5.sp
+                    )
                     OutlinedTextField(
                         value = adminNote,
                         onValueChange = { adminNote = it },
-                        label = { Text("Note for user / audit") },
+                        label = {
+                            Text(
+                                when {
+                                    isAr -> "ملاحظة للمستخدم"
+                                    isFr -> "Note pour l'utilisateur"
+                                    else -> "Note for user / audit"
+                                }
+                            )
+                        },
                         modifier = Modifier.fillMaxWidth()
                     )
                     Button(
@@ -413,32 +521,58 @@ fun AdminPaymentsAndBankilySection(businessViewModel: BeyondBusinessViewModel) {
                             reviewTarget = null
                         },
                         modifier = Modifier.fillMaxWidth()
-                    ) { Text("Approve & Activate Direct") }
+                    ) {
+                        Text(
+                            when {
+                                isAr -> "قبول وتفعيل الحساب مباشرة"
+                                isFr -> "Approuver et activer"
+                                else -> "Approve & Activate Direct"
+                            }
+                        )
+                    }
                     Button(
                         onClick = {
                             businessViewModel.adminReviewBankilyPayment(target.id, "APPROVE_CODE", adminNote)
                             reviewTarget = null
                         },
                         modifier = Modifier.fillMaxWidth()
-                    ) { Text("Approve & Generate Code") }
+                    ) {
+                        Text(
+                            when {
+                                isAr -> "قبول وتوليد كود لمرة واحدة"
+                                isFr -> "Approuver et générer un code"
+                                else -> "Approve & Generate Code"
+                            }
+                        )
+                    }
                     OutlinedButton(
                         onClick = {
                             businessViewModel.adminReviewBankilyPayment(target.id, "REQUEST_MORE_PROOF", adminNote)
                             reviewTarget = null
                         },
                         modifier = Modifier.fillMaxWidth()
-                    ) { Text("Request Clearer Screenshot") }
+                    ) {
+                        Text(
+                            when {
+                                isAr -> "طلب صورة إيصال أوضح"
+                                isFr -> "Demander une capture plus claire"
+                                else -> "Request Clearer Screenshot"
+                            }
+                        )
+                    }
                     OutlinedButton(
                         onClick = {
                             businessViewModel.adminReviewBankilyPayment(target.id, "REJECT", adminNote)
                             reviewTarget = null
                         },
                         modifier = Modifier.fillMaxWidth()
-                    ) { Text("Reject Payment", color = Color(0xFFF87171)) }
+                    ) {
+                        Text(strings.adminRejectAction, color = Color(0xFFF87171))
+                    }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { reviewTarget = null }) { Text("Close") }
+                TextButton(onClick = { reviewTarget = null }) { Text(strings.closeAction) }
             }
         )
     }
@@ -446,7 +580,7 @@ fun AdminPaymentsAndBankilySection(businessViewModel: BeyondBusinessViewModel) {
     previewUrl?.let { url ->
         AlertDialog(
             onDismissRequest = { previewUrl = null },
-            title = { Text("Bankily Receipt Screenshot") },
+            title = { Text(strings.attachScreenshotLabel) },
             text = {
                 AsyncImage(
                     model = url,
@@ -456,7 +590,7 @@ fun AdminPaymentsAndBankilySection(businessViewModel: BeyondBusinessViewModel) {
                 )
             },
             confirmButton = {
-                TextButton(onClick = { previewUrl = null }) { Text("Close") }
+                TextButton(onClick = { previewUrl = null }) { Text(strings.closeAction) }
             }
         )
     }
@@ -465,6 +599,7 @@ fun AdminPaymentsAndBankilySection(businessViewModel: BeyondBusinessViewModel) {
 @Composable
 private fun CardProviderEditorRow(provider: CardProviderConfig, onSave: (CardProviderConfig) -> Unit) {
     val cs = MaterialTheme.colorScheme
+    val strings = LocalAppStrings.current
     var enabled by remember(provider) { mutableStateOf(provider.isEnabled) }
     var mode by remember(provider) { mutableStateOf(provider.mode) }
     var checkoutUrl by remember(provider) { mutableStateOf(provider.checkoutUrlTemplate.orEmpty()) }
@@ -499,7 +634,7 @@ private fun CardProviderEditorRow(provider: CardProviderConfig, onSave: (CardPro
             onClick = { onSave(provider.copy(isEnabled = enabled, mode = mode, checkoutUrlTemplate = checkoutUrl.trim().ifBlank { null })) },
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text("Save ${provider.displayName}")
+            Text("${strings.saveAction} ${provider.displayName}")
         }
     }
 }
@@ -507,6 +642,9 @@ private fun CardProviderEditorRow(provider: CardProviderConfig, onSave: (CardPro
 @Composable
 fun AdminReferralsSection(businessViewModel: BeyondBusinessViewModel) {
     val cs = MaterialTheme.colorScheme
+    val strings = LocalAppStrings.current
+    val isAr = strings.language == AppLanguage.AR
+    val isFr = strings.language == AppLanguage.FR
     val configs by businessViewModel.adminReferralConfigs.collectAsState()
     val referrals by businessViewModel.adminReferrals.collectAsState()
     val rewards by businessViewModel.adminReferralRewards.collectAsState()
@@ -518,7 +656,12 @@ fun AdminReferralsSection(businessViewModel: BeyondBusinessViewModel) {
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item {
-            Text("PLAN REFERRAL RULES", color = cs.onSurfaceVariant, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+            Text(
+                text = strings.rewardTiersTitle.uppercase(Locale.US),
+                color = cs.onSurfaceVariant,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold
+            )
         }
         items(configs, key = { it.planKey }) { rule ->
             Row(
@@ -531,21 +674,30 @@ fun AdminReferralsSection(businessViewModel: BeyondBusinessViewModel) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("${rule.planKey} · ${rule.inviterRewardType}", color = cs.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Text("${strings.localizedPlanTitle(rule.planKey, rule.planKey)} · ${rule.inviterRewardType}", color = cs.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        text = "Value: ${rule.inviterRewardValue} · Threshold: ${rule.milestoneThreshold} · Invited Bonus: ${rule.invitedBonusDays}d",
+                        text = when {
+                            isAr -> "المكافأة: ${rule.inviterRewardValue} · المطلوب: ${rule.milestoneThreshold} · هدية المدعو: ${rule.invitedBonusDays} يوم"
+                            isFr -> "Valeur: ${rule.inviterRewardValue} · Seuil: ${rule.milestoneThreshold} · Bonus invité: ${rule.invitedBonusDays}j"
+                            else -> "Value: ${rule.inviterRewardValue} · Threshold: ${rule.milestoneThreshold} · Invited Bonus: ${rule.invitedBonusDays}d"
+                        },
                         color = cs.onSurfaceVariant,
                         fontSize = 12.sp
                     )
                 }
-                StatusPill(if (rule.isActive) "ACTIVE" else "OFF")
+                StatusPill(if (rule.isActive) "ACTIVE" else "EXPIRED")
             }
         }
 
         item {
             HorizontalDivider(color = cs.outlineVariant)
             Spacer(modifier = Modifier.height(6.dp))
-            Text("REFERRAL LOG (${referrals.size}) · REWARDS (${rewards.size})", color = cs.onSurfaceVariant, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+            Text(
+                text = "${strings.referralActivityTitle} (${referrals.size} · ${rewards.size})",
+                color = cs.onSurfaceVariant,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold
+            )
         }
         items(referrals, key = { it.id }) { ref ->
             Column(
@@ -557,17 +709,32 @@ fun AdminReferralsSection(businessViewModel: BeyondBusinessViewModel) {
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Code ${ref.referralCodeUsed} · ${ref.qualifyingPlanKey ?: "pending"}", color = cs.onSurface, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text("${ref.referralCodeUsed} · ${ref.qualifyingPlanKey ?: strings.statusPending}", color = cs.onSurface, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     StatusPill(ref.status)
                 }
-                Text("Inviter: ${ref.inviterUserId} -> Invited: ${ref.invitedUserId}", color = cs.onSurfaceVariant, fontSize = 11.5.sp)
+                Text("${ref.inviterUserId} -> ${ref.invitedUserId}", color = cs.onSurfaceVariant, fontSize = 11.5.sp)
                 if (ref.status != "FRAUD_BLOCKED" && ref.status != "REVERSED") {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { businessViewModel.adminReverseReferral(ref.id, false, "Admin reversal") }) {
-                            Text("Reverse", fontSize = 11.5.sp)
+                            Text(
+                                text = when {
+                                    isAr -> "إرجاع المكافأة"
+                                    isFr -> "Annuler"
+                                    else -> "Reverse"
+                                },
+                                fontSize = 11.5.sp
+                            )
                         }
                         OutlinedButton(onClick = { businessViewModel.adminReverseReferral(ref.id, true, "Suspicious referral fraud") }) {
-                            Text("Flag Fraud", fontSize = 11.5.sp, color = Color(0xFFF87171))
+                            Text(
+                                text = when {
+                                    isAr -> "تحديد كاحتيال"
+                                    isFr -> "Fraude"
+                                    else -> "Flag Fraud"
+                                },
+                                fontSize = 11.5.sp,
+                                color = Color(0xFFF87171)
+                            )
                         }
                     }
                 }
@@ -581,13 +748,39 @@ fun AdminReferralsSection(businessViewModel: BeyondBusinessViewModel) {
         var active by remember { mutableStateOf(r.isActive) }
         AlertDialog(
             onDismissRequest = { editingRule = null },
-            title = { Text("Edit Referral Rule (${r.planKey})") },
+            title = { Text("${strings.localizedPlanTitle(r.planKey, r.planKey)}") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = value, onValueChange = { value = it }, label = { Text("Reward Value (months or %)") }, singleLine = true)
-                    OutlinedTextField(value = threshold, onValueChange = { threshold = it }, label = { Text("Milestone Threshold") }, singleLine = true)
+                    OutlinedTextField(
+                        value = value,
+                        onValueChange = { value = it },
+                        label = {
+                            Text(
+                                when {
+                                    isAr -> "قيمة المكافأة"
+                                    isFr -> "Valeur de récompense"
+                                    else -> "Reward Value"
+                                }
+                            )
+                        },
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = threshold,
+                        onValueChange = { threshold = it },
+                        label = {
+                            Text(
+                                when {
+                                    isAr -> "عدد الأصدقاء المطلوب"
+                                    isFr -> "Nombre d'amis requis"
+                                    else -> "Milestone Threshold"
+                                }
+                            )
+                        },
+                        singleLine = true
+                    )
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Active")
+                        Text(strings.statusActive)
                         Switch(checked = active, onCheckedChange = { active = it })
                     }
                 }
@@ -602,9 +795,9 @@ fun AdminReferralsSection(businessViewModel: BeyondBusinessViewModel) {
                         )
                     )
                     editingRule = null
-                }) { Text("Save") }
+                }) { Text(strings.saveAction) }
             },
-            dismissButton = { TextButton(onClick = { editingRule = null }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { editingRule = null }) { Text(strings.cancelAction) } }
         )
     }
 }
@@ -613,6 +806,9 @@ fun AdminReferralsSection(businessViewModel: BeyondBusinessViewModel) {
 fun AdminCodesSection(businessViewModel: BeyondBusinessViewModel) {
     val context = LocalContext.current
     val cs = MaterialTheme.colorScheme
+    val strings = LocalAppStrings.current
+    val isAr = strings.language == AppLanguage.AR
+    val isFr = strings.language == AppLanguage.FR
     val codes by businessViewModel.adminCodes.collectAsState()
 
     var selectedPlan by rememberSaveable { mutableStateOf("1_month") }
@@ -644,7 +840,8 @@ fun AdminCodesSection(businessViewModel: BeyondBusinessViewModel) {
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("GENERATE SINGLE-USE CODES", color = cs.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Text(strings.adminCreateCodeTitle, color = cs.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Text(strings.adminCodeSingleUseNotice, color = cs.onSurfaceVariant, fontSize = 11.5.sp)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(listOf("1_month", "3_months", "6_months", "12_months")) { pk ->
                         val active = selectedPlan == pk
@@ -655,7 +852,12 @@ fun AdminCodesSection(businessViewModel: BeyondBusinessViewModel) {
                                 .clickable { selectedPlan = pk }
                                 .padding(horizontal = 10.dp, vertical = 6.dp)
                         ) {
-                            Text(pk, color = if (active) cs.onPrimary else cs.onSurface, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = strings.localizedPlanTitle(pk, pk),
+                                color = if (active) cs.onPrimary else cs.onSurface,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
                     }
                 }
@@ -663,14 +865,30 @@ fun AdminCodesSection(businessViewModel: BeyondBusinessViewModel) {
                     OutlinedTextField(
                         value = countStr,
                         onValueChange = { countStr = it.filter { c -> c.isDigit() } },
-                        label = { Text("Qty (1-50)") },
+                        label = {
+                            Text(
+                                when {
+                                    isAr -> "العدد (1-50)"
+                                    isFr -> "Qté (1-50)"
+                                    else -> "Qty (1-50)"
+                                }
+                            )
+                        },
                         singleLine = true,
                         modifier = Modifier.weight(1f)
                     )
                     OutlinedTextField(
                         value = codeType,
                         onValueChange = { codeType = it },
-                        label = { Text("Type") },
+                        label = {
+                            Text(
+                                when {
+                                    isAr -> "النوع"
+                                    isFr -> "Type"
+                                    else -> "Type"
+                                }
+                            )
+                        },
                         singleLine = true,
                         modifier = Modifier.weight(1f)
                     )
@@ -678,7 +896,15 @@ fun AdminCodesSection(businessViewModel: BeyondBusinessViewModel) {
                 OutlinedTextField(
                     value = campaignName,
                     onValueChange = { campaignName = it },
-                    label = { Text("Campaign / Label (optional)") },
+                    label = {
+                        Text(
+                            when {
+                                isAr -> "اسم الحملة أو الملاحظة (اختياري)"
+                                isFr -> "Nom de campagne (optionnel)"
+                                else -> "Campaign / Label (optional)"
+                            }
+                        )
+                    },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -689,7 +915,7 @@ fun AdminCodesSection(businessViewModel: BeyondBusinessViewModel) {
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Generate Codes", fontWeight = FontWeight.Bold)
+                    Text(strings.adminGenerateSingleUseCode, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -698,7 +924,7 @@ fun AdminCodesSection(businessViewModel: BeyondBusinessViewModel) {
             OutlinedTextField(
                 value = search,
                 onValueChange = { search = it },
-                label = { Text("Search generated codes (${filtered.size})") },
+                label = { Text("${strings.searchTitle} (${filtered.size})") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -716,20 +942,23 @@ fun AdminCodesSection(businessViewModel: BeyondBusinessViewModel) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(entry.code, color = cs.onSurface, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold)
                     Text(
-                        text = "${entry.planKey} (${entry.durationDays}d) · Uses ${entry.usesCount}/${entry.maxUses} · ${entry.campaignName ?: entry.codeType}",
+                        text = "${strings.localizedPlanTitle(entry.planKey, entry.planKey)} · ${String.format(Locale.US, strings.daysCountFormat, entry.durationDays)} · ${entry.usesCount}/1 · ${entry.campaignName ?: entry.codeType}",
                         color = cs.onSurfaceVariant,
                         fontSize = 11.5.sp
                     )
                 }
-                IconButton(onClick = { copyToClipboard(context, "Code", entry.code) }) {
-                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy", modifier = Modifier.size(18.dp))
+                IconButton(onClick = { copyToClipboard(context, strings.promoCodeInputLabel, entry.code) }) {
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = strings.copyNumberAction, modifier = Modifier.size(18.dp))
                 }
                 if (!entry.isRevoked && entry.usesCount < entry.maxUses) {
-                    TextButton(onClick = { businessViewModel.adminRevokeCode(entry.code) }) {
-                        Text("Revoke", color = Color(0xFFF87171), fontSize = 12.sp)
+                    TextButton(
+                        onClick = { businessViewModel.adminRevokeCode(entry.code) },
+                        modifier = Modifier.testTag("admin_revoke_code_${entry.code}")
+                    ) {
+                        Text(strings.adminRevokeAction, color = Color(0xFFF87171), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 } else {
-                    StatusPill(if (entry.isRevoked) "REVOKED" else "REDEEMED")
+                    StatusPill(if (entry.isRevoked) "REVOKED" else "APPROVED")
                 }
             }
         }

@@ -12,6 +12,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -33,11 +36,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.CardGiftcard
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.CreditCard
 import androidx.compose.material.icons.rounded.GroupAdd
@@ -45,8 +52,10 @@ import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Swipe
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -64,34 +73,42 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.example.R
 import com.example.beyond.business.BankilySubmitResult
 import com.example.beyond.business.BeyondBootstrapState
 import com.example.beyond.business.SubscriptionPlan
 import com.example.beyond.business.WhatsAppPaymentRedirectHelper
+import com.example.prefs.AppLanguage
 import com.example.prefs.LocalAppStrings
+import kotlinx.coroutines.launch
 import java.security.SecureRandom
 import java.util.Locale
 
-private enum class BillingSheetTab(val label: String) {
-    PLANS_AND_PAY("Plans & Pay"),
-    REDEEM("Redeem Code"),
-    REFERRALS("Referrals")
+private enum class BillingSheetTab {
+    PLANS_AND_PAY,
+    REDEEM,
+    REFERRALS
 }
 
 @Composable
@@ -120,6 +137,9 @@ fun SubscriptionAndBankilySheet(
     val context = LocalContext.current
     val cs = MaterialTheme.colorScheme
     val strings = LocalAppStrings.current
+    val isAr = strings.language == AppLanguage.AR
+    val isFr = strings.language == AppLanguage.FR
+    val scope = rememberCoroutineScope()
     val isPrem = state.entitlements.effectiveIsPremium()
     val detectedCountry = state.effectiveCountryCode()
     val isMauritania = detectedCountry.equals("MR", ignoreCase = true)
@@ -182,7 +202,15 @@ fun SubscriptionAndBankilySheet(
             runCatching {
                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(waUrl)))
             }.onFailure {
-                Toast.makeText(context, "Open WhatsApp to send your payment screenshot", Toast.LENGTH_SHORT).show()
+                Toast.makeText(
+                    context,
+                    when {
+                        isAr -> "افتح واتساب لإرسال صورة إيصال الدفع"
+                        isFr -> "Ouvrez WhatsApp pour envoyer votre capture de paiement"
+                        else -> "Open WhatsApp to send your payment screenshot"
+                    },
+                    Toast.LENGTH_SHORT
+                ).show()
             }
         }
     }
@@ -215,14 +243,21 @@ fun SubscriptionAndBankilySheet(
             Spacer(modifier = Modifier.width(4.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Beyond Premium",
+                    text = strings.subscriptionHeaderTitle,
                     color = cs.onBackground,
                     fontSize = 19.sp,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
                     text = if (isPrem) {
-                        "Active: ${state.entitlements.activePlanKey ?: "Premium"} (${state.entitlements.daysRemaining}d left)"
+                        val activePlanLabel = state.entitlements.activePlanKey?.let {
+                            strings.localizedPlanTitle(it, it)
+                        } ?: "Premium"
+                        when {
+                            isAr -> "${strings.statusActive}: $activePlanLabel (${String.format(Locale.US, strings.daysCountFormat, state.entitlements.daysRemaining)})"
+                            isFr -> "${strings.statusActive}: $activePlanLabel (${String.format(Locale.US, strings.daysCountFormat, state.entitlements.daysRemaining)})"
+                            else -> "Active: $activePlanLabel (${state.entitlements.daysRemaining}d left)"
+                        }
                     } else {
                         "${strings.detectedRegionLabel}: $detectedCountry"
                     },
@@ -246,16 +281,21 @@ fun SubscriptionAndBankilySheet(
             tabs.forEach { tab ->
                 val active = selectedTab == tab
                 val label = when (tab) {
-                    BillingSheetTab.PLANS_AND_PAY -> tab.label
+                    BillingSheetTab.PLANS_AND_PAY -> strings.plansAndPayTab
                     BillingSheetTab.REDEEM -> strings.redeemCodeAction
-                    BillingSheetTab.REFERRALS -> tab.label
+                    BillingSheetTab.REFERRALS -> strings.referralsTab
                 }
+                val bg by animateColorAsState(
+                    targetValue = if (active) cs.primary else cs.surfaceVariant,
+                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                    label = "billing_tab_bg"
+                )
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(40.dp)
+                        .height(42.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(if (active) cs.primary else cs.surfaceVariant)
+                        .background(bg)
                         .clickable { selectedTab = tab }
                         .testTag("billing_tab_${tab.name.lowercase()}"),
                     contentAlignment = Alignment.Center
@@ -290,13 +330,13 @@ fun SubscriptionAndBankilySheet(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = "Sign in to activate & sync Premium",
+                            text = strings.signInNeededTitle,
                             color = cs.onSurface,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Your subscription, Bankily proof history, codes, and referrals tie securely to your Google account.",
+                            text = strings.signInToSubscribeMsg,
                             color = cs.onSurfaceVariant,
                             fontSize = 12.5.sp
                         )
@@ -304,7 +344,7 @@ fun SubscriptionAndBankilySheet(
                             onClick = onSignInRequested,
                             modifier = Modifier.fillMaxWidth().height(46.dp)
                         ) {
-                            Text("Sign In with Google", fontWeight = FontWeight.Bold)
+                            Text(strings.signInWithGoogle, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -333,7 +373,19 @@ fun SubscriptionAndBankilySheet(
                                 )
                             }
                             Text(
-                                text = if (isMauritania) "MRU · Local Banks" else "Global · Card / Code",
+                                text = if (isMauritania) {
+                                    when {
+                                        isAr -> "أوقية · بنوك موريتانيا"
+                                        isFr -> "MRU · Banques locales"
+                                        else -> "MRU · Local Banks"
+                                    }
+                                } else {
+                                    when {
+                                        isAr -> "عالمي · بطاقة / كود"
+                                        isFr -> "Global · Carte / Code"
+                                        else -> "Global · Card / Code"
+                                    }
+                                },
                                 color = cs.onSurfaceVariant,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium
@@ -342,82 +394,282 @@ fun SubscriptionAndBankilySheet(
                     }
 
                     if (checkoutStep == 0 || selectedPlan == null) {
-                        items(activePlans, key = { it.planKey }) { plan ->
-                            val resolved = state.resolvePrice(plan, detectedCountry)
-                            val isSelected = selectedPlan?.planKey == plan.planKey
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(if (isSelected) cs.surfaceVariant else cs.surface)
-                                    .border(
-                                        width = if (isSelected) 2.dp else 1.dp,
-                                        color = if (isSelected) cs.primary else cs.outlineVariant,
-                                        shape = RoundedCornerShape(14.dp)
-                                    )
-                                    .clickable {
-                                        selectedPlanKey = plan.planKey
-                                        checkoutStep = 1
-                                    }
-                                    .padding(14.dp)
-                                    .testTag("plan_card_${plan.planKey}"),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text(
-                                            text = plan.title,
-                                            color = cs.onSurface,
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        plan.promoLabel?.takeIf { it.isNotBlank() }?.let { promo ->
-                                            Box(
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(6.dp))
-                                                    .background(cs.primary)
-                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                                            ) {
-                                                Text(
-                                                    text = promo,
-                                                    color = cs.onPrimary,
-                                                    fontSize = 10.sp,
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                            }
+                        if (activePlans.isNotEmpty()) {
+                            item {
+                                val initialIdx = remember(activePlans, selectedPlanKey) {
+                                    activePlans.indexOfFirst { it.planKey == selectedPlanKey }.coerceAtLeast(0)
+                                }
+                                val pagerState = rememberPagerState(
+                                    initialPage = initialIdx,
+                                    pageCount = { activePlans.size }
+                                )
+
+                                LaunchedEffect(pagerState.currentPage) {
+                                    activePlans.getOrNull(pagerState.currentPage)?.let { p ->
+                                        if (selectedPlanKey != p.planKey) {
+                                            selectedPlanKey = p.planKey
                                         }
                                     }
-                                    Spacer(modifier = Modifier.height(3.dp))
-                                    Text(
-                                        text = "${plan.durationDays} days · ${resolved.formatted}",
-                                        color = cs.onSurfaceVariant,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
                                 }
-                                Button(
-                                    onClick = {
-                                        selectedPlanKey = plan.planKey
-                                        checkoutStep = 1
-                                    },
-                                    modifier = Modifier.testTag("plan_choose_${plan.planKey}")
-                                ) {
-                                    Text(strings.choosePlanAction, fontWeight = FontWeight.Bold)
+
+                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    // Compact 4-plan price overview strip synced two-way with HorizontalPager
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("plan_quick_compare_strip"),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        activePlans.forEachIndexed { idx, plan ->
+                                            val resolved = state.resolvePrice(plan, detectedCountry)
+                                            val isSelected = pagerState.currentPage == idx
+                                            val pillBg by animateColorAsState(
+                                                targetValue = if (isSelected) cs.primary else cs.surfaceVariant,
+                                                animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                                label = "strip_bg"
+                                            )
+                                             Column(
+                                                 modifier = Modifier
+                                                     .weight(1f)
+                                                     .clip(RoundedCornerShape(12.dp))
+                                                     .background(pillBg)
+                                                     .clickable {
+                                                         selectedPlanKey = plan.planKey
+                                                         scope.launch {
+                                                             pagerState.animateScrollToPage(idx)
+                                                         }
+                                                     }
+                                                     .padding(horizontal = 6.dp, vertical = 8.dp)
+                                                     .testTag("plan_strip_${plan.planKey}"),
+                                                 horizontalAlignment = Alignment.CenterHorizontally,
+                                                 verticalArrangement = Arrangement.spacedBy(2.dp)
+                                             ) {
+                                                 Text(
+                                                     text = String.format(Locale.US, strings.daysCountFormat, plan.durationDays),
+                                                     color = if (isSelected) cs.onPrimary.copy(alpha = 0.85f) else cs.onSurfaceVariant,
+                                                     fontSize = 10.5.sp,
+                                                     fontWeight = FontWeight.Medium,
+                                                     maxLines = 1
+                                                 )
+                                                 Text(
+                                                     text = resolved.formatted,
+                                                     color = if (isSelected) cs.onPrimary else cs.onSurface,
+                                                     fontSize = 12.sp,
+                                                     fontWeight = FontWeight.ExtraBold,
+                                                     maxLines = 1,
+                                                     overflow = TextOverflow.Ellipsis
+                                                 )
+                                             }
+                                         }
+                                     }
+
+                                     // Swipe hint
+                                     Row(
+                                         modifier = Modifier.fillMaxWidth(),
+                                         horizontalArrangement = Arrangement.Center,
+                                         verticalAlignment = Alignment.CenterVertically
+                                     ) {
+                                         Icon(Icons.Rounded.Swipe, contentDescription = null, tint = cs.primary, modifier = Modifier.size(16.dp))
+                                         Spacer(modifier = Modifier.width(6.dp))
+                                         Text(
+                                             text = strings.swipePlansHint,
+                                             color = cs.onSurfaceVariant,
+                                             fontSize = 12.sp,
+                                             fontWeight = FontWeight.Medium
+                                         )
+                                     }
+
+                                     // Atmospheric Glow Borderless Plan Card Carousel (inspired by stacked dark/light card)
+                                     HorizontalPager(
+                                         state = pagerState,
+                                         contentPadding = PaddingValues(horizontal = 10.dp),
+                                         pageSpacing = 12.dp,
+                                         modifier = Modifier
+                                             .fillMaxWidth()
+                                             .testTag("plans_horizontal_pager")
+                                     ) { pageIdx ->
+                                         val plan = activePlans[pageIdx]
+                                         val resolved = state.resolvePrice(plan, detectedCountry)
+                                         val benefits = strings.localizedPlanBenefits(emptyList())
+                                         val planTitle = strings.localizedPlanTitle(plan.planKey, plan.title)
+                                         val isDarkSurface = cs.background.luminance() < 0.5f
+                                         val glowAccent = when (pageIdx % 4) {
+                                             0 -> Color(0xFF4F7FFF)
+                                             1 -> Color(0xFF22C55E)
+                                             2 -> Color(0xFFA855F7)
+                                             else -> Color(0xFFF59E0B)
+                                         }
+                                         val cardBaseColor = if (isDarkSurface) Color(0xFF12151C) else Color(0xFFFFFFFF)
+                                         val innerSurfaceColor = if (isDarkSurface) Color(0xFF171B24) else Color(0xFFF6F8FC)
+                                         val localizedPromo = plan.promoLabel?.takeIf { it.isNotBlank() }?.let { raw ->
+                                             when {
+                                                 isAr && plan.discountPercent > 0 -> "${strings.savePrefix} ${plan.discountPercent.toInt()}%"
+                                                 isFr && plan.discountPercent > 0 -> "${strings.savePrefix} ${plan.discountPercent.toInt()}%"
+                                                 isAr && raw.equals("Popular", ignoreCase = true) -> "الأكثر طلباً"
+                                                 isAr && raw.equals("Best Value", ignoreCase = true) -> "أفضل قيمة"
+                                                 isFr && raw.equals("Popular", ignoreCase = true) -> "Populaire"
+                                                 isFr && raw.equals("Best Value", ignoreCase = true) -> "Meilleur choix"
+                                                 else -> raw
+                                             }
+                                         }
+
+                                         Column(
+                                             modifier = Modifier
+                                                 .fillMaxWidth()
+                                                 .clip(RoundedCornerShape(24.dp))
+                                                 .background(
+                                                     Brush.verticalGradient(
+                                                         colors = listOf(
+                                                             glowAccent.copy(alpha = if (isDarkSurface) 0.34f else 0.16f),
+                                                             cardBaseColor,
+                                                             cardBaseColor
+                                                         )
+                                                     )
+                                                 )
+                                                 .padding(20.dp)
+                                                 .testTag("plan_card_${plan.planKey}"),
+                                             verticalArrangement = Arrangement.spacedBy(14.dp)
+                                         ) {
+                                             Row(
+                                                 modifier = Modifier.fillMaxWidth(),
+                                                 horizontalArrangement = Arrangement.SpaceBetween,
+                                                 verticalAlignment = Alignment.CenterVertically
+                                             ) {
+                                                 Column(modifier = Modifier.weight(1f)) {
+                                                     Text(
+                                                         text = planTitle,
+                                                         color = cs.onSurface,
+                                                         fontSize = 21.sp,
+                                                         fontWeight = FontWeight.ExtraBold
+                                                     )
+                                                     Text(
+                                                         text = String.format(Locale.US, strings.daysCountFormat, plan.durationDays),
+                                                         color = cs.onSurfaceVariant,
+                                                         fontSize = 13.sp,
+                                                         fontWeight = FontWeight.Medium
+                                                     )
+                                                 }
+                                                 if (!localizedPromo.isNullOrBlank()) {
+                                                     Box(
+                                                         modifier = Modifier
+                                                             .clip(RoundedCornerShape(999.dp))
+                                                             .background(Color(0xFF16A34A))
+                                                             .padding(horizontal = 11.dp, vertical = 5.dp)
+                                                     ) {
+                                                         Text(
+                                                             text = localizedPromo,
+                                                             color = Color.White,
+                                                             fontSize = 11.5.sp,
+                                                             fontWeight = FontWeight.Bold
+                                                         )
+                                                     }
+                                                 }
+                                             }
+
+                                             Text(
+                                                 text = resolved.formatted,
+                                                 color = glowAccent,
+                                                 fontSize = 32.sp,
+                                                 fontWeight = FontWeight.Black
+                                             )
+
+                                             Column(
+                                                 modifier = Modifier
+                                                     .fillMaxWidth()
+                                                     .clip(RoundedCornerShape(16.dp))
+                                                     .background(innerSurfaceColor)
+                                                     .padding(horizontal = 14.dp, vertical = 12.dp),
+                                                 verticalArrangement = Arrangement.spacedBy(10.dp)
+                                             ) {
+                                                 Text(
+                                                     text = strings.includedInPlanTitle,
+                                                     color = cs.onSurfaceVariant,
+                                                     fontSize = 11.sp,
+                                                     fontWeight = FontWeight.Bold,
+                                                     letterSpacing = 0.8.sp
+                                                 )
+                                                 benefits.forEachIndexed { bIdx, benefit ->
+                                                     Row(
+                                                         modifier = Modifier.fillMaxWidth(),
+                                                         verticalAlignment = Alignment.CenterVertically,
+                                                         horizontalArrangement = Arrangement.SpaceBetween
+                                                     ) {
+                                                         Text(
+                                                             text = benefit,
+                                                             color = cs.onSurface,
+                                                             fontSize = 13.5.sp,
+                                                             fontWeight = FontWeight.Medium,
+                                                             modifier = Modifier.weight(1f).padding(end = 10.dp)
+                                                         )
+                                                         Icon(
+                                                             imageVector = Icons.Rounded.CheckCircle,
+                                                             contentDescription = null,
+                                                             tint = if (isDarkSurface) Color.White else glowAccent,
+                                                             modifier = Modifier.size(19.dp)
+                                                         )
+                                                     }
+                                                     if (bIdx < benefits.lastIndex) {
+                                                         HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.45f))
+                                                     }
+                                                 }
+                                             }
+
+                                             Button(
+                                                 onClick = {
+                                                     selectedPlanKey = plan.planKey
+                                                     checkoutStep = 1
+                                                 },
+                                                 shape = RoundedCornerShape(999.dp),
+                                                 colors = ButtonDefaults.buttonColors(
+                                                     containerColor = glowAccent,
+                                                     contentColor = Color.White
+                                                 ),
+                                                 modifier = Modifier
+                                                     .fillMaxWidth()
+                                                     .height(52.dp)
+                                                     .testTag("plan_choose_${plan.planKey}")
+                                             ) {
+                                                 Text(
+                                                     text = "${strings.choosePlanPrefix} · $planTitle · ${resolved.formatted}",
+                                                     fontSize = 14.5.sp,
+                                                     fontWeight = FontWeight.Bold,
+                                                     maxLines = 1,
+                                                     overflow = TextOverflow.Ellipsis
+                                                 )
+                                             }
+                                         }
+                                     }
+
+                                    // Pager dot indicator
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        activePlans.indices.forEach { dotIdx ->
+                                            val isCurrent = pagerState.currentPage == dotIdx
+                                            Box(
+                                                modifier = Modifier
+                                                    .padding(horizontal = 4.dp)
+                                                    .height(7.dp)
+                                                    .width(if (isCurrent) 22.dp else 7.dp)
+                                                    .clip(CircleShape)
+                                                    .background(if (isCurrent) cs.primary else cs.outlineVariant)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
                     } else {
                         val expectedPrice = state.resolvePrice(selectedPlan, detectedCountry)
+                        val selectedPlanLocalizedTitle = strings.localizedPlanTitle(selectedPlan.planKey, selectedPlan.title)
                         item {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(14.dp))
                                     .background(cs.surfaceVariant)
-                                    .border(1.5.dp, cs.primary, RoundedCornerShape(14.dp))
                                     .padding(14.dp)
                                     .testTag("selected_plan_checkout_header"),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -425,13 +677,13 @@ fun SubscriptionAndBankilySheet(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "${strings.checkoutTitle}: ${selectedPlan.title}",
+                                        text = "${strings.checkoutTitle}: $selectedPlanLocalizedTitle",
                                         color = cs.onSurface,
                                         fontSize = 15.sp,
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
-                                        text = "${expectedPrice.formatted} · ${selectedPlan.durationDays}d",
+                                        text = "${expectedPrice.formatted} · ${String.format(Locale.US, strings.daysCountFormat, selectedPlan.durationDays)}",
                                         color = cs.primary,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.ExtraBold
@@ -458,9 +710,9 @@ fun SubscriptionAndBankilySheet(
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     Text(
-                                        text = "PAY VIA MAURITANIAN BANKING",
+                                        text = strings.payViaMauritanianBankTitle,
                                         color = cs.onSurface,
-                                        fontSize = 14.sp,
+                                        fontSize = 15.sp,
                                         fontWeight = FontWeight.Bold
                                     )
                                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -470,11 +722,6 @@ fun SubscriptionAndBankilySheet(
                                                 modifier = Modifier
                                                     .clip(RoundedCornerShape(12.dp))
                                                     .background(if (active) cs.primary else cs.surface)
-                                                    .border(
-                                                        width = if (active) 1.5.dp else 1.dp,
-                                                        color = if (active) cs.primary else cs.outlineVariant,
-                                                        shape = RoundedCornerShape(12.dp)
-                                                    )
                                                     .clickable { selectedMethodKey = method.methodKey }
                                                     .padding(horizontal = 12.dp, vertical = 8.dp)
                                                     .testTag("payment_method_${method.methodKey}"),
@@ -495,42 +742,40 @@ fun SubscriptionAndBankilySheet(
                                             }
                                         }
                                     }
+
                                     Text(
-                                        text = selectedMethod.instructions.ifBlank { state.globalConfig.bankilyInstructions },
+                                        text = if (strings.language == AppLanguage.EN) {
+                                            selectedMethod.instructions.ifBlank { strings.mauritanianBankDefaultInstructions }
+                                        } else {
+                                            strings.mauritanianBankDefaultInstructions
+                                        },
                                         color = cs.onSurfaceVariant,
                                         fontSize = 12.5.sp
                                     )
+
+                                    // Crisp WHITE box with BOLD BLACK phone number — tap anywhere to copy (no Payment Proof Reference!)
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(cs.surface)
-                                            .padding(12.dp),
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(Color.White)
+                                            .clickable {
+                                                copyToClipboard(
+                                                    context = context,
+                                                    label = selectedMethod.displayName,
+                                                    text = selectedMethod.phone,
+                                                    copiedSuffix = strings.numberCopiedToast
+                                                )
+                                            }
+                                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                                            .testTag("bank_phone_copy_box"),
                                         verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                text = "${selectedMethod.displayName}: ${selectedMethod.phone}",
-                                                color = cs.onSurface,
-                                                fontSize = 13.5.sp,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                            IconButton(
-                                                onClick = {
-                                                    copyToClipboard(context, "${selectedMethod.displayName} Number", selectedMethod.phone)
-                                                }
-                                            ) {
-                                                Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy payment phone", modifier = Modifier.size(18.dp))
-                                            }
-                                        }
                                         Text(
-                                            text = "${selectedMethod.accountName} · ${expectedPrice.formatted}",
-                                            color = cs.onSurfaceVariant,
-                                            fontSize = 12.sp
+                                            text = "${selectedMethod.displayName} · ${strings.receiverNumberBoxLabel}",
+                                            color = Color(0xFF475569),
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold
                                         )
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
@@ -538,26 +783,41 @@ fun SubscriptionAndBankilySheet(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Text(
-                                                text = "${strings.paymentProofReferenceLabel}: $clientReference",
-                                                color = Color(0xFF38BDF8),
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                modifier = Modifier.weight(1f)
+                                                text = selectedMethod.phone,
+                                                color = Color.Black,
+                                                fontSize = 21.sp,
+                                                fontWeight = FontWeight.Black
                                             )
-                                            IconButton(
-                                                onClick = {
-                                                    copyToClipboard(context, strings.paymentProofReferenceLabel, clientReference)
-                                                }
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                                             ) {
-                                                Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy Reference", modifier = Modifier.size(18.dp))
+                                                Text(
+                                                    text = strings.copyNumberAction,
+                                                    color = Color.Black,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                Icon(
+                                                    imageVector = Icons.Rounded.ContentCopy,
+                                                    contentDescription = strings.copyNumberAction,
+                                                    tint = Color.Black,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
                                             }
                                         }
+                                        Text(
+                                            text = "${selectedMethod.accountName} · ${expectedPrice.formatted}",
+                                            color = Color(0xFF334155),
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
                                     }
 
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         listOf(
-                                            "DIRECT" to "Activate My Account",
-                                            "CODE" to "Send Single-Use Code"
+                                            "DIRECT" to strings.activateMyAccountLabel,
+                                            "CODE" to strings.sendSingleUseCodeLabel
                                         ).forEach { (mode, label) ->
                                             val active = activationMode == mode
                                             Box(
@@ -566,14 +826,15 @@ fun SubscriptionAndBankilySheet(
                                                     .clip(RoundedCornerShape(10.dp))
                                                     .background(if (active) cs.primary else cs.surface)
                                                     .clickable { activationMode = mode }
-                                                    .padding(vertical = 9.dp, horizontal = 8.dp),
+                                                    .padding(vertical = 10.dp, horizontal = 8.dp),
                                                 contentAlignment = Alignment.Center
                                             ) {
                                                 Text(
                                                     text = label,
                                                     color = if (active) cs.onPrimary else cs.onSurface,
                                                     fontSize = 11.5.sp,
-                                                    fontWeight = FontWeight.SemiBold
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 2
                                                 )
                                             }
                                         }
@@ -582,7 +843,7 @@ fun SubscriptionAndBankilySheet(
                                     OutlinedTextField(
                                         value = senderPhone,
                                         onValueChange = { senderPhone = it },
-                                        label = { Text("Your ${selectedMethod.displayName} Phone (optional)") },
+                                        label = { Text("${strings.senderPhoneLabel} (${selectedMethod.displayName})") },
                                         singleLine = true,
                                         modifier = Modifier.fillMaxWidth()
                                     )
@@ -590,7 +851,7 @@ fun SubscriptionAndBankilySheet(
                                     OutlinedTextField(
                                         value = bankilyTxRef,
                                         onValueChange = { bankilyTxRef = it },
-                                        label = { Text("${selectedMethod.displayName} Transaction ID (optional)") },
+                                        label = { Text("${selectedMethod.displayName} · ${strings.txIdLabel}") },
                                         singleLine = true,
                                         modifier = Modifier.fillMaxWidth()
                                     )
@@ -613,14 +874,14 @@ fun SubscriptionAndBankilySheet(
                                             Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp))
                                             Spacer(modifier = Modifier.width(6.dp))
                                             Text(
-                                                text = if (receiptUriString == null) "Attach Screenshot (Optional)" else "Change Screenshot",
+                                                text = if (receiptUriString == null) strings.attachScreenshotLabel else strings.changeScreenshotLabel,
                                                 fontSize = 12.sp
                                             )
                                         }
                                         if (receiptUriString != null) {
                                             AsyncImage(
                                                 model = Uri.parse(receiptUriString),
-                                                contentDescription = "Receipt preview",
+                                                contentDescription = strings.attachScreenshotLabel,
                                                 contentScale = ContentScale.Crop,
                                                 modifier = Modifier
                                                     .size(46.dp)
@@ -658,7 +919,7 @@ fun SubscriptionAndBankilySheet(
                                             val msg = WhatsAppPaymentRedirectHelper.buildFallbackMessage(
                                                 methodDisplayName = selectedMethod.displayName,
                                                 targetPhone = selectedMethod.phone,
-                                                planTitle = selectedPlan.title,
+                                                planTitle = selectedPlanLocalizedTitle,
                                                 amountFormatted = expectedPrice.formatted,
                                                 referenceCode = clientReference,
                                                 userEmail = state.userEmail,
@@ -672,7 +933,15 @@ fun SubscriptionAndBankilySheet(
                                             runCatching {
                                                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                                             }.onFailure {
-                                                Toast.makeText(context, "Unable to open WhatsApp", Toast.LENGTH_SHORT).show()
+                                                Toast.makeText(
+                                                    context,
+                                                    when {
+                                                        isAr -> "تعذّر فتح واتساب"
+                                                        isFr -> "Impossible d'ouvrir WhatsApp"
+                                                        else -> "Unable to open WhatsApp"
+                                                    },
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
                                             }
                                         },
                                         modifier = Modifier
@@ -682,7 +951,7 @@ fun SubscriptionAndBankilySheet(
                                     ) {
                                         Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Send Screenshot Directly on WhatsApp", fontSize = 12.5.sp)
+                                        Text(strings.sendWhatsappDirectLabel, fontSize = 12.5.sp)
                                     }
 
                                     if (latestBankilyResult != null) {
@@ -695,10 +964,10 @@ fun SubscriptionAndBankilySheet(
                                             verticalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
                                             Text(
-                                                text = if (latestBankilyResult.whatsappAutoSent) {
-                                                    "Submitted (#${latestBankilyResult.payment.referenceCode}) & forwarded."
-                                                } else {
-                                                    "Submitted (#${latestBankilyResult.payment.referenceCode}). Attach your screenshot in WhatsApp to complete verification:"
+                                                text = when {
+                                                    isAr -> "تم إرسال طلبك بنجاح (#${latestBankilyResult.payment.referenceCode})."
+                                                    isFr -> "Demande envoyée (#${latestBankilyResult.payment.referenceCode})."
+                                                    else -> "Submitted (#${latestBankilyResult.payment.referenceCode}). Attach your screenshot in WhatsApp to complete verification:"
                                                 },
                                                 color = Color(0xFF4ADE80),
                                                 fontSize = 12.sp
@@ -713,17 +982,17 @@ fun SubscriptionAndBankilySheet(
                                                         runCatching {
                                                             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                                                         }.onFailure {
-                                                            Toast.makeText(context, "Unable to open WhatsApp", Toast.LENGTH_SHORT).show()
+                                                            Toast.makeText(context, "WhatsApp", Toast.LENGTH_SHORT).show()
                                                         }
                                                     },
                                                     modifier = Modifier.weight(1f)
                                                 ) {
                                                     Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                                                     Spacer(modifier = Modifier.width(6.dp))
-                                                    Text("Open WhatsApp", fontSize = 12.sp)
+                                                    Text("WhatsApp", fontSize = 12.sp)
                                                 }
                                                 TextButton(onClick = onClearBankilyResult) {
-                                                    Text("Dismiss", fontSize = 12.sp)
+                                                    Text(strings.dismissAction, fontSize = 12.sp)
                                                 }
                                             }
                                         }
@@ -746,17 +1015,13 @@ fun SubscriptionAndBankilySheet(
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Text(
-                                        text = "PAY BY CARD",
+                                        text = strings.payViaInternationalCardTitle,
                                         color = cs.onSurface,
                                         fontSize = 14.sp,
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
-                                        text = if (enabledCardProviders.isNotEmpty()) {
-                                            "Secure card payment via ${enabledCardProviders.joinToString(" / ") { it.displayName }}"
-                                        } else {
-                                            "Pay securely by card for ${selectedPlan.title} (${expectedPrice.formatted})"
-                                        },
+                                        text = strings.cardPayDesc,
                                         color = cs.onSurfaceVariant,
                                         fontSize = 12.sp
                                     )
@@ -767,7 +1032,7 @@ fun SubscriptionAndBankilySheet(
                                                 runCatching {
                                                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                                                 }.onFailure {
-                                                    Toast.makeText(context, "Cannot open checkout link", Toast.LENGTH_SHORT).show()
+                                                    Toast.makeText(context, strings.cardPayUnavailableMsg, Toast.LENGTH_SHORT).show()
                                                 }
                                             }
                                         },
@@ -778,7 +1043,7 @@ fun SubscriptionAndBankilySheet(
                                     ) {
                                         Icon(Icons.Rounded.CreditCard, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(modifier = Modifier.width(8.dp))
-                                        Text("Pay by Card", fontWeight = FontWeight.SemiBold)
+                                        Text(strings.cardPayButtonLabel, fontWeight = FontWeight.SemiBold)
                                     }
                                 }
                             }
@@ -799,7 +1064,7 @@ fun SubscriptionAndBankilySheet(
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
-                                        text = "${strings.detectedRegionLabel}: $detectedCountry (${expectedPrice.formatted}). Activate via single-use code or contact support on WhatsApp.",
+                                        text = "${strings.detectedRegionLabel}: $detectedCountry (${expectedPrice.formatted}). ${strings.promoCodeTabDesc}",
                                         color = cs.onSurfaceVariant,
                                         fontSize = 12.5.sp
                                     )
@@ -815,7 +1080,7 @@ fun SubscriptionAndBankilySheet(
                                                 val msg = WhatsAppPaymentRedirectHelper.buildFallbackMessage(
                                                     methodDisplayName = "International",
                                                     targetPhone = state.globalConfig.whatsappNumber,
-                                                    planTitle = selectedPlan.title,
+                                                    planTitle = selectedPlanLocalizedTitle,
                                                     amountFormatted = expectedPrice.formatted,
                                                     referenceCode = clientReference,
                                                     userEmail = state.userEmail
@@ -839,7 +1104,7 @@ fun SubscriptionAndBankilySheet(
                     if (state.myPayments.isNotEmpty()) {
                         item {
                             Text(
-                                text = "MY PAYMENT SUBMISSIONS",
+                                text = strings.myPaymentSubmissionsLabel.uppercase(Locale.US),
                                 color = cs.onSurfaceVariant,
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold,
@@ -861,16 +1126,16 @@ fun SubscriptionAndBankilySheet(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = "${p.paymentMethod.uppercase(Locale.US)} · ${p.planKey} · ${p.amountExpected.toInt()} ${p.currency}",
+                                        text = "${p.paymentMethod.uppercase(Locale.US)} · ${strings.localizedPlanTitle(p.planKey, p.planKey)} · ${p.amountExpected.toInt()} ${p.currency}",
                                         color = cs.onSurface,
                                         fontSize = 13.5.sp,
                                         fontWeight = FontWeight.Bold
                                     )
                                     StatusPill(p.status)
                                 }
-                                Text("Ref: ${p.referenceCode} · Mode: ${p.activationMode}", color = cs.onSurfaceVariant, fontSize = 11.5.sp)
+                                Text("#${p.referenceCode} · ${p.activationMode}", color = cs.onSurfaceVariant, fontSize = 11.5.sp)
                                 p.adminNote?.takeIf { it.isNotBlank() }?.let { note ->
-                                    Text("Note: $note", color = cs.onSurface, fontSize = 12.sp)
+                                    Text(note, color = cs.onSurface, fontSize = 12.sp)
                                 }
                                 p.generatedCode?.takeIf { it.isNotBlank() }?.let { code ->
                                     Row(
@@ -878,13 +1143,13 @@ fun SubscriptionAndBankilySheet(
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(8.dp))
                                             .background(cs.surface)
-                                            .clickable { copyToClipboard(context, "Beyond Code", code) }
+                                            .clickable { copyToClipboard(context, strings.promoCodeInputLabel, code, strings.numberCopiedToast) }
                                             .padding(8.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text("Generated Code: $code", color = Color(0xFF4ADE80), fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
-                                        Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy code", modifier = Modifier.size(16.dp))
+                                        Text("${strings.promoCodeInputLabel}: $code", color = Color(0xFF4ADE80), fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                        Icon(Icons.Rounded.ContentCopy, contentDescription = strings.copyNumberAction, modifier = Modifier.size(16.dp))
                                     }
                                 }
                             }
@@ -907,21 +1172,28 @@ fun SubscriptionAndBankilySheet(
                                 Icon(Icons.Rounded.Key, contentDescription = null, tint = cs.primary)
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "Redeem Single-Use Code",
+                                    text = strings.redeemSingleUseCodeTitle,
                                     color = cs.onSurface,
                                     fontSize = 16.sp,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
                             Text(
-                                text = "Enter a Beyond redemption code from Bankily approval or promo campaigns to activate Premium immediately.",
+                                text = strings.promoCodeTabDesc,
                                 color = cs.onSurfaceVariant,
                                 fontSize = 12.5.sp
+                            )
+                            Text(
+                                text = strings.promoCodeSingleUseHint,
+                                color = cs.primary,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold
                             )
                             OutlinedTextField(
                                 value = redeemInput,
                                 onValueChange = { redeemInput = it.uppercase(Locale.US) },
-                                label = { Text("BYD-XXXX-XXXX-XXXX") },
+                                label = { Text(strings.promoCodeInputLabel) },
+                                placeholder = { Text("BYD-XXXX-XXXX-XXXX") },
                                 singleLine = true,
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -938,7 +1210,7 @@ fun SubscriptionAndBankilySheet(
                                     .height(48.dp)
                                     .testTag("redeem_code_submit")
                             ) {
-                                Text("Activate Code", fontWeight = FontWeight.Bold)
+                                Text(strings.redeemNowAction, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -949,85 +1221,252 @@ fun SubscriptionAndBankilySheet(
                         val milestoneCount = state.countOneMonthMilestoneProgress()
                         val milestoneTarget = state.referralConfigs.firstOrNull { it.planKey == "1_month" }?.milestoneThreshold ?: 3
                         val progress = (milestoneCount.toFloat() / milestoneTarget.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+                        val qualifiedTotal = state.referrals.count { it.status.equals("QUALIFIED", ignoreCase = true) || it.status.equals("REWARDED", ignoreCase = true) }
+                        val rewardDaysTotal = state.referralRewards.size * 30
+                        var showRewardTiers by rememberSaveable { mutableStateOf(false) }
+                        val isDarkSurface = cs.background.luminance() < 0.5f
+                        val displayCode = state.myReferralCode.ifBlank { "BEYOND" }
+
+                        fun shareInviteNow() {
+                            val shareText = when {
+                                isAr -> "انضم إليّ في تطبيق Beyond واستخدم كود الدعوة الخاص بي $displayCode قبل الاشتراك!"
+                                isFr -> "Rejoins-moi sur Beyond et utilise mon code de parrainage $displayCode avant de t'abonner !"
+                                else -> "Join me on Beyond and use my referral code $displayCode before subscribing!"
+                            }
+                            val share = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, shareText)
+                            }
+                            context.startActivity(Intent.createChooser(share, strings.inviteFriendsAction))
+                        }
 
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(cs.surfaceVariant)
-                                .padding(16.dp)
                                 .testTag("referrals_card"),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.GroupAdd, contentDescription = null, tint = cs.primary)
-                                Spacer(modifier = Modifier.width(8.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.Top
+                            ) {
                                 Text(
-                                    text = "Invite Friends, Earn Premium",
-                                    color = cs.onSurface,
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Bold
+                                    text = strings.referralInviteHeadline,
+                                    color = cs.onBackground,
+                                    fontSize = 26.sp,
+                                    lineHeight = 32.sp,
+                                    fontWeight = FontWeight.Black,
+                                    modifier = Modifier.weight(1f)
                                 )
-                            }
-                            if (state.myReferralCode.isNotBlank()) {
-                                Row(
+                                Box(
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(cs.surface)
-                                        .padding(12.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(cs.surfaceVariant)
+                                        .clickable { showRewardTiers = !showRewardTiers }
+                                        .padding(horizontal = 12.dp, vertical = 6.dp)
                                 ) {
-                                    Column {
-                                        Text("Your Referral Code", color = cs.onSurfaceVariant, fontSize = 11.5.sp)
-                                        Text(
-                                            text = state.myReferralCode,
-                                            color = cs.onSurface,
-                                            fontSize = 17.sp,
-                                            fontWeight = FontWeight.ExtraBold
-                                        )
-                                    }
-                                    Row {
-                                        IconButton(onClick = { copyToClipboard(context, "Referral Code", state.myReferralCode) }) {
-                                            Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy")
-                                        }
-                                        IconButton(onClick = {
-                                            val share = Intent(Intent.ACTION_SEND).apply {
-                                                type = "text/plain"
-                                                putExtra(
-                                                    Intent.EXTRA_TEXT,
-                                                    "Join me on Beyond and use my referral code ${state.myReferralCode} before subscribing!"
-                                                )
-                                            }
-                                            context.startActivity(Intent.createChooser(share, "Share Referral Code"))
-                                        }) {
-                                            Icon(Icons.Rounded.Share, contentDescription = "Share")
-                                        }
-                                    }
+                                    Text(
+                                        text = strings.rewardsBadgeLabel,
+                                        color = cs.onSurface,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
                                 }
                             }
 
-                            Text(
-                                text = "1-Month Plan Milestone: $milestoneCount / $milestoneTarget qualifying invites for 1 Free Month",
-                                color = cs.onSurface,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            LinearProgressIndicator(
-                                progress = { progress },
+                            // Brushed Metallic Silver Referral Code Card
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(8.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                            )
+                                    .height(176.dp)
+                                    .clip(RoundedCornerShape(22.dp))
+                                    .background(
+                                        Brush.linearGradient(
+                                            colors = listOf(
+                                                Color(0xFFF3F4F6),
+                                                Color(0xFFD1D5DB),
+                                                Color(0xFFECEFF1),
+                                                Color(0xFF9CA3AF)
+                                            )
+                                        )
+                                    )
+                                    .padding(18.dp),
+                                verticalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = strings.yourInviteCodeLabel,
+                                    color = Color(0xFF6B7280),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 1.1.sp,
+                                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                                )
 
-                            HorizontalDivider(color = cs.outlineVariant)
-                            Text("REWARD TIERS", color = cs.onSurfaceVariant, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            Text("• 1 Month Plan: Invite $milestoneTarget friends -> 1 Free Month", color = cs.onSurface, fontSize = 12.sp)
-                            Text("• 3 Months Plan: Inviter earns 50% renewal discount", color = cs.onSurface, fontSize = 12.sp)
-                            Text("• 6 Months Plan: Inviter earns +2 Free Months", color = cs.onSurface, fontSize = 12.sp)
-                            Text("• 12 Months Plan: Inviter earns +3 Free Months", color = cs.onSurface, fontSize = 12.sp)
+                                Text(
+                                    text = displayCode,
+                                    color = Color(0xFF1F2937),
+                                    fontSize = 28.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Black,
+                                    letterSpacing = 2.sp,
+                                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                                )
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(Color.White)
+                                            .clickable {
+                                                copyToClipboard(context, strings.yourInviteCodeLabel, displayCode, strings.numberCopiedToast)
+                                            }
+                                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                                    ) {
+                                        Text(
+                                            text = strings.copyNumberAction,
+                                            color = Color.Black,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    Text(
+                                        text = "${qualifiedTotal} / ${state.referrals.size} · ${String.format(Locale.US, strings.daysCountFormat, rewardDaysTotal)}",
+                                        color = Color(0xFF4B5563),
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+
+                            // 3-Step Vertical Referral Timeline Card
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(if (isDarkSurface) Color(0xFF13161C) else cs.surfaceVariant)
+                                    .padding(18.dp),
+                                verticalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                listOf(
+                                    Triple(Icons.Rounded.Share, strings.referralStep1Title, strings.referralStep1Sub),
+                                    Triple(Icons.Rounded.GroupAdd, strings.referralStep2Title, strings.referralStep2Sub),
+                                    Triple(Icons.Rounded.CardGiftcard, strings.referralStep3Title, strings.referralStep3Sub)
+                                ).forEachIndexed { sIdx, (iconVec, titleTxt, subTxt) ->
+                                    Row(
+                                        verticalAlignment = Alignment.Top,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(34.dp)
+                                                    .clip(CircleShape)
+                                                    .background(if (isDarkSurface) Color(0xFF1F242D) else cs.surface),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = iconVec,
+                                                    contentDescription = null,
+                                                    tint = cs.onSurface,
+                                                    modifier = Modifier.size(17.dp)
+                                                )
+                                            }
+                                            if (sIdx < 2) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .width(1.5.dp)
+                                                        .height(20.dp)
+                                                        .background(cs.outlineVariant)
+                                                )
+                                            }
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(titleTxt, color = cs.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                            Text(subTxt, color = cs.onSurfaceVariant, fontSize = 12.sp)
+                                        }
+                                    }
+                                }
+
+                                val remaining = (milestoneTarget - milestoneCount).coerceAtLeast(0)
+                                Text(
+                                    text = String.format(Locale.US, strings.nextMilestoneFormat, remaining, 30),
+                                    color = cs.onSurface,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                LinearProgressIndicator(
+                                    progress = { progress },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(3.dp))
+                                )
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.Start
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(if (isDarkSurface) Color(0xFF232730) else cs.surface)
+                                            .clickable { showRewardTiers = !showRewardTiers }
+                                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                                    ) {
+                                        Text(
+                                            text = strings.viewRewardsAction,
+                                            color = cs.onSurface,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+
+                                if (showRewardTiers) {
+                                    HorizontalDivider(color = cs.outlineVariant)
+                                    Text(strings.rewardTiersTitle, color = cs.onSurfaceVariant, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                    listOf(
+                                        "${strings.planOneMonthTitle}: ${String.format(Locale.US, strings.friendsNeededFormat, milestoneTarget)} -> ${String.format(Locale.US, strings.daysRewardFormat, 30)}",
+                                        "${strings.planThreeMonthsTitle}: ${String.format(Locale.US, strings.daysRewardFormat, 45)}",
+                                        "${strings.planSixMonthsTitle}: ${String.format(Locale.US, strings.daysRewardFormat, 60)}",
+                                        "${strings.planOneYearTitle}: ${String.format(Locale.US, strings.daysRewardFormat, 90)}"
+                                    ).forEach { tierLine ->
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Icon(Icons.Rounded.CardGiftcard, contentDescription = null, tint = Color(0xFF4ADE80), modifier = Modifier.size(16.dp))
+                                            Text(tierLine, color = cs.onSurface, fontSize = 12.sp)
+                                        }
+                                    }
+                                    HorizontalDivider(color = cs.outlineVariant)
+                                    Text(strings.referralRulesTitle, color = cs.onSurfaceVariant, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                    Text("• ${strings.referralRule1}", color = cs.onSurfaceVariant, fontSize = 11.5.sp)
+                                    Text("• ${strings.referralRule2}", color = cs.onSurfaceVariant, fontSize = 11.5.sp)
+                                    Text("• ${strings.referralRule3}", color = cs.onSurfaceVariant, fontSize = 11.5.sp)
+                                }
+                            }
+
+                            Button(
+                                onClick = { shareInviteNow() },
+                                shape = RoundedCornerShape(999.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (isDarkSurface) Color.White else cs.primary,
+                                    contentColor = if (isDarkSurface) Color.Black else cs.onPrimary
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(52.dp)
+                                    .testTag("referral_invite_friends_cta")
+                            ) {
+                                Text(
+                                    text = strings.inviteFriendsAction,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
                     }
 
@@ -1041,11 +1480,11 @@ fun SubscriptionAndBankilySheet(
                                     .padding(14.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Text("Have a Friend's Referral Code?", color = cs.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                Text(strings.applyFriendReferralTitle, color = cs.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                                 OutlinedTextField(
                                     value = friendRefInput,
                                     onValueChange = { friendRefInput = it.uppercase(Locale.US) },
-                                    label = { Text("Enter Referral Code") },
+                                    label = { Text(strings.enterReferralCodeHint) },
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth()
                                 )
@@ -1055,23 +1494,35 @@ fun SubscriptionAndBankilySheet(
                                         onApplyReferralCode(friendRefInput.trim())
                                         friendRefInput = ""
                                     },
-                                    modifier = Modifier.fillMaxWidth().height(46.dp)
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(46.dp)
+                                        .testTag("referral_apply_button")
                                 ) {
-                                    Text("Apply Referral Code", fontWeight = FontWeight.Bold)
+                                    Text(strings.applyCodeAction, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
                     }
 
-                    if (state.referrals.isNotEmpty() || state.referralRewards.isNotEmpty()) {
+                    item {
+                        Text(
+                            text = "${strings.referralActivityTitle} (${state.referrals.size})",
+                            color = cs.onSurfaceVariant,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    if (state.referrals.isEmpty() && state.referralRewards.isEmpty()) {
                         item {
                             Text(
-                                text = "REFERRAL ACTIVITY (${state.referrals.size}) · REWARDS (${state.referralRewards.size})",
+                                text = strings.noReferralsYetMsg,
                                 color = cs.onSurfaceVariant,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold
+                                fontSize = 12.5.sp
                             )
                         }
+                    } else {
                         items(state.referrals, key = { it.id }) { ref ->
                             Row(
                                 modifier = Modifier
@@ -1084,12 +1535,12 @@ fun SubscriptionAndBankilySheet(
                             ) {
                                 Column {
                                     Text(
-                                        text = "Plan: ${ref.qualifyingPlanKey ?: "Pending First Payment"}",
+                                        text = "${strings.referralFriendLabel}: ${ref.qualifyingPlanKey?.let { strings.localizedPlanTitle(it, it) } ?: strings.referralPendingMsg}",
                                         color = cs.onSurface,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.SemiBold
                                     )
-                                    Text("Code: ${ref.referralCodeUsed}", color = cs.onSurfaceVariant, fontSize = 11.5.sp)
+                                    Text("${strings.yourInviteCodeLabel}: ${ref.referralCodeUsed}", color = cs.onSurfaceVariant, fontSize = 11.5.sp)
                                 }
                                 StatusPill(ref.status)
                             }
@@ -1108,8 +1559,8 @@ fun SubscriptionAndBankilySheet(
                                     Icon(Icons.Rounded.CardGiftcard, contentDescription = null, tint = Color(0xFF4ADE80), modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Column {
-                                        Text("${rw.rewardType} (${rw.planKey})", color = cs.onSurface, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                        Text("Value: ${rw.rewardValue}", color = cs.onSurfaceVariant, fontSize = 11.5.sp)
+                                        Text("${strings.referralRewardedMsg} (${strings.localizedPlanTitle(rw.planKey, rw.planKey)})", color = cs.onSurface, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                        Text("${rw.rewardValue}", color = cs.onSurfaceVariant, fontSize = 11.5.sp)
                                     }
                                 }
                                 StatusPill(rw.status)
@@ -1128,17 +1579,18 @@ fun RedeemCodeQuickDialog(
     onDismiss: () -> Unit,
     onSubmit: (String) -> Unit
 ) {
+    val strings = LocalAppStrings.current
     var codeInput by rememberSaveable { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Redeem Beyond Code", fontWeight = FontWeight.Bold) },
+        title = { Text(strings.redeemSingleUseCodeTitle, fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Enter a single-use code to unlock Beyond Premium.", fontSize = 13.sp)
+                Text(strings.promoCodeSingleUseHint, fontSize = 13.sp)
                 OutlinedTextField(
                     value = codeInput,
                     onValueChange = { codeInput = it.uppercase(Locale.US) },
-                    label = { Text("Redemption Code") },
+                    label = { Text(strings.promoCodeInputLabel) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -1149,21 +1601,23 @@ fun RedeemCodeQuickDialog(
                 enabled = !isBusy && codeInput.trim().length >= 6,
                 onClick = { onSubmit(codeInput.trim()) }
             ) {
-                Text("Redeem")
+                Text(strings.redeemCodeAction)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text(strings.cancelAction) }
         }
     )
 }
 
 @Composable
 internal fun StatusPill(status: String) {
+    val strings = LocalAppStrings.current
     val clean = status.uppercase(Locale.US)
+    val display = strings.localizedPaymentStatus(status)
     val (bg, fg) = when (clean) {
-        "APPROVED", "QUALIFIED", "GRANTED", "ACTIVE", "SENT" -> Color(0xFF14532D) to Color(0xFF4ADE80)
-        "PENDING", "SCHEDULED", "AVAILABLE" -> Color(0xFF422006) to Color(0xFFFBBF24)
+        "APPROVED", "QUALIFIED", "GRANTED", "ACTIVE", "SENT", "REWARDED" -> Color(0xFF14532D) to Color(0xFF4ADE80)
+        "PENDING", "SCHEDULED", "AVAILABLE", "NEEDS_MORE_PROOF" -> Color(0xFF422006) to Color(0xFFFBBF24)
         else -> Color(0xFF450A0A) to Color(0xFFF87171)
     }
     Box(
@@ -1172,14 +1626,15 @@ internal fun StatusPill(status: String) {
             .background(bg)
             .padding(horizontal = 8.dp, vertical = 3.dp)
     ) {
-        Text(text = clean, color = fg, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+        Text(text = display, color = fg, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
     }
 }
 
-internal fun copyToClipboard(context: Context, label: String, text: String) {
+internal fun copyToClipboard(context: Context, label: String, text: String, copiedSuffix: String? = null) {
     val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
     cb.setPrimaryClip(ClipData.newPlainText(label, text))
-    Toast.makeText(context, "$label copied", Toast.LENGTH_SHORT).show()
+    val msg = copiedSuffix?.takeIf { it.isNotBlank() } ?: "$label copied"
+    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
 }
 
 @Composable
@@ -1199,13 +1654,22 @@ internal fun BankLogoBadge(
             }.getOrNull()
         } else null
     }
+    val bundledDrawableRes: Int? = remember(displayName, trimmed) {
+        val hint = "$displayName $trimmed".lowercase(Locale.US)
+        when {
+            "bankily" in hint -> R.drawable.bank_logo_bankily
+            "sedad" in hint -> R.drawable.bank_logo_sedad
+            "masrivi" in hint -> R.drawable.bank_logo_masrivi
+            "bimbank" in hint || "bim" in hint -> R.drawable.bank_logo_bimbank
+            else -> null
+        }
+    }
 
     Box(
         modifier = Modifier
             .size(sizeDp.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .background(cs.background)
-            .border(1.dp, cs.outlineVariant, RoundedCornerShape(6.dp)),
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color.White),
         contentAlignment = Alignment.Center
     ) {
         when {
@@ -1220,6 +1684,14 @@ internal fun BankLogoBadge(
             trimmed.startsWith("http", ignoreCase = true) -> {
                 AsyncImage(
                     model = trimmed,
+                    contentDescription = displayName,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            bundledDrawableRes != null -> {
+                Image(
+                    painter = painterResource(bundledDrawableRes),
                     contentDescription = displayName,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()

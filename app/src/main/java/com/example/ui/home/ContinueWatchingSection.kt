@@ -42,6 +42,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.data.model.MediaItem
 import com.example.performance.LocalAdaptiveRuntimeConfig
+import com.example.prefs.LocalAppStrings
 import com.example.ui.theme.ProgressPlayed
 import com.example.ui.theme.ProgressRemaining
 import com.example.ui.tv.tvFocusable
@@ -54,10 +55,11 @@ fun ContinueWatchingSection(
     modifier: Modifier = Modifier
 ) {
     if (items.isEmpty()) return
+    val strings = LocalAppStrings.current
 
     Column(modifier = modifier.fillMaxWidth()) {
         Text(
-            text = "Continue Watching",
+            text = strings.continueWatchingTitle,
             color = MaterialTheme.colorScheme.onBackground,
             fontSize = 20.sp,
             fontWeight = FontWeight.Bold,
@@ -76,7 +78,11 @@ fun ContinueWatchingSection(
                 .fillMaxWidth()
                 .testTag("carousel_continue_watching")
         ) {
-            items(items, key = { it.id }) { item ->
+            items(
+                items = items,
+                key = { it.id },
+                contentType = { "continue_watching_card" }
+            ) { item ->
                 ContinueWatchingCard(
                     item = item,
                     onClick = { onItemClick(item) },

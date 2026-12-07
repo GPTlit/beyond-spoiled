@@ -59,6 +59,8 @@ import com.example.live.data.models.PredictionChoice
 import com.example.live.data.models.TeamFormSummary
 import com.example.live.data.models.TeamLineup
 import com.example.live.data.models.TeamSide
+import com.example.prefs.AppLanguage
+import com.example.prefs.LocalAppStrings
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -71,8 +73,24 @@ fun PredictionsCard(
     onSelectPrediction: (PredictionChoice) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val strings = LocalAppStrings.current
+    val predictionsTitle = when (strings.language) {
+        AppLanguage.AR -> "التوقعات"
+        AppLanguage.FR -> "Pronostics"
+        AppLanguage.EN -> "Predictions"
+    }
+    val homeLabel = when (strings.language) {
+        AppLanguage.AR -> "أصحاب الأرض"
+        AppLanguage.FR -> "Domicile"
+        AppLanguage.EN -> "Home"
+    }
+    val awayLabel = when (strings.language) {
+        AppLanguage.AR -> "الضيف"
+        AppLanguage.FR -> "Extérieur"
+        AppLanguage.EN -> "Away"
+    }
     ScoreSectionCard(
-        title = "Predictions",
+        title = predictionsTitle,
         modifier = modifier.testTag("predictions_card")
     ) {
         Column(
@@ -82,7 +100,7 @@ fun PredictionsCard(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
-                text = "Who will win?",
+                text = strings.highlightWhoWillWinTitle,
                 color = ScoreCenterColors.TextWhite,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Bold
@@ -96,7 +114,7 @@ fun PredictionsCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 PredictionCircleButton(
-                    label = "Home",
+                    label = homeLabel,
                     isSelected = selectedPrediction == PredictionChoice.HOME,
                     onClick = { onSelectPrediction(PredictionChoice.HOME) },
                     testTag = "predict_home_button"
@@ -120,7 +138,7 @@ fun PredictionsCard(
                 }
 
                 PredictionCircleButton(
-                    label = "Draw",
+                    label = strings.highlightDrawOption,
                     isSelected = selectedPrediction == PredictionChoice.DRAW,
                     onClick = { onSelectPrediction(PredictionChoice.DRAW) },
                     testTag = "predict_draw_button"
@@ -135,7 +153,7 @@ fun PredictionsCard(
                 }
 
                 PredictionCircleButton(
-                    label = "Away",
+                    label = awayLabel,
                     isSelected = selectedPrediction == PredictionChoice.AWAY,
                     onClick = { onSelectPrediction(PredictionChoice.AWAY) },
                     testTag = "predict_away_button"
@@ -165,7 +183,7 @@ fun PredictionsCard(
                 val drawPct = if (selectedPrediction == PredictionChoice.DRAW) "28%" else "22%"
                 val awayPct = if (selectedPrediction == PredictionChoice.AWAY) "34%" else "30%"
                 Text(
-                    text = "${match.homeTeam.name} $homePct  ·  Draw $drawPct  ·  ${match.awayTeam.name} $awayPct",
+                    text = "${match.homeTeam.name} $homePct  ·  ${strings.highlightDrawOption} $drawPct  ·  ${match.awayTeam.name} $awayPct",
                     color = ScoreCenterColors.AccentBlue,
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.SemiBold
@@ -247,6 +265,7 @@ fun MatchInfoCard(
     isUncertainMatch: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    val strings = LocalAppStrings.current
     val fullDateFormatted = remember(match.kickoffEpochSeconds, match.dateKey) {
         if (match.kickoffEpochSeconds > 0L) {
             SimpleDateFormat("EEEE, d MMM yyyy", Locale.getDefault()).apply {
@@ -256,9 +275,19 @@ fun MatchInfoCard(
             match.dateKey
         }
     }
+    val infoTitle = when (strings.language) {
+        AppLanguage.AR -> "معلومات المباراة"
+        AppLanguage.FR -> "Infos du match"
+        AppLanguage.EN -> "Match Information"
+    }
+    val addScheduleLabel = when (strings.language) {
+        AppLanguage.AR -> "أضف للجدول"
+        AppLanguage.FR -> "Ajouter au calendrier"
+        AppLanguage.EN -> "Add to Schedule"
+    }
 
     ScoreSectionCard(
-        title = "Match Information",
+        title = infoTitle,
         modifier = modifier.testTag("match_info_card")
     ) {
         // Row 1: Date & Time + Add to Schedule
@@ -270,7 +299,7 @@ fun MatchInfoCard(
         ) {
             Icon(
                 imageVector = Icons.Rounded.CalendarMonth,
-                contentDescription = "Kickoff Date",
+                contentDescription = infoTitle,
                 tint = ScoreCenterColors.AccentBlue,
                 modifier = Modifier.size(24.dp)
             )
@@ -289,7 +318,7 @@ fun MatchInfoCard(
                 )
             }
             Text(
-                text = "Add to Schedule",
+                text = addScheduleLabel,
                 color = ScoreCenterColors.AccentBlue,
                 fontSize = 12.5.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -396,7 +425,11 @@ fun MatchInfoCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "Referee",
+                        text = when (strings.language) {
+                            AppLanguage.AR -> "الحكم"
+                            AppLanguage.FR -> "Arbitre"
+                            AppLanguage.EN -> "Referee"
+                        },
                         color = ScoreCenterColors.TextMuted,
                         fontSize = 11.5.sp
                     )
@@ -429,7 +462,11 @@ fun MatchInfoCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "Attendance",
+                        text = when (strings.language) {
+                            AppLanguage.AR -> "الحضور الجماهيري"
+                            AppLanguage.FR -> "Affluence"
+                            AppLanguage.EN -> "Attendance"
+                        },
                         color = ScoreCenterColors.TextMuted,
                         fontSize = 11.5.sp
                     )
@@ -453,7 +490,7 @@ fun MatchInfoCard(
             } else {
                 Icon(
                     imageVector = Icons.Rounded.Tv,
-                    contentDescription = "Watch Match Now",
+                    contentDescription = strings.watchNow,
                     tint = ScoreCenterColors.AccentBlue,
                     modifier = Modifier.size(24.dp)
                 )
@@ -465,7 +502,11 @@ fun MatchInfoCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = "Watch Match Now",
+                        text = when (strings.language) {
+                            AppLanguage.AR -> "شاهد المباراة الآن"
+                            AppLanguage.FR -> "Regarder le match"
+                            AppLanguage.EN -> "Watch Match Now"
+                        },
                         color = ScoreCenterColors.TextWhite,
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.SemiBold
@@ -479,7 +520,7 @@ fun MatchInfoCard(
                                 .testTag("match_info_recommended_badge")
                         ) {
                             Text(
-                                text = "Recommended",
+                                text = strings.recommendedBadge,
                                 color = ScoreCenterColors.AccentBlue,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold
@@ -488,11 +529,27 @@ fun MatchInfoCard(
                     }
                 }
                 val channelSubtitle = when {
-                    primaryChannel == null -> "No confirmed channel available · Tap to assign"
+                    primaryChannel == null -> when (strings.language) {
+                        AppLanguage.AR -> "لا توجد قناة مؤكدة بعد · اضغط للاختيار"
+                        AppLanguage.FR -> "Aucune chaîne confirmée · Appuyer pour lier"
+                        AppLanguage.EN -> "No confirmed channel available · Tap to assign"
+                    }
                     !primaryChannel.isPlayableInApp || primaryChannel.playbackStatus == com.example.live.data.api.ArabicSportsCatalog.STATUS_UNAVAILABLE ->
-                        "${primaryChannel.name} · Stream unavailable"
-                    isConfirmedMatch -> "${primaryChannel.name} · Confirmed broadcast"
-                    isUncertainMatch -> "${primaryChannel.name} · Possible match"
+                        "${primaryChannel.name} · " + when (strings.language) {
+                            AppLanguage.AR -> "البث غير متاح"
+                            AppLanguage.FR -> "Flux indisponible"
+                            AppLanguage.EN -> "Stream unavailable"
+                        }
+                    isConfirmedMatch -> "${primaryChannel.name} · " + when (strings.language) {
+                        AppLanguage.AR -> "بث مؤكّد"
+                        AppLanguage.FR -> "Diffusion confirmée"
+                        AppLanguage.EN -> "Confirmed broadcast"
+                    }
+                    isUncertainMatch -> "${primaryChannel.name} · " + when (strings.language) {
+                        AppLanguage.AR -> "ناقل محتمل"
+                        AppLanguage.FR -> "Diffuseur probable"
+                        AppLanguage.EN -> "Possible match"
+                    }
                     else -> primaryChannel.name
                 }
                 Text(
@@ -861,9 +918,25 @@ fun HeadToHeadCard(
     modifier: Modifier = Modifier
 ) {
     if (headToHead == null) return
+    val strings = LocalAppStrings.current
+    val compTitle = when (strings.language) {
+        AppLanguage.AR -> "المواجهات المباشرة"
+        AppLanguage.FR -> "Confrontations directes"
+        AppLanguage.EN -> "Comparison"
+    }
+    val winsLabel = when (strings.language) {
+        AppLanguage.AR -> "فوز"
+        AppLanguage.FR -> "Victoires"
+        AppLanguage.EN -> "Wins"
+    }
+    val drawsLabel = when (strings.language) {
+        AppLanguage.AR -> "تعادل"
+        AppLanguage.FR -> "Nuls"
+        AppLanguage.EN -> "Draws"
+    }
 
     ScoreSectionCard(
-        title = "Comparison",
+        title = compTitle,
         modifier = modifier.testTag("head_to_head_card")
     ) {
         Row(
@@ -874,9 +947,9 @@ fun HeadToHeadCard(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             TeamBadge(logoUrl = match.homeTeam.logoUrl, teamName = match.homeTeam.name, sizeDp = 44)
-            H2HMetricColumn(value = headToHead.homeWins.toString(), label = "Wins")
-            H2HMetricColumn(value = headToHead.draws.toString(), label = "Draws")
-            H2HMetricColumn(value = headToHead.awayWins.toString(), label = "Wins")
+            H2HMetricColumn(value = headToHead.homeWins.toString(), label = winsLabel)
+            H2HMetricColumn(value = headToHead.draws.toString(), label = drawsLabel)
+            H2HMetricColumn(value = headToHead.awayWins.toString(), label = winsLabel)
             TeamBadge(logoUrl = match.awayTeam.logoUrl, teamName = match.awayTeam.name, sizeDp = 44)
         }
     }
@@ -907,9 +980,10 @@ fun MatchHighlightsCard(
     modifier: Modifier = Modifier
 ) {
     if (highlights.isEmpty()) return
+    val strings = LocalAppStrings.current
 
     ScoreSectionCard(
-        title = "Match Highlights",
+        title = strings.matchHighlightsTitle,
         modifier = modifier.testTag("match_highlights_card")
     ) {
         LazyRow(
@@ -946,7 +1020,7 @@ fun MatchHighlightsCard(
                         Box(
                             modifier = Modifier
                                 .matchParentSize()
-                                .background(Color.Black.copy(alpha = 0.26f))
+                                .background(Color.Black.copy(alpha = 0.28f))
                         )
                         Box(
                             modifier = Modifier
@@ -957,7 +1031,7 @@ fun MatchHighlightsCard(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.PlayArrow,
-                                contentDescription = "Watch ${clip.title}",
+                                contentDescription = "${strings.watchHighlightsAction}: ${clip.title}",
                                 tint = Color.Black,
                                 modifier = Modifier.size(26.dp)
                             )
@@ -968,8 +1042,10 @@ fun MatchHighlightsCard(
                                     .align(Alignment.TopStart)
                                     .padding(8.dp)
                                     .clip(RoundedCornerShape(6.dp))
-                                    .background(ScoreCenterColors.AccentBlue)
+                                    .background(Color(0xE6141822))
+                                    .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(6.dp))
                                     .padding(horizontal = 7.dp, vertical = 2.dp)
+                                    .testTag("highlight_minute_badge_${clip.id}")
                             ) {
                                 Text(
                                     text = clip.minute,
@@ -979,23 +1055,23 @@ fun MatchHighlightsCard(
                                 )
                             }
                         }
-                        if (!clip.youtubeVideoId.isNullOrBlank() || clip.videoUrl.contains("youtu", ignoreCase = true)) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(8.dp)
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(Color(0xFFDC2626))
-                                    .padding(horizontal = 7.dp, vertical = 2.dp)
-                                    .testTag("highlight_youtube_badge_${clip.id}")
-                            ) {
-                                Text(
-                                    text = "YouTube",
-                                    color = Color.White,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
-                            }
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(8.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color(0xE6141822))
+                                .border(1.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(6.dp))
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                                .testTag("highlight_beyond_badge_${clip.id}")
+                        ) {
+                            Text(
+                                text = "BEYOND",
+                                color = Color.White,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 0.6.sp
+                            )
                         }
                         if (!clip.durationLabel.isNullOrBlank()) {
                             Box(
@@ -1049,7 +1125,7 @@ fun MatchHighlightsCard(
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
-                                text = "Watch Highlights",
+                                text = strings.watchHighlightsAction,
                                 color = ScoreCenterColors.AccentBlue,
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold

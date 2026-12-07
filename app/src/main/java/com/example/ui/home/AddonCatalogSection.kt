@@ -273,7 +273,11 @@ fun AddonCatalogSection(
                 .fillMaxWidth()
                 .testTag("catalog_carousel_${feed.catalogId}")
         ) {
-            items(feed.items, key = { it.id }) { item ->
+            items(
+                items = feed.items,
+                key = { it.id },
+                contentType = { "movie_poster" }
+            ) { item ->
                 RealMoviePosterCard(
                     item = item,
                     onClick = { onItemClick(item) }

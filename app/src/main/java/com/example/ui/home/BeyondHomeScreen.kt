@@ -1,6 +1,7 @@
 package com.example.ui.home
 
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -144,7 +145,11 @@ fun BeyondHomeScreen(
                 item(key = "hero_spotlight_slot", contentType = "hero") {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         if (runtimeConfig.enableRichMotion) {
-                            Crossfade(targetState = activeHero, label = "hero_rotate") { hero ->
+                            Crossfade(
+                                targetState = activeHero,
+                                animationSpec = tween(220),
+                                label = "hero_rotate"
+                            ) { hero ->
                                 HeroSpotlightBanner(
                                     item = hero,
                                     onPlayClick = { onPlayMediaRequested(it) },

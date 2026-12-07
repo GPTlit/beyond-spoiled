@@ -89,7 +89,16 @@ class LiveCredentialVault(private val context: Context) {
         private val KEY_PUBLIC_IPTV_DISMISSED = booleanPreferencesKey("public_iptv_dismissed")
         private val KEY_LAST_EPG_SYNC_MS = longPreferencesKey("last_epg_sync_ms")
         private val KEY_FAVORITE_COMPETITIONS = stringPreferencesKey("favorite_competitions_csv")
+        private val KEY_FAVORITE_COMPETITIONS_INIT = booleanPreferencesKey("favorite_competitions_initialized")
+        private val KEY_FAVORITE_TEAMS = stringPreferencesKey("favorite_teams_csv")
         private val KEY_LOCAL_CATALOG_VERSION = intPreferencesKey("local_catalog_sync_version")
+
+        val DEFAULT_STARRED_COMPETITIONS: Set<CompetitionCategory> = setOf(
+            CompetitionCategory.LA_LIGA,
+            CompetitionCategory.PREMIER_LEAGUE,
+            CompetitionCategory.CHAMPIONS_LEAGUE,
+            CompetitionCategory.SAUDI_PRO_LEAGUE
+        )
 
         private fun xtreamCredKey(providerId: String) = stringPreferencesKey("enc_xtream_$providerId")
         private fun headerSecretKey(providerId: String) = stringPreferencesKey("enc_headers_$providerId")
@@ -121,8 +130,11 @@ class LiveCredentialVault(private val context: Context) {
     }
 
     val favoriteCompetitionsFlow: Flow<Set<CompetitionCategory>> = context.liveVaultDataStore.data.map { prefs ->
+        val initialized = prefs[KEY_FAVORITE_COMPETITIONS_INIT] ?: false
         val raw = prefs[KEY_FAVORITE_COMPETITIONS].orEmpty()
-        if (raw.isBlank()) {
+        if (!initialized && raw.isBlank()) {
+            DEFAULT_STARRED_COMPETITIONS
+        } else if (raw.isBlank()) {
             emptySet()
         } else {
             raw.split(",")
@@ -137,21 +149,58 @@ class LiveCredentialVault(private val context: Context) {
         }
     }
 
+    val favoriteTeamsFlow: Flow<Set<String>> = context.liveVaultDataStore.data.map { prefs ->
+        prefs[KEY_FAVORITE_TEAMS].orEmpty()
+            .split("|")
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .toSet()
+    }
+
     suspend fun toggleFavoriteCompetition(category: CompetitionCategory) {
         if (category == CompetitionCategory.ALL || category == CompetitionCategory.OTHER) return
         context.liveVaultDataStore.edit { prefs ->
-            val current = prefs[KEY_FAVORITE_COMPETITIONS].orEmpty()
-                .split(",")
-                .map { it.trim() }
-                .filter { it.isNotBlank() }
-                .toMutableSet()
+            val initialized = prefs[KEY_FAVORITE_COMPETITIONS_INIT] ?: false
+            val raw = prefs[KEY_FAVORITE_COMPETITIONS].orEmpty()
+            val current = if (!initialized && raw.isBlank()) {
+                DEFAULT_STARRED_COMPETITIONS.map { it.name }.toMutableSet()
+            } else {
+                raw.split(",")
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+                    .toMutableSet()
+            }
             if (!current.add(category.name)) {
                 current.remove(category.name)
             }
+            prefs[KEY_FAVORITE_COMPETITIONS_INIT] = true
             if (current.isEmpty()) {
                 prefs.remove(KEY_FAVORITE_COMPETITIONS)
             } else {
                 prefs[KEY_FAVORITE_COMPETITIONS] = current.joinToString(",")
+            }
+        }
+    }
+
+    suspend fun toggleFavoriteTeam(teamName: String) {
+        val clean = teamName.replace("|", " ").trim()
+        if (clean.isBlank()) return
+        context.liveVaultDataStore.edit { prefs ->
+            val current = prefs[KEY_FAVORITE_TEAMS].orEmpty()
+                .split("|")
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .toMutableList()
+            val existingIndex = current.indexOfFirst { it.equals(clean, ignoreCase = true) }
+            if (existingIndex >= 0) {
+                current.removeAt(existingIndex)
+            } else {
+                current.add(clean)
+            }
+            if (current.isEmpty()) {
+                prefs.remove(KEY_FAVORITE_TEAMS)
+            } else {
+                prefs[KEY_FAVORITE_TEAMS] = current.joinToString("|")
             }
         }
     }

@@ -1,11 +1,17 @@
 package com.example.beyond.business
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.location.Geocoder
+import android.location.Location
+import android.location.LocationManager
 import android.net.Uri
 import android.telephony.TelephonyManager
 import android.util.Base64
+import androidx.core.content.ContextCompat
 import com.example.BeyondApplication
 import com.example.BuildConfig
 import com.example.live.data.database.LiveCredentialVault
@@ -26,6 +32,7 @@ class BeyondBusinessRepository(
     private val client: SupabaseBusinessClient = SupabaseBusinessClient(LiveCredentialVault(context))
 ) {
     private val prefs = context.getSharedPreferences("beyond_business_snapshot", Context.MODE_PRIVATE)
+    private val bankLogoPrefs = context.getSharedPreferences("beyond_bank_logos_cache", Context.MODE_PRIVATE)
 
     private val _state = MutableStateFlow(BeyondBootstrapState())
     val state: StateFlow<BeyondBootstrapState> = _state.asStateFlow()
@@ -34,6 +41,9 @@ class BeyondBusinessRepository(
         get() = client.isConfigured()
 
     fun currentCountryCode(): String {
+        val locIso = prefs.getString("location_country_code", null)?.trim()?.uppercase(Locale.US)?.takeIf { it.length == 2 }
+        val locAt = prefs.getLong("location_country_at_ms", 0L)
+        if (locIso != null && (System.currentTimeMillis() - locAt) < 24 * 3600_000L) return locIso
         val tm = runCatching { context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager }.getOrNull()
         val networkIso = tm?.networkCountryIso?.trim()?.uppercase(Locale.US)?.takeIf { it.length == 2 }
         if (networkIso != null) return networkIso
@@ -47,7 +57,62 @@ class BeyondBusinessRepository(
         return localeCountry ?: "US"
     }
 
+    @Suppress("DEPRECATION")
+    private suspend fun detectCountryViaLocationIfGranted(): String? = withContext(Dispatchers.IO) {
+        val hasCoarse = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        val hasFine = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasCoarse && !hasFine) return@withContext null
+
+        val lm = runCatching {
+            context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        }.getOrNull() ?: return@withContext null
+
+        val providers = buildList {
+            if (hasCoarse) add(LocationManager.NETWORK_PROVIDER)
+            add(LocationManager.PASSIVE_PROVIDER)
+            if (hasFine) add(LocationManager.GPS_PROVIDER)
+        }.distinct()
+
+        var bestLocation: Location? = null
+        for (provider in providers) {
+            val loc = runCatching { lm.getLastKnownLocation(provider) }.getOrNull() ?: continue
+            if (bestLocation == null || loc.time > bestLocation.time) {
+                bestLocation = loc
+            }
+        }
+        val targetLoc = bestLocation ?: return@withContext null
+        val country = runCatching {
+            val geocoder = Geocoder(context, Locale.US)
+            geocoder.getFromLocation(targetLoc.latitude, targetLoc.longitude, 1)
+                ?.firstOrNull()
+                ?.countryCode
+                ?.trim()
+                ?.uppercase(Locale.US)
+                ?.takeIf { it.length == 2 }
+        }.getOrNull()
+
+        if (country != null) {
+            val now = System.currentTimeMillis()
+            prefs.edit()
+                .putString("location_country_code", country)
+                .putLong("location_country_at_ms", now)
+                .putString("detected_country_code", country)
+                .putLong("detected_country_at_ms", now)
+                .apply()
+        }
+        country
+    }
+
     private suspend fun detectCountryViaIpIfNeeded(): String = withContext(Dispatchers.IO) {
+        val locCountry = detectCountryViaLocationIfGranted()
+        if (locCountry != null) return@withContext locCountry
+
         val tm = runCatching { context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager }.getOrNull()
         val simOrNet = tm?.networkCountryIso?.trim()?.uppercase(Locale.US)?.takeIf { it.length == 2 }
             ?: tm?.simCountryIso?.trim()?.uppercase(Locale.US)?.takeIf { it.length == 2 }
@@ -86,6 +151,7 @@ class BeyondBusinessRepository(
     fun hasFeatureAccess(featureKey: String, defaultIfUnknown: Boolean = true): Boolean {
         val current = _state.value
         if (!current.isFeatureGloballyEnabled(featureKey)) return false
+        if (!current.globalConfig.freeContentConfig.strictPaywallEnabled) return true
         return current.entitlements.canUseFeature(featureKey, defaultIfUnknown = defaultIfUnknown)
     }
 
@@ -115,10 +181,18 @@ class BeyondBusinessRepository(
     }
 
     suspend fun refreshBootstrap(isSignedIn: Boolean): Result<BeyondBootstrapState> = withContext(Dispatchers.IO) {
-        val detectedCountry = detectCountryViaIpIfNeeded()
+        val locationCountry = detectCountryViaLocationIfGranted()
+        val detectedCountry = locationCountry ?: detectCountryViaIpIfNeeded()
         if (!client.isConfigured()) {
+            val mergedCfg = _state.value.globalConfig.let { cfg ->
+                cfg.copy(paymentMethods = mergeCachedBankLogos(cfg.paymentMethods))
+            }
             return@withContext Result.success(
-                _state.value.copy(userCountryCode = detectedCountry, detectedCountryCode = detectedCountry)
+                _state.value.copy(
+                    userCountryCode = detectedCountry,
+                    detectedCountryCode = detectedCountry,
+                    globalConfig = mergedCfg
+                )
             )
         }
         _state.value = _state.value.copy(
@@ -135,7 +209,7 @@ class BeyondBusinessRepository(
         val res = client.invokeClientApi(action, payload, requireUserToken = isSignedIn)
         res.fold(
             onSuccess = { json ->
-                val next = parseBootstrapResponse(json, isSignedIn, detectedCountry)
+                val next = parseBootstrapResponse(json, isSignedIn, detectedCountry, locationCountry)
                 _state.value = next
                 Result.success(next)
             },
@@ -146,26 +220,57 @@ class BeyondBusinessRepository(
         )
     }
 
+    private fun persistBankLogosCache(methods: List<LocalBankMethodConfig>, overwriteCleared: Boolean = false) {
+        val editor = bankLogoPrefs.edit()
+        methods.forEach { m ->
+            val key = m.methodKey.trim().lowercase(Locale.US)
+            if (key.isBlank()) return@forEach
+            val logo = m.logoUrl.trim()
+            if (logo.isNotBlank()) {
+                editor.putString(key, logo)
+            } else if (overwriteCleared) {
+                editor.remove(key)
+            }
+        }
+        editor.apply()
+    }
+
+    private fun mergeCachedBankLogos(methods: List<LocalBankMethodConfig>): List<LocalBankMethodConfig> {
+        return methods.map { m ->
+            val key = m.methodKey.trim().lowercase(Locale.US)
+            val remoteLogo = m.logoUrl.trim()
+            if (remoteLogo.isNotBlank()) {
+                m
+            } else {
+                val cachedLogo = bankLogoPrefs.getString(key, null)?.trim().orEmpty()
+                if (cachedLogo.isNotBlank()) m.copy(logoUrl = cachedLogo) else m
+            }
+        }
+    }
+
     private fun parseBootstrapResponse(
         json: JSONObject,
         isSignedIn: Boolean,
-        fallbackDetectedCountry: String = currentCountryCode()
+        fallbackDetectedCountry: String = currentCountryCode(),
+        locationCountry: String? = null
     ): BeyondBootstrapState {
         val plans = SupabaseBusinessClient.parsePlans(json.optJSONArray("plans"))
             .ifEmpty { BeyondBootstrapState.defaultSeedPlans() }
         val regPricing = SupabaseBusinessClient.parseRegionalPricing(json.optJSONArray("regionalPricing"))
             .ifEmpty { BeyondBootstrapState.defaultSeedRegionalPricing() }
-        val globalCfg = SupabaseBusinessClient.parseGlobalConfig(json.optJSONObject("globalConfig"))
+        val rawGlobalCfg = SupabaseBusinessClient.parseGlobalConfig(json.optJSONObject("globalConfig"))
+        persistBankLogosCache(rawGlobalCfg.paymentMethods, overwriteCleared = false)
+        val globalCfg = rawGlobalCfg.copy(paymentMethods = mergeCachedBankLogos(rawGlobalCfg.paymentMethods))
         val versionPolicy = SupabaseBusinessClient.parseVersionPolicy(json.optJSONObject("versionPolicy"))
         val featurePermissions = SupabaseBusinessClient.parseFeaturePermissions(json.optJSONArray("featurePermissions"))
         val serverCountry = json.optString("detectedCountryCode")
             .trim()
             .uppercase(Locale.US)
             .takeIf { it.length == 2 && it != "XX" }
-        val resolvedCountry = serverCountry ?: fallbackDetectedCountry
-        if (serverCountry != null) {
+        val resolvedCountry = locationCountry ?: serverCountry ?: fallbackDetectedCountry
+        if (resolvedCountry.length == 2) {
             prefs.edit()
-                .putString("detected_country_code", serverCountry)
+                .putString("detected_country_code", resolvedCountry)
                 .putLong("detected_country_at_ms", System.currentTimeMillis())
                 .apply()
         }
@@ -295,28 +400,34 @@ class BeyondBusinessRepository(
         }
     }
 
-    suspend fun encodeImageUriToBase64Jpeg(uri: Uri): Result<String> = withContext(Dispatchers.IO) {
-        runCatching {
-            val stream = context.contentResolver.openInputStream(uri)
-                ?: throw IllegalStateException("Unable to read selected receipt image")
-            val original = stream.use { BitmapFactory.decodeStream(it) }
-                ?: throw IllegalStateException("Unsupported image format")
-            val maxDim = 1280
-            val scale = minOf(maxDim.toFloat() / original.width, maxDim.toFloat() / original.height, 1f)
-            val targetW = (original.width * scale).toInt().coerceAtLeast(1)
-            val targetH = (original.height * scale).toInt().coerceAtLeast(1)
-            val resized = if (scale < 1f) Bitmap.createScaledBitmap(original, targetW, targetH, true) else original
-            val out = ByteArrayOutputStream()
-            resized.compress(Bitmap.CompressFormat.JPEG, 82, out)
-            if (resized !== original) resized.recycle()
-            original.recycle()
-            val bytes = out.toByteArray()
-            if (bytes.size > 4_800_000) {
-                throw IllegalStateException("Receipt image is too large even after compression.")
+    suspend fun encodeImageUriToBase64Jpeg(uri: Uri): Result<String> =
+        encodeImageUriToBase64JpegInternal(uri = uri, maxDim = 1280)
+
+    suspend fun encodeBankLogoUriToBase64(uri: Uri): Result<String> =
+        encodeImageUriToBase64JpegInternal(uri = uri, maxDim = 256)
+
+    private suspend fun encodeImageUriToBase64JpegInternal(uri: Uri, maxDim: Int): Result<String> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val stream = context.contentResolver.openInputStream(uri)
+                    ?: throw IllegalStateException("Unable to read selected receipt image")
+                val original = stream.use { BitmapFactory.decodeStream(it) }
+                    ?: throw IllegalStateException("Unsupported image format")
+                val scale = minOf(maxDim.toFloat() / original.width, maxDim.toFloat() / original.height, 1f)
+                val targetW = (original.width * scale).toInt().coerceAtLeast(1)
+                val targetH = (original.height * scale).toInt().coerceAtLeast(1)
+                val resized = if (scale < 1f) Bitmap.createScaledBitmap(original, targetW, targetH, true) else original
+                val out = ByteArrayOutputStream()
+                resized.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                if (resized !== original) resized.recycle()
+                original.recycle()
+                val bytes = out.toByteArray()
+                if (bytes.size > 4_800_000) {
+                    throw IllegalStateException("Receipt image is too large even after compression.")
+                }
+                "data:image/jpeg;base64," + Base64.encodeToString(bytes, Base64.NO_WRAP)
             }
-            "data:image/jpeg;base64," + Base64.encodeToString(bytes, Base64.NO_WRAP)
         }
-    }
 
     suspend fun submitBankilyPayment(
         planKey: String,
@@ -797,6 +908,7 @@ class BeyondBusinessRepository(
     }
 
     suspend fun adminUpdateGlobalConfig(cfg: GlobalAppConfig): Result<Unit> {
+        persistBankLogosCache(cfg.paymentMethods, overwriteCleared = true)
         val sectionsJson = JSONObject().apply {
             cfg.sectionsConfig.forEach { (k, v) -> put(k, v) }
         }
@@ -822,7 +934,10 @@ class BeyondBusinessRepository(
             put("addons_config", SupabaseBusinessClient.serializeAddonsConfig(cfg.addonsConfig))
         }).map { json ->
             json.optJSONObject("globalConfig")?.let { updatedObj ->
-                _state.value = _state.value.copy(globalConfig = SupabaseBusinessClient.parseGlobalConfig(updatedObj))
+                val parsed = SupabaseBusinessClient.parseGlobalConfig(updatedObj)
+                _state.value = _state.value.copy(
+                    globalConfig = parsed.copy(paymentMethods = mergeCachedBankLogos(parsed.paymentMethods))
+                )
             }
         }
     }
@@ -838,7 +953,10 @@ class BeyondBusinessRepository(
             }
         }).map { json ->
             json.optJSONObject("globalConfig")?.let { updatedObj ->
-                _state.value = _state.value.copy(globalConfig = SupabaseBusinessClient.parseGlobalConfig(updatedObj))
+                val parsed = SupabaseBusinessClient.parseGlobalConfig(updatedObj)
+                _state.value = _state.value.copy(
+                    globalConfig = parsed.copy(paymentMethods = mergeCachedBankLogos(parsed.paymentMethods))
+                )
             }
         }
     }
@@ -850,6 +968,7 @@ class BeyondBusinessRepository(
         whatsappNumber: String,
         paymentMethods: List<LocalBankMethodConfig>
     ): Result<Unit> {
+        persistBankLogosCache(paymentMethods, overwriteCleared = true)
         val methodsArr = SupabaseBusinessClient.serializePaymentMethods(paymentMethods)
         return client.invokeAdminApi("update_payment_settings", JSONObject().apply {
             put("bankily_enabled", bankilyEnabled)
@@ -858,9 +977,20 @@ class BeyondBusinessRepository(
             put("whatsapp_number", whatsappNumber.trim())
             put("payment_methods_config", methodsArr)
         }).map { json ->
-            json.optJSONObject("globalConfig")?.let { updatedObj ->
-                _state.value = _state.value.copy(globalConfig = SupabaseBusinessClient.parseGlobalConfig(updatedObj))
+            val updatedObj = json.optJSONObject("globalConfig")
+            val parsedCfg = if (updatedObj != null) {
+                SupabaseBusinessClient.parseGlobalConfig(updatedObj)
+            } else {
+                _state.value.globalConfig.copy(
+                    bankilyEnabled = bankilyEnabled,
+                    cardPaymentsEnabled = cardPaymentsEnabled,
+                    cardPaymentLink = cardPaymentLink.trim(),
+                    whatsappNumber = whatsappNumber.trim(),
+                    paymentMethods = paymentMethods
+                )
             }
+            val mergedCfg = parsedCfg.copy(paymentMethods = mergeCachedBankLogos(parsedCfg.paymentMethods))
+            _state.value = _state.value.copy(globalConfig = mergedCfg)
         }
     }
 

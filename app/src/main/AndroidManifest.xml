@@ -5,11 +5,13 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission
         android:name="android.permission.BLUETOOTH"
@@ -83,6 +85,11 @@
             android:foregroundServiceType="dataSync" />
 
         <service
+            android:name=".player.BeyondMediaPlaybackService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
+        <service
             android:name=".beyond.notifications.BeyondFirebaseMessagingService"
             android:exported="false">
             <intent-filter>
@@ -119,6 +126,136 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/beyond_movie_appwidget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.BeyondKickoffTrackerWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_kickoff_tracker_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.example.widget.ACTION_WIDGET_REFRESH" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/beyond_kickoff_tracker_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.BeyondLiveScoreH2hWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_live_h2h_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.example.widget.ACTION_WIDGET_REFRESH" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/beyond_live_score_h2h_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.BeyondGlassMatchWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_glass_match_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.example.widget.ACTION_WIDGET_REFRESH" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/beyond_glass_match_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.BeyondWatchStreakWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_watch_streak_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.example.widget.ACTION_WIDGET_REFRESH" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/beyond_watch_streak_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.BeyondContinueWatchingWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_continue_watching_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.example.widget.ACTION_WIDGET_REFRESH" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/beyond_continue_watching_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.BeyondStarredFeedWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_starred_feed_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.example.widget.ACTION_WIDGET_REFRESH" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/beyond_starred_feed_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.BeyondOledMicroWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_oled_micro_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.example.widget.ACTION_WIDGET_REFRESH" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/beyond_oled_micro_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.BeyondSquareNowPlayingWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_square_now_playing_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.example.widget.ACTION_WIDGET_REFRESH" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/beyond_square_now_playing_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.BeyondSquareMembershipWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_square_membership_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.example.widget.ACTION_WIDGET_REFRESH" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/beyond_square_membership_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.BeyondGlassSearchWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_glass_search_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.example.widget.ACTION_WIDGET_REFRESH" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/beyond_glass_search_widget_info" />
         </receiver>
     </application>
 

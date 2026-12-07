@@ -173,7 +173,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
     private val _isLoadingOlderFixtures = MutableStateFlow(false)
     val isLoadingOlderFixtures: StateFlow<Boolean> = _isLoadingOlderFixtures.asStateFlow()
 
-    private val _hasMoreOlderFixtures = MutableStateFlow(true)
+    private val _hasMoreOlderFixtures = MutableStateFlow(false)
     val hasMoreOlderFixtures: StateFlow<Boolean> = _hasMoreOlderFixtures.asStateFlow()
 
     private val _selectedMatchId = MutableStateFlow<String?>(null)
@@ -309,6 +309,12 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
     val footballFreshnessInfo: StateFlow<FootballFreshnessInfo> = footballRepository.freshnessInfo
 
     val favoriteCompetitions: StateFlow<Set<CompetitionCategory>> = credentialVault.favoriteCompetitionsFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = LiveCredentialVault.DEFAULT_STARRED_COMPETITIONS
+    )
+
+    val favoriteTeams: StateFlow<Set<String>> = credentialVault.favoriteTeamsFlow.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = emptySet()
@@ -482,24 +488,39 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    private val rawDateFixtures: StateFlow<List<FootballMatch>> = _dateFilter
-        .flatMapLatest { filter -> footballRepository.observeFixtures(filter) }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = emptyList()
-        )
+    private val rawDateFixtures: StateFlow<List<FootballMatch>> = combine(
+        _dateFilter.flatMapLatest { filter -> footballRepository.observeFixtures(filter) },
+        favoriteCompetitions,
+        favoriteTeams
+    ) { list, comps, teams ->
+        list.filter { FootballRepository.isMatchAllowedByStars(it, comps, teams) }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
 
-    private val rawLiveFixtures: StateFlow<List<FootballMatch>> = footballRepository.observeLiveFixtures()
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = emptyList()
-        )
+    private val rawLiveFixtures: StateFlow<List<FootballMatch>> = combine(
+        footballRepository.observeLiveFixtures(),
+        favoriteCompetitions,
+        favoriteTeams
+    ) { list, comps, teams ->
+        list.filter { FootballRepository.isMatchAllowedByStars(it, comps, teams) }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
 
     private val rawTwoMonthFixtures: StateFlow<List<FootballMatch>> = run {
         val (start, end) = footballRepository.fullTwoMonthBounds()
-        footballRepository.observeFixturesInRange(start, end).stateIn(
+        combine(
+            footballRepository.observeFixturesInRange(start, end),
+            favoriteCompetitions,
+            favoriteTeams
+        ) { list, comps, teams ->
+            list.filter { FootballRepository.isMatchAllowedByStars(it, comps, teams) }
+        }.stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
             initialValue = emptyList()
@@ -507,17 +528,21 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    private val rawContinuousHistoryFixtures: StateFlow<List<FootballMatch>> = _loadedHistoryDaysBack
-        .flatMapLatest { daysBack ->
+    private val rawContinuousHistoryFixtures: StateFlow<List<FootballMatch>> = combine(
+        _loadedHistoryDaysBack.flatMapLatest { daysBack ->
             val startKey = footballRepository.continuousHistoryStartDateKey(daysBack)
             val todayKey = footballRepository.dateKeyFor(MatchDateFilter.TODAY)
             footballRepository.observeFixturesInRange(startKey, todayKey)
-        }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
-            initialValue = emptyList()
-        )
+        },
+        favoriteCompetitions,
+        favoriteTeams
+    ) { list, comps, teams ->
+        list.filter { FootballRepository.isMatchAllowedByStars(it, comps, teams) }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
 
     private val broadcastContextFlow = combine(
         allChannels,
@@ -697,13 +722,27 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
         rawDateFixtures,
         rawContinuousHistoryFixtures,
         rawTwoMonthFixtures,
-        favoriteCompetitions
-    ) { liveList, dateList, historyList, upcomingTwoMonth, favorites ->
+        favoriteCompetitions,
+        favoriteTeams
+    ) { args ->
+        @Suppress("UNCHECKED_CAST")
+        val liveList = args[0] as List<FootballMatch>
+        @Suppress("UNCHECKED_CAST")
+        val dateList = args[1] as List<FootballMatch>
+        @Suppress("UNCHECKED_CAST")
+        val historyList = args[2] as List<FootballMatch>
+        @Suppress("UNCHECKED_CAST")
+        val upcomingTwoMonth = args[3] as List<FootballMatch>
+        @Suppress("UNCHECKED_CAST")
+        val favorites = args[4] as Set<CompetitionCategory>
+        @Suppress("UNCHECKED_CAST")
+        val favTeams = args[5] as Set<String>
         val todayKey = footballRepository.dateKeyFor(MatchDateFilter.TODAY)
         sortContinuousFixtures(
             matches = (liveList + dateList + historyList + upcomingTwoMonth).distinctBy { it.id },
             todayKey = todayKey,
-            favorites = favorites
+            favorites = favorites,
+            favoriteTeams = favTeams
         )
     }.flowOn(Dispatchers.Default)
 
@@ -958,7 +997,22 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleFavoriteCompetition(category: CompetitionCategory) {
         launchSafely {
             credentialVault.toggleFavoriteCompetition(category)
+            refreshStarredFeedsImmediate()
         }
+    }
+
+    fun toggleFavoriteTeam(teamName: String) {
+        launchSafely {
+            credentialVault.toggleFavoriteTeam(teamName)
+            refreshStarredFeedsImmediate()
+        }
+    }
+
+    private suspend fun refreshStarredFeedsImmediate() {
+        footballRepository.refreshFixturesForDate(MatchDateFilter.TODAY, forceRefresh = true)
+        footballRepository.refreshLiveFixtures(forceRefresh = true)
+        footballRepository.loadPreviousFixtureDays(currentDaysBack = 0, batchDays = 3)
+        footballRepository.refreshUpcomingTwoMonths(forceRefresh = true)
     }
 
     fun selectTab(tab: LiveSectionTab) {
@@ -1906,8 +1960,16 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
 internal fun sortContinuousFixtures(
     matches: List<FootballMatch>,
     todayKey: String,
-    favorites: Set<CompetitionCategory>
+    favorites: Set<CompetitionCategory>,
+    favoriteTeams: Set<String> = emptySet()
 ): List<FootballMatch> {
+    fun hasStarredTeam(m: FootballMatch): Boolean {
+        if (favoriteTeams.isEmpty()) return false
+        return favoriteTeams.any { star ->
+            FootballRepository.teamMatchesStar(m.homeTeam.name, star) ||
+                FootballRepository.teamMatchesStar(m.awayTeam.name, star)
+        }
+    }
     return matches
         .asSequence()
         .sortedWith { a, b ->
@@ -1931,6 +1993,9 @@ internal fun sortContinuousFixtures(
                 val statusCmp = aStatusRank.compareTo(bStatusRank)
                 if (statusCmp != 0) return@sortedWith statusCmp
             }
+
+            val teamStarCmp = hasStarredTeam(b).compareTo(hasStarredTeam(a))
+            if (teamStarCmp != 0) return@sortedWith teamStarCmp
 
             val favCmp = favorites.contains(b.competitionCategory)
                 .compareTo(favorites.contains(a.competitionCategory))

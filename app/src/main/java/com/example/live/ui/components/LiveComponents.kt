@@ -252,6 +252,7 @@ fun LiveChannelGridButton(
     onLongClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val strings = LocalAppStrings.current
     val monogram = remember(channel.name) {
         ArabicSportsCatalog.buildChannelMonogram(channel.name)
     }
@@ -283,6 +284,11 @@ fun LiveChannelGridButton(
     val isUnavailable = channel.playbackStatus == ArabicSportsCatalog.STATUS_UNAVAILABLE ||
         channel.playbackStatus == ArabicSportsCatalog.STATUS_UNSUPPORTED ||
         !channel.isPlayableInApp
+    val unavailableBadgeLabel = when (strings.language) {
+        com.example.prefs.AppLanguage.AR -> "غير متاحة"
+        com.example.prefs.AppLanguage.FR -> "Indisponible"
+        com.example.prefs.AppLanguage.EN -> "Unavailable"
+    }
     val isHevcStream = remember(channel.streamUrl, channel.name) {
         channel.streamUrl.contains("hevc", ignoreCase = true) || channel.name.contains("hevc", ignoreCase = true)
     }
@@ -366,7 +372,7 @@ fun LiveChannelGridButton(
                         .padding(horizontal = 5.dp, vertical = 2.dp)
                 ) {
                     Text(
-                        text = "Unavailable",
+                        text = unavailableBadgeLabel,
                         color = Color(0xFFA1A1AA),
                         fontSize = 9.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -430,6 +436,7 @@ fun ChannelDetailsSheetDialog(
     onPlayMirror: (ChannelSourceEntity) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val strings = LocalAppStrings.current
     val playableMirrors = remember(alternateSources) {
         alternateSources.filter {
             it.sourceType != "OFFICIAL_LINK" &&
@@ -488,10 +495,26 @@ fun ChannelDetailsSheetDialog(
 
                 item {
                     val statusLabel = when (channel.playbackStatus) {
-                        ArabicSportsCatalog.STATUS_WORKING -> "Verified Working In-App Stream"
-                        ArabicSportsCatalog.STATUS_UNVERIFIED -> "Unverified In-App Stream (tap Watch to test)"
-                        ArabicSportsCatalog.STATUS_UNSUPPORTED -> "Unsupported external link (blocked from player)"
-                        else -> "Stream Currently Unavailable (no direct working feed)"
+                        ArabicSportsCatalog.STATUS_WORKING -> when (strings.language) {
+                            com.example.prefs.AppLanguage.AR -> "بث مباشر موثّق ويعمل داخل التطبيق"
+                            com.example.prefs.AppLanguage.FR -> "Flux vérifié fonctionnel dans l'app"
+                            com.example.prefs.AppLanguage.EN -> "Verified Working In-App Stream"
+                        }
+                        ArabicSportsCatalog.STATUS_UNVERIFIED -> when (strings.language) {
+                            com.example.prefs.AppLanguage.AR -> "بث غير مؤكّد (اضغط للمشاهدة والتجربة)"
+                            com.example.prefs.AppLanguage.FR -> "Flux non vérifié (appuyez pour tester)"
+                            com.example.prefs.AppLanguage.EN -> "Unverified In-App Stream (tap Watch to test)"
+                        }
+                        ArabicSportsCatalog.STATUS_UNSUPPORTED -> when (strings.language) {
+                            com.example.prefs.AppLanguage.AR -> "رابط خارجي غير مدعوم"
+                            com.example.prefs.AppLanguage.FR -> "Lien externe non pris en charge"
+                            com.example.prefs.AppLanguage.EN -> "Unsupported external link (blocked from player)"
+                        }
+                        else -> when (strings.language) {
+                            com.example.prefs.AppLanguage.AR -> "البث غير متاح حالياً"
+                            com.example.prefs.AppLanguage.FR -> "Flux actuellement indisponible"
+                            com.example.prefs.AppLanguage.EN -> "Stream Currently Unavailable (no direct working feed)"
+                        }
                     }
                     Row(
                         modifier = Modifier
@@ -525,8 +548,13 @@ fun ChannelDetailsSheetDialog(
 
                 if (playableMirrors.isNotEmpty()) {
                     item {
+                        val mirrorsHdr = when (strings.language) {
+                            com.example.prefs.AppLanguage.AR -> "سيرفرات البث الاحتياطية (${playableMirrors.size})"
+                            com.example.prefs.AppLanguage.FR -> "SOURCES MIROIRS (${playableMirrors.size})"
+                            com.example.prefs.AppLanguage.EN -> "IN-APP STREAM MIRRORS (${playableMirrors.size})"
+                        }
                         Text(
-                            text = "IN-APP STREAM MIRRORS (${playableMirrors.size})",
+                            text = mirrorsHdr,
                             color = TextSecondary,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold
@@ -545,7 +573,7 @@ fun ChannelDetailsSheetDialog(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Mirror · ${src.sourceType}",
+                                    text = "${src.sourceType}",
                                     color = TextPrimary,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
@@ -563,7 +591,7 @@ fun ChannelDetailsSheetDialog(
                                 )
                             }
                             Text(
-                                text = "Play",
+                                text = strings.playLabel,
                                 color = Color.White,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold
@@ -579,20 +607,20 @@ fun ChannelDetailsSheetDialog(
                     onClick = onPlayPrimary,
                     colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)
                 ) {
-                    Text("Watch In App", fontWeight = FontWeight.Bold)
+                    Text(strings.watchChannelAction, fontWeight = FontWeight.Bold)
                 }
             } else if (playableMirrors.isNotEmpty()) {
                 Button(
                     onClick = { onPlayMirror(playableMirrors.first()) },
                     colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)
                 ) {
-                    Text("Play Mirror", fontWeight = FontWeight.Bold)
+                    Text(strings.playLabel, fontWeight = FontWeight.Bold)
                 }
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Close", color = TextSecondary)
+                Text(strings.closeAction, color = TextSecondary)
             }
         }
     )
@@ -608,13 +636,18 @@ fun FootballMatchCard(
     onCompetitionClick: ((CompetitionCategory) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val strings = LocalAppStrings.current
     val match = item.match
     val primaryMatched = item.matchedChannels.firstOrNull()
     val primaryChannel = primaryMatched?.channel
     val cardShape = RoundedCornerShape(18.dp)
     val tnum = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum")
-    val countdownText = remember(match.kickoffEpochSeconds, match.status) {
-        formatMatchCountdownLabel(match.kickoffEpochSeconds, match.status)
+    val countdownText = remember(match.kickoffEpochSeconds, match.status, strings.language) {
+        formatMatchCountdownLabel(
+            kickoffEpochSeconds = match.kickoffEpochSeconds,
+            status = match.status,
+            language = strings.language
+        )
     }
 
     Column(
@@ -627,7 +660,7 @@ fun FootballMatchCard(
             .padding(14.dp)
             .testTag("match_card_${match.id}")
     ) {
-        // Competition header + live / date + time / countdown badge
+        // Competition header + live / delayed / date + time / countdown badge
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -676,7 +709,7 @@ fun FootballMatchCard(
             }
 
             if (match.isLive) {
-                LiveBadgePill(text = "LIVE ${match.liveTimeOrKickoffLabel}")
+                LiveBadgePill(text = "${strings.liveBadge} ${match.liveTimeOrKickoffLabel}")
             } else {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -689,21 +722,31 @@ fun FootballMatchCard(
                         fontWeight = FontWeight.Medium,
                         style = tnum
                     )
+                    val isDelayed = match.status == MatchStatus.POSTPONED
                     val badgeLabel = when {
-                        match.status == MatchStatus.FINISHED -> "FT"
-                        match.status == MatchStatus.POSTPONED -> match.liveTimeOrKickoffLabel
+                        match.status == MatchStatus.FINISHED -> strings.fullTimeLabel
+                        isDelayed -> strings.delayedLabel
                         !countdownText.isNullOrBlank() -> countdownText
                         else -> match.localKickoffTimeFormatted
                     }
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFF242429))
+                            .background(if (isDelayed) Color(0xFF3B2A0C) else Color(0xFF242429))
+                            .then(
+                                if (isDelayed) {
+                                    Modifier
+                                        .border(1.dp, Color(0x66FBBF24), RoundedCornerShape(8.dp))
+                                        .testTag("match_delayed_badge_${match.id}")
+                                } else {
+                                    Modifier
+                                }
+                            )
                             .padding(horizontal = 8.dp, vertical = 3.dp)
                     ) {
                         Text(
                             text = badgeLabel,
-                            color = Color.White,
+                            color = if (isDelayed) Color(0xFFFBBF24) else Color.White,
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.Bold,
                             style = tnum
@@ -858,7 +901,7 @@ fun FootballMatchCard(
                                         .testTag("recommended_channel_badge_${match.id}")
                                 ) {
                                     Text(
-                                        text = "Recommended",
+                                        text = strings.recommendedBadge,
                                         color = AccentCyan,
                                         fontSize = 9.5.sp,
                                         fontWeight = FontWeight.Bold,
@@ -869,8 +912,16 @@ fun FootballMatchCard(
                             }
                         }
                         val noteText = when {
-                            !isChannelPlayable -> "Stream unavailable"
-                            primaryMatched?.confidence == BroadcastMatchConfidence.UNCERTAIN_EPG -> "Possible match"
+                            !isChannelPlayable -> when (strings.language) {
+                                com.example.prefs.AppLanguage.AR -> "البث غير متاح"
+                                com.example.prefs.AppLanguage.FR -> "Flux indisponible"
+                                com.example.prefs.AppLanguage.EN -> "Stream unavailable"
+                            }
+                            primaryMatched?.confidence == BroadcastMatchConfidence.UNCERTAIN_EPG -> when (strings.language) {
+                                com.example.prefs.AppLanguage.AR -> "ناقل محتمل"
+                                com.example.prefs.AppLanguage.FR -> "Diffuseur probable"
+                                com.example.prefs.AppLanguage.EN -> "Possible match"
+                            }
                             else -> null
                         }
                         if (noteText != null) {
@@ -897,13 +948,13 @@ fun FootballMatchCard(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.PlayArrow,
-                            contentDescription = "Watch Live",
+                            contentDescription = strings.watchChannelAction,
                             tint = if (isChannelPlayable) Color.Black else Color.White,
                             modifier = Modifier.size(15.dp)
                         )
                         Spacer(modifier = Modifier.width(3.dp))
                         Text(
-                            text = if (isChannelPlayable) "Watch" else "Check",
+                            text = if (isChannelPlayable) strings.watchChannelAction else strings.detailsLabel,
                             color = if (isChannelPlayable) Color.Black else Color.White,
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold
@@ -911,8 +962,13 @@ fun FootballMatchCard(
                     }
                 }
             } else {
+                val noChannelMsg = when (strings.language) {
+                    com.example.prefs.AppLanguage.AR -> "لا توجد قناة مؤكدة بعد · اضغط للتفاصيل"
+                    com.example.prefs.AppLanguage.FR -> "Aucune chaîne confirmée · Voir détails"
+                    com.example.prefs.AppLanguage.EN -> "No confirmed channel available · Tap for details"
+                }
                 Text(
-                    text = "No confirmed channel available · Tap for details",
+                    text = noChannelMsg,
                     color = TextSecondary,
                     fontSize = 11.5.sp,
                     maxLines = 1,
@@ -1044,6 +1100,7 @@ fun AddM3uUrlDialog(
     onDismiss: () -> Unit,
     onAdd: (name: String, url: String, userAgent: String?, referer: String?) -> Unit
 ) {
+    val strings = LocalAppStrings.current
     var name by remember { mutableStateOf("") }
     var url by remember { mutableStateOf("") }
     var userAgent by remember { mutableStateOf("") }
@@ -1105,7 +1162,7 @@ fun AddM3uUrlDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel", color = TextSecondary)
+                Text(strings.cancelAction, color = TextSecondary)
             }
         }
     )
@@ -1116,6 +1173,7 @@ fun AddXtreamDialog(
     onDismiss: () -> Unit,
     onAdd: (name: String, serverUrl: String, username: String, password: String) -> Unit
 ) {
+    val strings = LocalAppStrings.current
     var name by remember { mutableStateOf("") }
     var serverUrl by remember { mutableStateOf("") }
     var username by remember { mutableStateOf("") }
@@ -1178,7 +1236,7 @@ fun AddXtreamDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel", color = TextSecondary)
+                Text(strings.cancelAction, color = TextSecondary)
             }
         }
     )
@@ -1189,6 +1247,7 @@ fun AddManualChannelDialog(
     onDismiss: () -> Unit,
     onAdd: (name: String, streamUrl: String, logoUrl: String?, category: String, userAgent: String?, referer: String?) -> Unit
 ) {
+    val strings = LocalAppStrings.current
     var name by remember { mutableStateOf("") }
     var streamUrl by remember { mutableStateOf("") }
     var category by remember { mutableStateOf("Football") }
@@ -1275,7 +1334,7 @@ fun AddManualChannelDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel", color = TextSecondary)
+                Text(strings.cancelAction, color = TextSecondary)
             }
         }
     )
@@ -1289,6 +1348,7 @@ fun ChannelPickerMappingDialog(
     onDismiss: () -> Unit,
     onSearchChannels: (suspend (String) -> List<LiveChannel>)? = null
 ) {
+    val strings = LocalAppStrings.current
     var query by remember { mutableStateOf("") }
     var asyncFiltered by remember { mutableStateOf<List<LiveChannel>>(emptyList()) }
     androidx.compose.runtime.LaunchedEffect(query, onSearchChannels) {
@@ -1323,7 +1383,7 @@ fun ChannelPickerMappingDialog(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text("Search your configured channels...") },
+                    placeholder = { Text(strings.searchLiveChannels) },
                     singleLine = true,
                     colors = liveDialogTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
@@ -1331,7 +1391,7 @@ fun ChannelPickerMappingDialog(
                 Spacer(modifier = Modifier.height(10.dp))
                 if (filtered.isEmpty()) {
                     Text(
-                        text = "No configured channels available. Add an M3U playlist, Xtream account, or manual channel in Live Settings first.",
+                        text = strings.noMatchingChannelsMsg,
                         color = TextSecondary,
                         fontSize = 13.sp
                     )
@@ -1376,7 +1436,7 @@ fun ChannelPickerMappingDialog(
         },
         confirmButton = {
             OutlinedButton(onClick = onDismiss) {
-                Text("Close", color = TextPrimary)
+                Text(strings.closeAction, color = TextPrimary)
             }
         }
     )
@@ -1392,22 +1452,47 @@ fun liveDialogTextFieldColors() = TextFieldDefaults.colors(
     unfocusedLabelColor = TextSecondary
 )
 
-fun formatMatchCountdownLabel(kickoffEpochSeconds: Long, status: MatchStatus, nowMs: Long = System.currentTimeMillis()): String? {
+fun formatMatchCountdownLabel(
+    kickoffEpochSeconds: Long,
+    status: MatchStatus,
+    nowMs: Long = System.currentTimeMillis(),
+    language: com.example.prefs.AppLanguage = com.example.prefs.AppLanguage.EN
+): String? {
     if (status != MatchStatus.UPCOMING || kickoffEpochSeconds <= 0L) return null
     val diffMs = kickoffEpochSeconds * 1000L - nowMs
-    if (diffMs <= 0L) return "Starting soon"
+    if (diffMs <= 0L) {
+        return when (language) {
+            com.example.prefs.AppLanguage.AR -> "تبدأ قريباً"
+            com.example.prefs.AppLanguage.FR -> "Bientôt"
+            com.example.prefs.AppLanguage.EN -> "Starting soon"
+        }
+    }
     val totalMinutes = diffMs / 60_000L
     return when {
-        totalMinutes < 60L -> "In ${totalMinutes.coerceAtLeast(1L)} min"
+        totalMinutes < 60L -> {
+            val m = totalMinutes.coerceAtLeast(1L)
+            when (language) {
+                com.example.prefs.AppLanguage.AR -> "بعد $m د"
+                com.example.prefs.AppLanguage.FR -> "Dans ${m}m"
+                com.example.prefs.AppLanguage.EN -> "In $m min"
+            }
+        }
         totalMinutes < 24L * 60L -> {
             val hrs = totalMinutes / 60L
             val mins = totalMinutes % 60L
-            if (mins > 0L) "In ${hrs}h ${mins}m" else "In ${hrs} hrs"
+            when (language) {
+                com.example.prefs.AppLanguage.AR -> if (mins > 0L) "بعد ${hrs}س ${mins}د" else "بعد ${hrs} ساعة"
+                com.example.prefs.AppLanguage.FR -> if (mins > 0L) "Dans ${hrs}h ${mins}m" else "Dans ${hrs}h"
+                com.example.prefs.AppLanguage.EN -> if (mins > 0L) "In ${hrs}h ${mins}m" else "In ${hrs} hrs"
+            }
         }
         else -> {
             val days = totalMinutes / (24L * 60L)
-            if (days == 1L) "In 1 day" else "In $days days"
+            when (language) {
+                com.example.prefs.AppLanguage.AR -> if (days == 1L) "بعد يوم" else "بعد $days أيام"
+                com.example.prefs.AppLanguage.FR -> if (days == 1L) "Dans 1 jour" else "Dans $days jours"
+                com.example.prefs.AppLanguage.EN -> if (days == 1L) "In 1 day" else "In $days days"
+            }
         }
     }
 }
-

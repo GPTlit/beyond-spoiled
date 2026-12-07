@@ -94,7 +94,11 @@ fun MoviesScreen(
                 contentPadding = PaddingValues(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(20.dp)
             ) {
-                items(shelves, key = { it.id }) { shelf ->
+                items(
+                    items = shelves,
+                    key = { it.id },
+                    contentType = { "movie_shelf" }
+                ) { shelf ->
                     Column(modifier = Modifier.fillMaxWidth()) {
                         Row(
                             modifier = Modifier
@@ -132,7 +136,11 @@ fun MoviesScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier.testTag("movies_shelf_${shelf.id}")
                         ) {
-                            items(shelf.items, key = { "${shelf.id}_${it.id}" }) { movie ->
+                            items(
+                                items = shelf.items,
+                                key = { "${shelf.id}_${it.id}" },
+                                contentType = { "movie_poster" }
+                            ) { movie ->
                                 RealMoviePosterCard(
                                     item = movie,
                                     onClick = { onMovieClick(movie) }

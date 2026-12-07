@@ -12,18 +12,24 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -33,27 +39,43 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.rounded.AddLink
+import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -62,6 +84,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -72,6 +95,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import coil.compose.AsyncImage
 import com.example.live.data.api.ArabicSportsCatalog
 import com.example.live.data.api.YouTubeHighlightsProvider
 import com.example.live.data.models.FootballMatch
@@ -107,24 +131,27 @@ import com.example.live.ui.components.StandingsSegmentToggle
 import com.example.live.ui.components.StandingsTableCard
 import com.example.live.ui.components.SubstitutedPlayersCard
 import com.example.live.ui.components.TeamBadge
+import com.example.prefs.AppLanguage
+import com.example.prefs.AppStrings
+import com.example.prefs.LocalAppStrings
 import com.example.ui.components.BeyondWaveLoader
-import android.net.Uri
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import kotlin.math.max
+import kotlin.math.roundToInt
 
-private enum class PrimaryMatchTab(val label: String, val tag: String) {
-    MATCH("Match", "primary_tab_match"),
-    WATCH_AND_LIVE("Watch & Notes", "primary_tab_broadcasts")
+private enum class PrimaryMatchTab(val tag: String) {
+    MATCH("primary_tab_match"),
+    WATCH_AND_LIVE("primary_tab_broadcasts")
 }
 
-private enum class MatchSubPill(val label: String, val tag: String) {
-    DETAILS("Details", "match_tab_details"),
-    LINEUPS("Lineups", "match_tab_lineups"),
-    STATS("Stats", "match_tab_stats"),
-    STANDINGS("Standings", "match_tab_standings")
+private enum class MatchSubPill(val tag: String) {
+    DETAILS("match_tab_details"),
+    LINEUPS("match_tab_lineups"),
+    STATS("match_tab_stats"),
+    STANDINGS("match_tab_standings")
 }
 
 @Composable
@@ -148,6 +175,7 @@ fun MatchDetailScreen(
     onToggleFollowMatch: ((FootballMatch) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val strings = LocalAppStrings.current
     val context = LocalContext.current
     val match = matchWithChannels.match
     val listState = rememberLazyListState()
@@ -226,7 +254,7 @@ fun MatchDetailScreen(
                     TeamBadge(logoUrl = match.homeTeam.logoUrl, teamName = match.homeTeam.name, sizeDp = 26)
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
-                        text = centerHeroMainLabel(match),
+                        text = centerHeroMainLabel(match, strings.language),
                         color = ScoreCenterColors.TextWhite,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
@@ -390,7 +418,7 @@ fun MatchDetailScreen(
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             if (match.isLive) {
-                                LiveBadgePill(text = "LIVE ${match.liveTimeOrKickoffLabel}")
+                                LiveBadgePill(text = "${strings.liveBadge} ${match.liveTimeOrKickoffLabel}")
                                 Spacer(modifier = Modifier.height(6.dp))
                             } else {
                                 Text(
@@ -402,7 +430,7 @@ fun MatchDetailScreen(
                             }
 
                             Text(
-                                text = centerHeroMainLabel(match),
+                                text = centerHeroMainLabel(match, strings.language),
                                 color = ScoreCenterColors.TextWhite,
                                 fontSize = if (match.homeScore != null && match.awayScore != null) 28.sp else 24.sp,
                                 fontWeight = FontWeight.Bold,
@@ -411,9 +439,14 @@ fun MatchDetailScreen(
 
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = if (match.status == MatchStatus.FINISHED) "Full Time" else match.localKickoffTimeFormatted,
-                                color = ScoreCenterColors.TextMuted,
+                                text = when (match.status) {
+                                    MatchStatus.FINISHED -> strings.fullTimeLabel
+                                    MatchStatus.POSTPONED -> strings.delayedLabel
+                                    else -> match.localKickoffTimeFormatted
+                                },
+                                color = if (match.status == MatchStatus.POSTPONED) Color(0xFFFBBF24) else ScoreCenterColors.TextMuted,
                                 fontSize = 12.sp,
+                                fontWeight = if (match.status == MatchStatus.POSTPONED) FontWeight.Bold else FontWeight.Normal,
                                 style = tnum
                             )
                         }
@@ -451,6 +484,10 @@ fun MatchDetailScreen(
                     Row(modifier = Modifier.fillMaxWidth()) {
                         PrimaryMatchTab.entries.forEach { tab ->
                             val selected = tab == primaryTab
+                            val tabLabel = when (tab) {
+                                PrimaryMatchTab.MATCH -> strings.matchTabTitle
+                                PrimaryMatchTab.WATCH_AND_LIVE -> strings.watchAndNotesTabTitle
+                            }
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
@@ -461,7 +498,7 @@ fun MatchDetailScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 Text(
-                                    text = tab.label,
+                                    text = tabLabel,
                                     color = if (selected) ScoreCenterColors.TextWhite else ScoreCenterColors.TextMuted,
                                     fontSize = 14.sp,
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
@@ -497,6 +534,12 @@ fun MatchDetailScreen(
                                 targetValue = if (selected) 1.05f else 1f,
                                 label = "subpill_scale"
                             )
+                            val pillLabel = when (pill) {
+                                MatchSubPill.DETAILS -> strings.subPillDetails
+                                MatchSubPill.LINEUPS -> strings.subPillLineups
+                                MatchSubPill.STATS -> strings.subPillStats
+                                MatchSubPill.STANDINGS -> strings.subPillStandings
+                            }
                             Box(
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
@@ -512,7 +555,7 @@ fun MatchDetailScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = pill.label,
+                                    text = pillLabel,
                                     color = if (selected) Color.Black else ScoreCenterColors.TextMuted,
                                     fontSize = 13.sp,
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
@@ -1426,6 +1469,9 @@ fun MatchDetailScreen(
     activeEmbedHighlight?.let { clip ->
         HighlightEmbedPlayerDialog(
             clip = clip,
+            allHighlights = detailBundle?.highlights.orEmpty().ifEmpty { listOf(clip) },
+            matchTitle = "${match.homeTeam.name} vs ${match.awayTeam.name}",
+            onSelectClip = { activeEmbedHighlight = it },
             onDismiss = { activeEmbedHighlight = null }
         )
     }
@@ -1472,13 +1518,23 @@ private fun MatchHighlightClip.toPlayableChannel(match: FootballMatch): LiveChan
     )
 }
 
+private data class HighlightCommentEntry(
+    val id: String,
+    val author: String,
+    val text: String,
+    val timeLabel: String
+)
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun HighlightEmbedPlayerDialog(
     clip: MatchHighlightClip,
+    allHighlights: List<MatchHighlightClip> = listOf(clip),
+    matchTitle: String = "",
+    onSelectClip: (MatchHighlightClip) -> Unit = {},
     onDismiss: () -> Unit
 ) {
-    val context = LocalContext.current
+    val strings = LocalAppStrings.current
     val youtubeVideoId = remember(clip.id, clip.videoUrl, clip.youtubeVideoId) {
         clip.youtubeVideoId?.takeIf { it.isNotBlank() }
             ?: YouTubeHighlightsProvider.extractYouTubeVideoId(clip.videoUrl)
@@ -1489,25 +1545,34 @@ private fun HighlightEmbedPlayerDialog(
     var embedErrorText by remember(clip.id) {
         mutableStateOf(
             if (hasPlayableEmbed) null
-            else "Unable to load this highlight clip right now."
+            else strings.highlightUnavailableTitle
         )
     }
 
-    fun openExternalYouTube() {
-        val targetId = youtubeVideoId
-        val appIntent = targetId?.let {
-            Intent(Intent.ACTION_VIEW, Uri.parse("vnd.youtube:$it"))
+    var webViewRef by remember(clip.id) { mutableStateOf<WebView?>(null) }
+    var isPlaying by remember(clip.id) { mutableStateOf(true) }
+    var currentTimeSec by remember(clip.id) { mutableFloatStateOf(0f) }
+    var durationSec by remember(clip.id) { mutableFloatStateOf(0f) }
+    var showOverlayControls by remember(clip.id) { mutableStateOf(true) }
+    var playbackSpeed by remember(clip.id) { mutableFloatStateOf(1f) }
+    var selectedDrawerTab by remember { mutableIntStateOf(0) } // 0 = Match Clips, 1 = Comments
+    var commentDraft by remember { mutableStateOf("") }
+    val commentsByClip = remember { mutableStateMapOf<String, MutableList<HighlightCommentEntry>>() }
+    val reactionCounts = remember(clip.id) { mutableStateMapOf("⚽" to 0, "🔥" to 0, "👏" to 0, "🤯" to 0) }
+    val clipComments = commentsByClip.getOrPut(clip.id) { mutableStateListOf() }
+
+    LaunchedEffect(showOverlayControls, isPlaying, clip.id) {
+        if (showOverlayControls && isPlaying && embedErrorText == null && !isPlayerLoading) {
+            kotlinx.coroutines.delay(3500)
+            showOverlayControls = false
         }
-        val webUrl = if (targetId != null) "https://www.youtube.com/watch?v=$targetId" else clip.videoUrl
-        val webIntent = Intent(Intent.ACTION_VIEW, Uri.parse(webUrl))
-        val launched = if (appIntent != null) {
-            runCatching { context.startActivity(appIntent); true }.getOrDefault(false)
-        } else false
-        if (!launched) {
-            runCatching { context.startActivity(webIntent) }.onFailure {
-                Toast.makeText(context, "Unable to open YouTube", Toast.LENGTH_SHORT).show()
-            }
-        }
+    }
+
+    fun formatSec(totalSec: Float): String {
+        val sec = totalSec.roundToInt().coerceAtLeast(0)
+        val m = sec / 60
+        val s = sec % 60
+        return String.format(Locale.US, "%02d:%02d", m, s)
     }
 
     Dialog(
@@ -1516,11 +1581,14 @@ private fun HighlightEmbedPlayerDialog(
     ) {
         Column(
             modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black)
-                .statusBarsPadding()
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 14.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(ScoreCenterColors.BgBlack)
+                .border(1.dp, ScoreCenterColors.Divider, RoundedCornerShape(18.dp))
                 .testTag("highlight_embed_dialog")
         ) {
+            // Custom Beyond Player Header Bar (zero external brand badges)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1536,189 +1604,341 @@ private fun HighlightEmbedPlayerDialog(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Close Highlight",
+                        contentDescription = strings.closeAction,
                         tint = Color.White
                     )
                 }
                 Spacer(modifier = Modifier.width(6.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0xFF1F2430))
+                        .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 7.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        text = "BEYOND",
+                        color = Color.White,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 0.7.sp
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = clip.title,
                         color = Color.White,
-                        fontSize = 14.5.sp,
+                        fontSize = 13.5.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (!clip.durationLabel.isNullOrBlank()) {
+                    val subtitleLine = listOfNotNull(
+                        matchTitle.takeIf { it.isNotBlank() },
+                        clip.durationLabel?.takeIf { it.isNotBlank() }
+                    ).joinToString(" · ")
+                    if (subtitleLine.isNotBlank()) {
                         Text(
-                            text = clip.durationLabel,
+                            text = subtitleLine,
                             color = ScoreCenterColors.TextMuted,
                             fontSize = 11.sp,
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                    }
-                }
-                if (hasPlayableEmbed) {
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Button(
-                        onClick = { openExternalYouTube() },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFFDC2626),
-                            contentColor = Color.White
-                        ),
-                        modifier = Modifier.testTag("highlight_watch_youtube_button")
-                    ) {
-                        Text("YouTube", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .background(Color.Black),
-                contentAlignment = Alignment.Center
-            ) {
-                if (embedErrorText != null) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 24.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(ScoreCenterColors.CardBg)
-                            .padding(20.dp)
-                            .testTag("highlight_embed_unavailable"),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
+
+            if (embedErrorText != null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(ScoreCenterColors.CardBg)
+                        .padding(18.dp)
+                        .testTag("highlight_embed_unavailable"),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = strings.highlightUnavailableTitle,
+                        color = ScoreCenterColors.TextWhite,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center
+                    )
+                    val detailMessage = embedErrorText
+                        ?.takeIf { it.isNotBlank() && it != strings.highlightUnavailableTitle }
+                    if (detailMessage != null) {
+                        Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Highlight Clip Unavailable",
-                            color = ScoreCenterColors.TextWhite,
-                            fontSize = 15.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            textAlign = TextAlign.Center
-                        )
-                        Text(
-                            text = embedErrorText.orEmpty(),
+                            text = detailMessage,
                             color = ScoreCenterColors.TextMuted,
-                            fontSize = 13.sp,
+                            fontSize = 12.5.sp,
                             textAlign = TextAlign.Center
                         )
-                        if (hasPlayableEmbed) {
-                            Button(
-                                onClick = { openExternalYouTube() },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color(0xFFDC2626),
-                                    contentColor = Color.White
-                                )
-                            ) {
-                                Text("Watch on YouTube", fontWeight = FontWeight.Bold)
-                            }
-                        }
-                        Button(
-                            onClick = onDismiss,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color.White,
-                                contentColor = Color.Black
-                            )
-                        ) {
-                            Text("Close", fontWeight = FontWeight.Bold)
-                        }
                     }
-                } else {
-                    AndroidView(
-                        factory = { ctx ->
-                            WebView(ctx).apply {
-                                layoutParams = ViewGroup.LayoutParams(
-                                    ViewGroup.LayoutParams.MATCH_PARENT,
-                                    ViewGroup.LayoutParams.MATCH_PARENT
-                                )
-                                isFocusable = true
-                                isFocusableInTouchMode = true
-                                setBackgroundColor(android.graphics.Color.BLACK)
-                                settings.javaScriptEnabled = true
-                                settings.domStorageEnabled = true
-                                settings.mediaPlaybackRequiresUserGesture = false
-                                settings.loadWithOverviewMode = true
-                                settings.useWideViewPort = true
-                                settings.userAgentString =
-                                    "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
-                                settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                                webChromeClient = WebChromeClient()
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Button(
+                        onClick = onDismiss,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color.White,
+                            contentColor = Color.Black
+                        )
+                    ) {
+                        Text(strings.closeAction, fontWeight = FontWeight.Bold)
+                    }
+                }
+            } else {
+                // 16:9 Beyond Highlight Viewport with custom JS-bridged controls
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(16f / 9f)
+                        .background(Color.Black)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {
+                            if (!isPlayerLoading) {
+                                showOverlayControls = !showOverlayControls
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    key(clip.id) {
+                        AndroidView(
+                            factory = { ctx ->
+                                WebView(ctx).apply {
+                                    layoutParams = ViewGroup.LayoutParams(
+                                        ViewGroup.LayoutParams.MATCH_PARENT,
+                                        ViewGroup.LayoutParams.MATCH_PARENT
+                                    )
+                                    isFocusable = true
+                                    isFocusableInTouchMode = true
+                                    setBackgroundColor(android.graphics.Color.BLACK)
+                                    settings.javaScriptEnabled = true
+                                    settings.domStorageEnabled = true
+                                    settings.mediaPlaybackRequiresUserGesture = false
+                                    settings.loadWithOverviewMode = true
+                                    settings.useWideViewPort = true
+                                    settings.userAgentString =
+                                        "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+                                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                                    webChromeClient = WebChromeClient()
 
-                                var triedMobileWatchFallback = false
-                                val jsBridge = object {
-                                    @JavascriptInterface
-                                    fun onPlayerReady() {
-                                        post { isPlayerLoading = false }
-                                    }
+                                    val jsBridge = object {
+                                        @JavascriptInterface
+                                        fun onPlayerReady() {
+                                            post { isPlayerLoading = false }
+                                        }
 
-                                    @JavascriptInterface
-                                    fun onPlayerError(code: Int) {
-                                        post {
-                                            if (youtubeVideoId != null && !triedMobileWatchFallback && code in setOf(2, 5, 101, 150, 152, 153)) {
-                                                triedMobileWatchFallback = true
-                                                isPlayerLoading = true
-                                                loadUrl("https://m.youtube.com/watch?v=$youtubeVideoId")
-                                            } else {
+                                        @JavascriptInterface
+                                        fun onPlaybackTick(stateCode: Int, curSec: Float, durSec: Float) {
+                                            post {
+                                                // YT states: 1 = PLAYING, 2 = PAUSED, 0 = ENDED, 3 = BUFFERING
+                                                if (stateCode == 1) isPlaying = true
+                                                else if (stateCode == 2 || stateCode == 0) isPlaying = false
+                                                if (curSec >= 0f) currentTimeSec = curSec
+                                                if (durSec > 0f) durationSec = durSec
+                                            }
+                                        }
+
+                                        @JavascriptInterface
+                                        fun onPlayerError(code: Int) {
+                                            post {
                                                 isPlayerLoading = false
-                                                embedErrorText = when (code) {
-                                                    100 -> "This highlight video has been removed or made private."
-                                                    101, 150, 152, 153 -> "Embedded playback is restricted for this video. Tap YouTube above to watch."
-                                                    else -> "Unable to play this highlight clip inside the player right now."
-                                                }
+                                                embedErrorText = strings.highlightUnavailableTitle
                                             }
                                         }
                                     }
-                                }
-                                addJavascriptInterface(jsBridge, "BeyondYtBridge")
+                                    addJavascriptInterface(jsBridge, "BeyondYtBridge")
 
-                                webViewClient = object : WebViewClient() {
-                                    override fun onPageFinished(view: WebView?, url: String?) {
-                                        if (youtubeVideoId == null || triedMobileWatchFallback) {
-                                            isPlayerLoading = false
+                                    webViewClient = object : WebViewClient() {
+                                        override fun onPageFinished(view: WebView?, url: String?) {
+                                            if (youtubeVideoId == null) {
+                                                isPlayerLoading = false
+                                            }
+                                        }
+
+                                        override fun onReceivedError(
+                                            view: WebView?,
+                                            request: WebResourceRequest?,
+                                            error: WebResourceError?
+                                        ) {
+                                            if (request?.isForMainFrame == true) {
+                                                isPlayerLoading = false
+                                                embedErrorText = strings.connectionBeyondError
+                                            }
+                                        }
+
+                                        override fun shouldOverrideUrlLoading(
+                                            view: WebView?,
+                                            request: WebResourceRequest?
+                                        ): Boolean {
+                                            val nextUrl = request?.url?.toString().orEmpty()
+                                            val allowed = nextUrl.contains("/embed/", ignoreCase = true) ||
+                                                nextUrl.contains("youtube.com", ignoreCase = true)
+                                            return !allowed
                                         }
                                     }
 
-                                    override fun onReceivedError(
-                                        view: WebView?,
-                                        request: WebResourceRequest?,
-                                        error: WebResourceError?
+                                    webViewRef = this
+                                    if (youtubeVideoId != null) {
+                                        loadDataWithBaseURL(
+                                            "https://www.youtube.com",
+                                            buildYouTubeIFrameHtml(youtubeVideoId),
+                                            "text/html",
+                                            "utf-8",
+                                            null
+                                        )
+                                    } else {
+                                        loadUrl(clip.videoUrl)
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
+                    // Custom Beyond Video Controls Overlay
+                    if (youtubeVideoId != null && !isPlayerLoading) {
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = showOverlayControls || !isPlaying,
+                            enter = fadeIn(),
+                            exit = fadeOut()
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color.Black.copy(alpha = 0.44f))
+                            ) {
+                                // Center transport row: -10s | Play/Pause | +10s
+                                Row(
+                                    modifier = Modifier.align(Alignment.Center),
+                                    horizontalArrangement = Arrangement.spacedBy(22.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    IconButton(
+                                        onClick = {
+                                            val next = (currentTimeSec - 10f).coerceAtLeast(0f)
+                                            currentTimeSec = next
+                                            webViewRef?.evaluateJavascript("if(window.beyondSeekTo) beyondSeekTo($next);", null)
+                                        },
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.65f))
+                                            .testTag("beyond_player_rewind_10")
                                     ) {
-                                        if (request?.isForMainFrame == true) {
-                                            isPlayerLoading = false
-                                            embedErrorText = "Connection failed while loading highlight video."
-                                        }
+                                        Icon(Icons.Rounded.Replay10, contentDescription = "-10s", tint = Color.White)
                                     }
 
-                                    override fun shouldOverrideUrlLoading(
-                                        view: WebView?,
-                                        request: WebResourceRequest?
-                                    ): Boolean {
-                                        val nextUrl = request?.url?.toString().orEmpty()
-                                        val allowed = nextUrl.contains("/embed/", ignoreCase = true) ||
-                                            nextUrl.contains("youtube.com/watch", ignoreCase = true) ||
-                                            nextUrl.contains("m.youtube.com", ignoreCase = true)
-                                        return !allowed
+                                    IconButton(
+                                        onClick = {
+                                            if (isPlaying) {
+                                                isPlaying = false
+                                                webViewRef?.evaluateJavascript("if(window.beyondPause) beyondPause();", null)
+                                            } else {
+                                                isPlaying = true
+                                                webViewRef?.evaluateJavascript("if(window.beyondPlay) beyondPlay();", null)
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .size(56.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.White)
+                                            .testTag("beyond_player_play_pause")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                            contentDescription = if (isPlaying) strings.pausedLabel else strings.playLabel,
+                                            tint = Color.Black,
+                                            modifier = Modifier.size(30.dp)
+                                        )
+                                    }
+
+                                    IconButton(
+                                        onClick = {
+                                            val maxDur = if (durationSec > 0f) durationSec else currentTimeSec + 30f
+                                            val next = (currentTimeSec + 10f).coerceAtMost(maxDur)
+                                            currentTimeSec = next
+                                            webViewRef?.evaluateJavascript("if(window.beyondSeekTo) beyondSeekTo($next);", null)
+                                        },
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.65f))
+                                            .testTag("beyond_player_forward_10")
+                                    ) {
+                                        Icon(Icons.Rounded.Forward10, contentDescription = "+10s", tint = Color.White)
                                     }
                                 }
 
-                                if (youtubeVideoId != null) {
-                                    loadDataWithBaseURL(
-                                        "https://www.youtube.com",
-                                        buildYouTubeIFrameHtml(youtubeVideoId),
-                                        "text/html",
-                                        "utf-8",
-                                        null
+                                // Bottom Scrubber + Time + Speed Pill
+                                Row(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .fillMaxWidth()
+                                        .background(Color.Black.copy(alpha = 0.65f))
+                                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "${formatSec(currentTimeSec)} / ${if (durationSec > 0f) formatSec(durationSec) else (clip.durationLabel ?: "00:00")}",
+                                        color = Color.White,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum")
                                     )
-                                } else {
-                                    loadUrl(clip.videoUrl)
+                                    Slider(
+                                        value = if (durationSec > 0f) (currentTimeSec / durationSec).coerceIn(0f, 1f) else 0f,
+                                        onValueChange = { frac ->
+                                            if (durationSec > 0f) {
+                                                val sec = frac * durationSec
+                                                currentTimeSec = sec
+                                                webViewRef?.evaluateJavascript("if(window.beyondSeekTo) beyondSeekTo($sec);", null)
+                                            }
+                                        },
+                                        colors = SliderDefaults.colors(
+                                            thumbColor = Color.White,
+                                            activeTrackColor = Color.White,
+                                            inactiveTrackColor = Color.White.copy(alpha = 0.3f)
+                                        ),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(Color(0xFF262A35))
+                                            .clickable {
+                                                val nextSpeed = when (playbackSpeed) {
+                                                    1f -> 1.25f
+                                                    1.25f -> 1.5f
+                                                    1.5f -> 2f
+                                                    else -> 1f
+                                                }
+                                                playbackSpeed = nextSpeed
+                                                webViewRef?.evaluateJavascript("if(window.beyondSetRate) beyondSetRate($nextSpeed);", null)
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                                            .testTag("beyond_player_speed_pill")
+                                    ) {
+                                        val speedText = if (playbackSpeed % 1f == 0f) "${playbackSpeed.toInt()}x" else "${playbackSpeed}x"
+                                        Text(
+                                            text = speedText,
+                                            color = Color.White,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
                                 }
                             }
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
+                        }
+                    }
 
                     if (isPlayerLoading) {
                         Box(
@@ -1728,10 +1948,276 @@ private fun HighlightEmbedPlayerDialog(
                             contentAlignment = Alignment.Center
                         ) {
                             BeyondWaveLoader(
-                                subtitle = "Loading highlight video...",
+                                subtitle = strings.highlightLoadingMsg,
                                 tint = Color.White,
                                 subtitleColor = ScoreCenterColors.TextMuted
                             )
+                        }
+                    }
+                }
+            }
+
+            // Below Viewport: Beyond Interactive Switcher (Match Clips | Comments)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(ScoreCenterColors.CardBg)
+            ) {
+                listOf(
+                    0 to "${strings.highlightClipsTab} (${allHighlights.size})",
+                    1 to "${strings.highlightCommentsTab} (${clipComments.size})"
+                ).forEach { (tabIdx, label) ->
+                    val selected = selectedDrawerTab == tabIdx
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .clickable { selectedDrawerTab = tabIdx }
+                            .padding(top = 10.dp)
+                            .testTag(if (tabIdx == 0) "beyond_player_tab_clips" else "beyond_player_tab_comments"),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = label,
+                            color = if (selected) Color.White else ScoreCenterColors.TextMuted,
+                            fontSize = 13.5.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(2.5.dp)
+                                .background(if (selected) Color.White else ScoreCenterColors.Divider)
+                        )
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 180.dp, max = 320.dp)
+                    .background(ScoreCenterColors.BgBlack)
+            ) {
+                if (selectedDrawerTab == 0) {
+                    LazyColumn(
+                        contentPadding = PaddingValues(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 140.dp, max = 300.dp)
+                    ) {
+                        items(allHighlights, key = { it.id }) { itemClip ->
+                            val isActive = itemClip.id == clip.id
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (isActive) Color(0xFF232631) else ScoreCenterColors.CardBg)
+                                    .border(
+                                        width = if (isActive) 1.dp else 0.5.dp,
+                                        color = if (isActive) Color.White.copy(alpha = 0.5f) else ScoreCenterColors.Divider,
+                                        shape = RoundedCornerShape(12.dp)
+                                    )
+                                    .clickable { onSelectClip(itemClip) }
+                                    .padding(10.dp)
+                                    .testTag("beyond_player_clip_item_${itemClip.id}"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(88.dp)
+                                        .height(52.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Color(0xFF10131C)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (!itemClip.thumbnailUrl.isNullOrBlank()) {
+                                        AsyncImage(
+                                            model = itemClip.thumbnailUrl,
+                                            contentDescription = itemClip.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(26.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.72f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isActive && isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(
+                                        text = itemClip.title,
+                                        color = Color.White,
+                                        fontSize = 13.sp,
+                                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    val sub = listOfNotNull(
+                                        itemClip.minute?.takeIf { it.isNotBlank() },
+                                        itemClip.durationLabel?.takeIf { it.isNotBlank() }
+                                    ).joinToString(" · ")
+                                    if (sub.isNotBlank()) {
+                                        Text(
+                                            text = sub,
+                                            color = ScoreCenterColors.TextMuted,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    // Quick Reactions + Interactive Comments Section
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        reactionCounts.keys.forEach { emoji ->
+                            val count = reactionCounts[emoji] ?: 0
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(ScoreCenterColors.CardBg)
+                                    .border(1.dp, ScoreCenterColors.Divider, RoundedCornerShape(18.dp))
+                                    .clickable { reactionCounts[emoji] = count + 1 }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(emoji, fontSize = 14.sp)
+                                if (count > 0) {
+                                    Text(
+                                        text = "$count",
+                                        color = Color.White,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = ScoreCenterColors.Divider)
+
+                    LazyColumn(
+                        contentPadding = PaddingValues(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 100.dp, max = 180.dp)
+                    ) {
+                        if (clipComments.isEmpty()) {
+                            item {
+                                Text(
+                                    text = strings.highlightNoCommentsYet,
+                                    color = ScoreCenterColors.TextMuted,
+                                    fontSize = 13.sp,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 24.dp)
+                                )
+                            }
+                        } else {
+                            items(clipComments, key = { it.id }) { comment ->
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(ScoreCenterColors.CardBg)
+                                        .padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = comment.author,
+                                            color = Color.White,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = comment.timeLabel,
+                                            color = ScoreCenterColors.TextMuted,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                    Text(
+                                        text = comment.text,
+                                        color = Color(0xFFE5E7EB),
+                                        fontSize = 13.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(ScoreCenterColors.CardBg)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = commentDraft,
+                            onValueChange = { commentDraft = it },
+                            placeholder = { Text(strings.highlightCommentsHint, fontSize = 12.5.sp) },
+                            singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White,
+                                focusedBorderColor = Color.White,
+                                unfocusedBorderColor = ScoreCenterColors.Divider
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("beyond_player_comment_input")
+                        )
+                        Button(
+                            onClick = {
+                                val trimmed = commentDraft.trim()
+                                if (trimmed.isNotEmpty()) {
+                                    clipComments.add(
+                                        0,
+                                        HighlightCommentEntry(
+                                            id = "cmt_${System.currentTimeMillis()}",
+                                            author = strings.memberFallbackName,
+                                            text = trimmed,
+                                            timeLabel = formatSec(currentTimeSec)
+                                        )
+                                    )
+                                    commentDraft = ""
+                                }
+                            },
+                            enabled = commentDraft.isNotBlank(),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color.White,
+                                contentColor = Color.Black
+                            ),
+                            modifier = Modifier.testTag("beyond_player_comment_post")
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = strings.highlightSendCommentAction, modifier = Modifier.size(16.dp))
                         }
                     }
                 }
@@ -1749,7 +2235,7 @@ private fun buildYouTubeIFrameHtml(videoId: String): String {
           <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
           <style>
             html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
-            #player { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
+            #player { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; }
           </style>
         </head>
         <body>
@@ -1757,6 +2243,22 @@ private fun buildYouTubeIFrameHtml(videoId: String): String {
           <script src="https://www.youtube.com/iframe_api"></script>
           <script>
             var player;
+            var tickTimer;
+            function startTick() {
+              if (tickTimer) clearInterval(tickTimer);
+              tickTimer = setInterval(function() {
+                if (player && window.BeyondYtBridge && typeof player.getCurrentTime === 'function') {
+                  var st = typeof player.getPlayerState === 'function' ? player.getPlayerState() : -1;
+                  var cur = player.getCurrentTime() || 0;
+                  var dur = (typeof player.getDuration === 'function' ? player.getDuration() : 0) || 0;
+                  window.BeyondYtBridge.onPlaybackTick(st, cur, dur);
+                }
+              }, 500);
+            }
+            window.beyondPlay = function() { if (player && player.playVideo) player.playVideo(); };
+            window.beyondPause = function() { if (player && player.pauseVideo) player.pauseVideo(); };
+            window.beyondSeekTo = function(sec) { if (player && player.seekTo) player.seekTo(sec, true); };
+            window.beyondSetRate = function(rate) { if (player && player.setPlaybackRate) player.setPlaybackRate(rate); };
             function onYouTubeIframeAPIReady() {
               player = new YT.Player('player', {
                 videoId: '$safeId',
@@ -1764,8 +2266,11 @@ private fun buildYouTubeIFrameHtml(videoId: String): String {
                 height: '100%',
                 playerVars: {
                   autoplay: 1,
-                  controls: 1,
-                  fs: 1,
+                  controls: 0,
+                  disablekb: 1,
+                  fs: 0,
+                  iv_load_policy: 3,
+                  modestbranding: 1,
                   playsinline: 1,
                   enablejsapi: 1,
                   origin: 'https://www.youtube.com',
@@ -1774,6 +2279,14 @@ private fun buildYouTubeIFrameHtml(videoId: String): String {
                 events: {
                   onReady: function() {
                     if (window.BeyondYtBridge) { window.BeyondYtBridge.onPlayerReady(); }
+                    startTick();
+                  },
+                  onStateChange: function(e) {
+                    if (player && window.BeyondYtBridge) {
+                      var cur = player.getCurrentTime ? (player.getCurrentTime() || 0) : 0;
+                      var dur = player.getDuration ? (player.getDuration() || 0) : 0;
+                      window.BeyondYtBridge.onPlaybackTick(e ? e.data : -1, cur, dur);
+                    }
                   },
                   onError: function(e) {
                     if (window.BeyondYtBridge) { window.BeyondYtBridge.onPlayerError(e ? e.data : -1); }
@@ -1813,7 +2326,7 @@ private fun LineupSectionTitle(
     }
 }
 
-private fun centerHeroMainLabel(match: FootballMatch): String {
+private fun centerHeroMainLabel(match: FootballMatch, language: AppLanguage = AppLanguage.EN): String {
     if (match.homeScore != null && match.awayScore != null) {
         return "${match.homeScore}  -  ${match.awayScore}"
     }
@@ -1822,9 +2335,21 @@ private fun centerHeroMainLabel(match: FootballMatch): String {
     val days = (diffSec / 86400L).toInt()
     val hours = max(1, (diffSec / 3600L).toInt())
     return when {
-        days >= 2 -> "$days Days"
-        days == 1 -> "1 Day"
-        diffSec > 0 -> "${hours}h"
+        days >= 2 -> when (language) {
+            AppLanguage.AR -> "$days أيام"
+            AppLanguage.FR -> "$days jours"
+            AppLanguage.EN -> "$days Days"
+        }
+        days == 1 -> when (language) {
+            AppLanguage.AR -> "يوم واحد"
+            AppLanguage.FR -> "1 jour"
+            AppLanguage.EN -> "1 Day"
+        }
+        diffSec > 0 -> when (language) {
+            AppLanguage.AR -> "${hours} س"
+            AppLanguage.FR -> "${hours}h"
+            AppLanguage.EN -> "${hours}h"
+        }
         else -> match.localKickoffTimeFormatted
     }
 }
