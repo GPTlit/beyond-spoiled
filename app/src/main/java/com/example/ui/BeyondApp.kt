@@ -105,8 +105,12 @@ import com.example.beyond.ui.PromoAndAnnouncementsBanner
 import com.example.beyond.ui.SubscriptionAndBankilySheet
 import com.example.beyond.ui.admin.AdminDashboardScreen
 import com.example.live.data.models.LiveChannel
+import com.example.live.data.models.MatchHighlightClip
 import com.example.prefs.LocalAppStrings
 import com.example.ui.tv.isTvOrWideRailLayout
+import com.example.ui.video.BeyondVideoWatchScreen
+import com.example.video.BeyondVideoItem
+import com.example.video.BeyondVideoRepository
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -132,6 +136,13 @@ private enum class PhoneRemoteOverlayPhase {
     QR_SCANNER,
     CONNECTED_REMOTE
 }
+
+private data class ActiveVideoWatchSession(
+    val video: BeyondVideoItem,
+    val matchTitle: String? = null,
+    val matchClips: List<MatchHighlightClip> = emptyList(),
+    val activeClipId: String? = null
+)
 
 @Composable
 fun BeyondApp(
@@ -162,8 +173,8 @@ fun BeyondApp(
     var adminInitialSection by remember { mutableStateOf(0) }
     var dismissedUpdateDialog by remember { mutableStateOf(false) }
     var dismissedAnnouncementIds by remember { mutableStateOf(emptySet<String>()) }
+    var activeWatchVideoSession by remember { mutableStateOf<ActiveVideoWatchSession?>(null) }
     val touchpadBridge = remember { TvTouchpadInputBridge() }
-    val tvCursorState by touchpadBridge.cursorState.collectAsState()
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -214,6 +225,7 @@ fun BeyondApp(
     }
 
     fun launchHardwareVoiceSearch() {
+        activeWatchVideoSession = null
         liveViewModel.dismissLivePlayer()
         viewModel.dismissPlayer()
         viewModel.dismissProfile()
@@ -241,13 +253,34 @@ fun BeyondApp(
 
     LaunchedEffect(requestedRoute, requestedRouteNonce) {
         if (!requestedRoute.isNullOrBlank()) {
-            val targetIdx = PrimaryTabScreens.indexOfFirst { it.route.equals(requestedRoute, ignoreCase = true) }
-            if (targetIdx >= 0) {
-                isSearchOpen = false
-                viewModel.dismissProfile()
-                viewModel.dismissAddons()
-                viewModel.dismissDetail()
-                pagerState.scrollToPage(targetIdx)
+            when {
+                requestedRoute.equals("search", ignoreCase = true) -> {
+                    viewModel.dismissProfile()
+                    viewModel.dismissAddons()
+                    viewModel.dismissDetail()
+                    isSearchOpen = true
+                }
+                requestedRoute.equals("profile", ignoreCase = true) -> {
+                    isSearchOpen = false
+                    viewModel.dismissDetail()
+                    viewModel.openProfile()
+                }
+                requestedRoute.equals("subscription", ignoreCase = true) -> {
+                    isSearchOpen = false
+                    viewModel.dismissDetail()
+                    subscriptionInitialTab = 0
+                    isSubscriptionSheetOpen = true
+                }
+                else -> {
+                    val targetIdx = PrimaryTabScreens.indexOfFirst { it.route.equals(requestedRoute, ignoreCase = true) }
+                    if (targetIdx >= 0) {
+                        isSearchOpen = false
+                        viewModel.dismissProfile()
+                        viewModel.dismissAddons()
+                        viewModel.dismissDetail()
+                        pagerState.scrollToPage(targetIdx)
+                    }
+                }
             }
         }
     }
@@ -397,13 +430,11 @@ fun BeyondApp(
     val liveStatusMessage by liveViewModel.statusMessage.collectAsState()
     val activeLiveTab by liveViewModel.selectedTab.collectAsState()
 
-    val osdFeedback by BeyondRemoteCoordinator.osdFeedback.collectAsState()
     val tvRemoteState by BeyondRemoteCoordinator.currentTvState.collectAsState()
     val tvConnectedClients by BeyondRemoteCoordinator.tvConnectedCountFlow(context).collectAsState()
     val phoneConnectionState by BeyondRemoteCoordinator.connectionStateFlow(context).collectAsState()
     val phoneRemoteTvState by BeyondRemoteCoordinator.phoneTvStateFlow(context).collectAsState()
     val phoneAudioBridgeActive by BeyondRemoteCoordinator.phoneAudioBridgeActive.collectAsState()
-    var visibleOsdText by remember { mutableStateOf<String?>(null) }
 
     val isPhoneClientConnected = phoneConnectionState is RemoteConnectionState.Connected
     val isAudioToPhoneActiveUi = if (isPhoneClientConnected) {
@@ -444,22 +475,6 @@ fun BeyondApp(
         }
     }
 
-    LaunchedEffect(osdFeedback?.nonce) {
-        val fb = osdFeedback ?: return@LaunchedEffect
-        visibleOsdText = fb.text
-        delay(1_600L)
-        if (BeyondRemoteCoordinator.osdFeedback.value?.nonce == fb.nonce) {
-            visibleOsdText = null
-        }
-    }
-
-    LaunchedEffect(tvCursorState.visible, tvCursorState.lastInteractionMs) {
-        if (tvCursorState.visible) {
-            delay(8_500L)
-            touchpadBridge.hideCursorIfIdle()
-        }
-    }
-
     LaunchedEffect(runtimeConfig.isAndroidTv) {
         BeyondRemoteCoordinator.ensureInitialized(context)
         BeyondRemoteCoordinator.onTvUserSignedIn = { firebaseUser ->
@@ -472,6 +487,7 @@ fun BeyondApp(
 
     val latestActivePlayerMedia by rememberUpdatedState(activePlayerMedia)
     val latestActiveLiveChannel by rememberUpdatedState(activeLiveChannel)
+    val latestActiveWatchSession by rememberUpdatedState(activeWatchVideoSession)
     val latestIsProfileOpen by rememberUpdatedState(isProfileOpen)
     val latestIsAddonsOpen by rememberUpdatedState(isAddonsOpen)
     val latestSelectedMedia by rememberUpdatedState(selectedMedia)
@@ -489,6 +505,7 @@ fun BeyondApp(
                 TvRemoteAction.NavigateHome -> {
                     tvQrOverlayMode = null
                     isSearchOpen = false
+                    activeWatchVideoSession = null
                     liveViewModel.dismissLivePlayer()
                     viewModel.dismissPlayer()
                     viewModel.dismissProfile()
@@ -506,6 +523,7 @@ fun BeyondApp(
                 is TvRemoteAction.NavigateSection -> {
                     tvQrOverlayMode = null
                     isSearchOpen = false
+                    activeWatchVideoSession = null
                     liveViewModel.dismissLivePlayer()
                     viewModel.dismissPlayer()
                     if (action.section == RemoteSection.PROFILE) {
@@ -581,6 +599,7 @@ fun BeyondApp(
                 is TvRemoteAction.UpdateSearchQuery -> {
                     tvSearchQuery = action.query
                     if (action.query.isNotBlank() || action.submit) {
+                        activeWatchVideoSession = null
                         liveViewModel.dismissLivePlayer()
                         viewModel.dismissPlayer()
                         viewModel.dismissProfile()
@@ -592,6 +611,7 @@ fun BeyondApp(
                     if (!playingMedia) {
                         when {
                             tvQrOverlayMode != null -> tvQrOverlayMode = null
+                            latestActiveWatchSession != null -> activeWatchVideoSession = null
                             latestActiveMangaChapterId != null -> mangaViewModel.dismissReader()
                             latestSelectedMangaSummary != null -> mangaViewModel.dismissDetail()
                             latestIsLiveSettingsOpen -> liveViewModel.dismissSettings()
@@ -714,6 +734,7 @@ fun BeyondApp(
 
         val hasFullPageOverlay = activePlayerMedia != null ||
             activeLiveChannel != null ||
+            activeWatchVideoSession != null ||
             activeMangaChapterId != null ||
             selectedMangaSummary != null ||
             isLiveSettingsOpen ||
@@ -896,6 +917,32 @@ fun BeyondApp(
                 signedInUserEmail = currentUser?.email ?: currentUser?.displayName,
                 onDismiss = { tvQrOverlayMode = null }
             )
+        } else if (activeWatchVideoSession != null) {
+            val watchSession = activeWatchVideoSession!!
+            BeyondVideoWatchScreen(
+                initialVideo = watchSession.video,
+                matchTitle = watchSession.matchTitle,
+                matchClips = watchSession.matchClips,
+                activeClipId = watchSession.activeClipId,
+                onSelectMatchClip = { nextClip ->
+                    val nextId = nextClip.youtubeVideoId?.takeIf { it.isNotBlank() }
+                        ?: com.example.live.data.api.YouTubeHighlightsProvider.extractYouTubeVideoId(nextClip.videoUrl)
+                        ?: BeyondVideoRepository.extractVideoId(nextClip.videoUrl)
+                        ?: nextClip.id
+                    activeWatchVideoSession = watchSession.copy(
+                        video = BeyondVideoItem(
+                            videoId = nextId,
+                            title = nextClip.title,
+                            channelName = watchSession.matchTitle ?: watchSession.video.channelName,
+                            thumbnailUrl = nextClip.thumbnailUrl.orEmpty().ifBlank { "https://i.ytimg.com/vi/$nextId/hqdefault.jpg" },
+                            durationLabel = nextClip.durationLabel.orEmpty()
+                        ),
+                        activeClipId = nextClip.id
+                    )
+                },
+                onBack = { activeWatchVideoSession = null },
+                modifier = Modifier.fillMaxSize()
+            )
         } else if (liveChannel != null) {
             val pickerChannels by liveViewModel.pickerChannels.collectAsState()
             val livePlaybackPrefs by liveViewModel.playbackPreferences.collectAsState()
@@ -1067,6 +1114,14 @@ fun BeyondApp(
                     followType = "MATCH",
                     entityId = m.id,
                     entityName = "${m.homeTeam.name} vs ${m.awayTeam.name}"
+                )
+            },
+            onOpenVideoWatch = { video, clips, clipId ->
+                activeWatchVideoSession = ActiveVideoWatchSession(
+                    video = video,
+                    matchTitle = "${matchDetail.match.homeTeam.name} vs ${matchDetail.match.awayTeam.name}",
+                    matchClips = clips,
+                    activeClipId = clipId
                 )
             }
         )
@@ -1376,6 +1431,13 @@ fun BeyondApp(
                         onSearchLiveChannels = { query -> liveViewModel.searchLiveChannels(query, limit = 30) },
                         onSearchPlayers = { query -> liveViewModel.searchPlayers(query) },
                         onPlayerClick = { playerResult -> liveViewModel.openPlayerProfileFromSearch(playerResult) },
+                        onSearchVideos = { query, token -> BeyondVideoRepository.sharedInstance.searchVideos(query, token) },
+                        onLoadSuggestedVideos = {
+                            BeyondVideoRepository.sharedInstance.getSuggestedVideos(strings.language.code)
+                        },
+                        onVideoClick = { video ->
+                            activeWatchVideoSession = ActiveVideoWatchSession(video = video)
+                        },
                         externalQuery = tvSearchQuery,
                         onQueryChanged = { next -> tvSearchQuery = next },
                         onVoiceSearchClick = { launchHardwareVoiceSearch() },
@@ -1411,7 +1473,9 @@ fun BeyondApp(
                 BeyondBottomNavigation(
                     currentRoute = currentRoute,
                     onNavigate = ::navigateToScreen,
-                    pagerPosition = if (isSearchOpen) null else (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                    pagerPositionProvider = {
+                        if (isSearchOpen) null else (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                    }
                 )
             }
         }
@@ -1482,33 +1546,19 @@ fun BeyondApp(
             )
         }
 
-        // Subtle monochrome OSD feedback pill visible across all screens and players
-        val rootOsdText = visibleOsdText
-        if (!rootOsdText.isNullOrBlank()) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .statusBarsPadding()
-                    .padding(top = 12.dp, end = 16.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(Color(0xE6000000))
-                    .border(1.dp, Color(0xFF424242), RoundedCornerShape(999.dp))
-                    .padding(horizontal = 14.dp, vertical = 7.dp)
-                    .testTag("tv_remote_root_osd_pill")
-            ) {
-                Text(
-                    text = rootOsdText,
-                    color = Color.White,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
+        // Subtle monochrome OSD feedback pill isolated in its own leaf composable
+        BeyondRootOsdHost(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(top = 12.dp, end = 16.dp)
+        )
 
-        // Visible TV on-screen pointer cursor overlay driven by 1-finger touchpad moves
-        if (tvCursorState.visible && phoneRemotePhase == PhoneRemoteOverlayPhase.NONE && !isInPipMode) {
-            TvRemoteCursorOverlay(cursorState = tvCursorState)
-        }
+        // Visible TV on-screen pointer cursor isolated in its own leaf composable
+        BeyondTvCursorHost(
+            touchpadBridge = touchpadBridge,
+            isBlocked = phoneRemotePhase != PhoneRemoteOverlayPhase.NONE || isInPipMode
+        )
 
         paywallPromptMessage?.let { msg ->
             PaywallRequiredDialog(
@@ -1530,5 +1580,58 @@ fun BeyondApp(
                 onDismiss = { paywallPromptMessage = null }
             )
         }
+    }
+}
+
+@Composable
+private fun BeyondRootOsdHost(modifier: Modifier = Modifier) {
+    val osdFeedback by BeyondRemoteCoordinator.osdFeedback.collectAsState()
+    var visibleOsdText by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(osdFeedback?.nonce) {
+        val fb = osdFeedback ?: return@LaunchedEffect
+        visibleOsdText = fb.text
+        delay(1_600L)
+        if (BeyondRemoteCoordinator.osdFeedback.value?.nonce == fb.nonce) {
+            visibleOsdText = null
+        }
+    }
+
+    val rootOsdText = visibleOsdText
+    if (!rootOsdText.isNullOrBlank()) {
+        Box(
+            modifier = modifier
+                .clip(RoundedCornerShape(999.dp))
+                .background(Color(0xE6000000))
+                .border(1.dp, Color(0xFF424242), RoundedCornerShape(999.dp))
+                .padding(horizontal = 14.dp, vertical = 7.dp)
+                .testTag("tv_remote_root_osd_pill")
+        ) {
+            Text(
+                text = rootOsdText,
+                color = Color.White,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+@Composable
+private fun BeyondTvCursorHost(
+    touchpadBridge: TvTouchpadInputBridge,
+    isBlocked: Boolean
+) {
+    val tvCursorState by touchpadBridge.cursorState.collectAsState()
+
+    LaunchedEffect(tvCursorState.visible, tvCursorState.lastInteractionMs) {
+        if (tvCursorState.visible) {
+            delay(8_500L)
+            touchpadBridge.hideCursorIfIdle()
+        }
+    }
+
+    if (tvCursorState.visible && !isBlocked) {
+        TvRemoteCursorOverlay(cursorState = tvCursorState)
     }
 }

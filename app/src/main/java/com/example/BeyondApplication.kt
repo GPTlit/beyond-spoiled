@@ -19,6 +19,7 @@ class BeyondApplication : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         DevicePerformanceMonitor.init(this)
+        com.example.beyond.notifications.BeyondNotificationSyncWorker.schedulePeriodic(this)
     }
 
     override fun newImageLoader(): ImageLoader {

@@ -60,6 +60,7 @@ class LiveRefreshWorker(
                 iptvRepo.syncCuratedArabicAndSportsRepos(forceRefresh = false)
             }
             epgRepo.refreshForBackgroundMatching()
+            com.example.beyond.notifications.BeyondNotificationSyncWorker.enqueueImmediate(applicationContext)
             Result.success()
         } catch (_: Throwable) {
             Result.retry()

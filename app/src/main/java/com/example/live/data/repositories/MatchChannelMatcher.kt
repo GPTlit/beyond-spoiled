@@ -691,6 +691,12 @@ object MatchChannelMatcher {
             CompetitionCategory.EUROPA_LEAGUE -> listOf(
                 "bein sport", "bein", "europa league", "supersport", "tnt sport", "paramount", "cbs sport"
             )
+            CompetitionCategory.EREDIVISIE -> listOf(
+                "eredivisie", "espn", "bein sport", "fox sport", "dutch"
+            )
+            CompetitionCategory.FA_CUP -> listOf(
+                "fa cup", "bein sport", "bbc", "itv", "espn", "supersport"
+            )
             CompetitionCategory.ALL, CompetitionCategory.OTHER -> {
                 val lower = rawName.lowercase(Locale.US)
                 when {

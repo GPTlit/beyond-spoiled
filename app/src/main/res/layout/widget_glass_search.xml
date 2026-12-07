@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_search_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_glass_bg"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingHorizontal="12dp"
+    android:paddingVertical="8dp">
+
+    <ImageView
+        android:layout_width="20dp"
+        android:layout_height="20dp"
+        android:contentDescription="@string/app_name"
+        android:src="@drawable/beyond_logo_icon" />
+
+    <TextView
+        android:id="@+id/widget_search_prompt"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="8dp"
+        android:layout_weight="1"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:text="Search Beyond…"
+        android:textColor="#FFD1D5DB"
+        android:textSize="13sp" />
+
+    <TextView
+        android:id="@+id/widget_search_live_chip"
+        android:layout_width="wrap_content"
+        android:layout_height="28dp"
+        android:background="@drawable/widget_glass_pill_bg"
+        android:gravity="center"
+        android:paddingHorizontal="10dp"
+        android:text="Live"
+        android:textColor="#FFFFFFFF"
+        android:textSize="11sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/widget_search_movies_chip"
+        android:layout_width="wrap_content"
+        android:layout_height="28dp"
+        android:layout_marginStart="6dp"
+        android:background="@drawable/widget_glass_pill_bg"
+        android:gravity="center"
+        android:paddingHorizontal="10dp"
+        android:text="Movies"
+        android:textColor="#FFFFFFFF"
+        android:textSize="11sp"
+        android:textStyle="bold" />
+</LinearLayout>

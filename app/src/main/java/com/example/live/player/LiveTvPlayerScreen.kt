@@ -136,6 +136,8 @@ import com.example.live.data.database.ChannelSourceEntity
 import com.example.live.data.models.LiveChannel
 import com.example.live.data.models.LivePlaybackPreferences
 import com.example.performance.LocalAdaptiveRuntimeConfig
+import com.example.player.BeyondMediaPlaybackService
+import com.example.player.PlaybackMediaCommand
 import com.example.remote.BeyondRemoteCoordinator
 import com.example.remote.TvRemoteAction
 import com.example.ui.components.BeyondWaveLoader
@@ -666,6 +668,40 @@ fun LiveTvPlayerScreen(
                 }
                 else -> Unit
             }
+        }
+    }
+
+    LaunchedEffect(channel.id, channel.name, channel.category, channel.logoUrl, isPlaying) {
+        BeyondMediaPlaybackService.startOrUpdate(
+            context = context,
+            title = channel.name,
+            subtitle = channel.category.ifBlank { "Live TV" },
+            artworkUrl = channel.logoUrl,
+            isPlaying = isPlaying,
+            isLive = true,
+            positionMs = 0L,
+            durationMs = 0L,
+            route = "live"
+        )
+    }
+
+    LaunchedEffect(exoPlayer) {
+        BeyondMediaPlaybackService.commands.collect { cmd ->
+            if (isPlayerReleased.get()) return@collect
+            when (cmd) {
+                PlaybackMediaCommand.PLAY_PAUSE -> {
+                    runCatching { if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play() }
+                    showControls = true
+                }
+                PlaybackMediaCommand.STOP -> onBack()
+                else -> Unit
+            }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            BeyondMediaPlaybackService.stop(context)
         }
     }
 

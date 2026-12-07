@@ -96,6 +96,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -1225,55 +1226,245 @@ fun ProfileScreen(
                 }
             }
 
-            // 6. Home Screen Widgets (Add-ons Manager moved into Admin Control Centre)
+            // 6. Home Screen Widgets (12 Interactive Widgets Gallery)
             item(key = "profile_widgets_and_addons") {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    SectionLabel(text = strings.homeWidgetsTitle)
-                    Spacer(modifier = Modifier.height(8.dp))
+                data class WidgetSpec(
+                    val id: String,
+                    val sizeBadge: String,
+                    val title: String,
+                    val subtitle: String,
+                    val providerClass: Class<*>,
+                    val accentColor: Color
+                )
 
-                    ProfileActionRow(
-                        icon = Icons.Default.Widgets,
+                val widgetSpecs = listOf(
+                    WidgetSpec(
+                        id = "beyond_home",
+                        sizeBadge = "4×2",
                         title = strings.addBeyondHomeWidget,
                         subtitle = strings.homeWidgetSub,
-                        onClick = {
-                            val manager = AppWidgetManager.getInstance(context)
-                            val provider = ComponentName(context, BeyondAppWidgetProvider::class.java)
-                            val pinned = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && manager.isRequestPinAppWidgetSupported) {
-                                manager.requestPinAppWidget(provider, null, null)
-                            } else {
-                                false
-                            }
-                            if (!pinned) {
-                                Toast.makeText(
-                                    context,
-                                    strings.widgetToastHomeFallback,
-                                    Toast.LENGTH_LONG
-                                ).show()
-                            }
-                        }
-                    )
-
-                    ProfileActionRow(
-                        icon = Icons.Default.Widgets,
+                        providerClass = BeyondAppWidgetProvider::class.java,
+                        accentColor = colorScheme.primary
+                    ),
+                    WidgetSpec(
+                        id = "featured_movie",
+                        sizeBadge = "4×2",
                         title = strings.addFeaturedMovieWidget,
                         subtitle = strings.featuredMovieWidgetSub,
-                        onClick = {
-                            val manager = AppWidgetManager.getInstance(context)
-                            val provider = ComponentName(context, com.example.widget.BeyondMovieWidgetProvider::class.java)
-                            val pinned = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && manager.isRequestPinAppWidgetSupported) {
-                                manager.requestPinAppWidget(provider, null, null)
-                            } else {
-                                false
-                            }
-                            if (!pinned) {
-                                Toast.makeText(
-                                    context,
-                                    strings.widgetToastMovieFallback,
-                                    Toast.LENGTH_LONG
-                                ).show()
+                        providerClass = com.example.widget.BeyondMovieWidgetProvider::class.java,
+                        accentColor = colorScheme.tertiary
+                    ),
+                    WidgetSpec(
+                        id = "kickoff_tracker",
+                        sizeBadge = "4×2",
+                        title = stringResource(R.string.widget_kickoff_tracker_label),
+                        subtitle = stringResource(R.string.widget_kickoff_tracker_desc),
+                        providerClass = com.example.widget.BeyondKickoffTrackerWidgetProvider::class.java,
+                        accentColor = Color(0xFF10B981)
+                    ),
+                    WidgetSpec(
+                        id = "live_score_h2h",
+                        sizeBadge = "4×2",
+                        title = stringResource(R.string.widget_live_h2h_label),
+                        subtitle = stringResource(R.string.widget_live_h2h_desc),
+                        providerClass = com.example.widget.BeyondLiveScoreH2hWidgetProvider::class.java,
+                        accentColor = Color(0xFF22C55E)
+                    ),
+                    WidgetSpec(
+                        id = "glass_match",
+                        sizeBadge = "4×2",
+                        title = stringResource(R.string.widget_glass_match_label),
+                        subtitle = stringResource(R.string.widget_glass_match_desc),
+                        providerClass = com.example.widget.BeyondGlassMatchWidgetProvider::class.java,
+                        accentColor = Color(0xFF38BDF8)
+                    ),
+                    WidgetSpec(
+                        id = "watch_streak",
+                        sizeBadge = "4×2",
+                        title = stringResource(R.string.widget_watch_streak_label),
+                        subtitle = stringResource(R.string.widget_watch_streak_desc),
+                        providerClass = com.example.widget.BeyondWatchStreakWidgetProvider::class.java,
+                        accentColor = Color(0xFFF59E0B)
+                    ),
+                    WidgetSpec(
+                        id = "continue_watching",
+                        sizeBadge = "4×2",
+                        title = stringResource(R.string.widget_continue_watching_label),
+                        subtitle = stringResource(R.string.widget_continue_watching_desc),
+                        providerClass = com.example.widget.BeyondContinueWatchingWidgetProvider::class.java,
+                        accentColor = Color(0xFFEC4899)
+                    ),
+                    WidgetSpec(
+                        id = "starred_feed",
+                        sizeBadge = "4×4",
+                        title = stringResource(R.string.widget_starred_feed_label),
+                        subtitle = stringResource(R.string.widget_starred_feed_desc),
+                        providerClass = com.example.widget.BeyondStarredFeedWidgetProvider::class.java,
+                        accentColor = Color(0xFF14B8A6)
+                    ),
+                    WidgetSpec(
+                        id = "oled_micro",
+                        sizeBadge = "2×1",
+                        title = stringResource(R.string.widget_oled_micro_label),
+                        subtitle = stringResource(R.string.widget_oled_micro_desc),
+                        providerClass = com.example.widget.BeyondOledMicroWidgetProvider::class.java,
+                        accentColor = Color(0xFFEF4444)
+                    ),
+                    WidgetSpec(
+                        id = "square_now_playing",
+                        sizeBadge = "2×2",
+                        title = stringResource(R.string.widget_square_now_playing_label),
+                        subtitle = stringResource(R.string.widget_square_now_playing_desc),
+                        providerClass = com.example.widget.BeyondSquareNowPlayingWidgetProvider::class.java,
+                        accentColor = Color(0xFF8B5CF6)
+                    ),
+                    WidgetSpec(
+                        id = "square_membership",
+                        sizeBadge = "2×2",
+                        title = stringResource(R.string.widget_square_membership_label),
+                        subtitle = stringResource(R.string.widget_square_membership_desc),
+                        providerClass = com.example.widget.BeyondSquareMembershipWidgetProvider::class.java,
+                        accentColor = Color(0xFFFBBF24)
+                    ),
+                    WidgetSpec(
+                        id = "glass_search",
+                        sizeBadge = "4×1",
+                        title = stringResource(R.string.widget_glass_search_label),
+                        subtitle = stringResource(R.string.widget_glass_search_desc),
+                        providerClass = com.example.widget.BeyondGlassSearchWidgetProvider::class.java,
+                        accentColor = Color(0xFF60A5FA)
+                    )
+                )
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("widgets_gallery_section")
+                ) {
+                    SectionLabel(text = strings.homeWidgetsTitle)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = strings.widgetsGallerySub,
+                        color = colorScheme.onSurfaceVariant,
+                        fontSize = 12.sp
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    LazyRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("widgets_gallery_row"),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(widgetSpecs, key = { it.id }) { spec ->
+                            Column(
+                                modifier = Modifier
+                                    .width(214.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(colorScheme.surfaceVariant)
+                                    .border(
+                                        width = 1.dp,
+                                        color = colorScheme.outlineVariant.copy(alpha = 0.55f),
+                                        shape = RoundedCornerShape(16.dp)
+                                    )
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(spec.accentColor.copy(alpha = 0.16f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Widgets,
+                                            contentDescription = null,
+                                            tint = spec.accentColor,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(colorScheme.surface)
+                                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = spec.sizeBadge,
+                                            color = spec.accentColor,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(10.dp))
+
+                                Text(
+                                    text = spec.title,
+                                    color = colorScheme.onSurface,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = spec.subtitle,
+                                    color = colorScheme.onSurfaceVariant,
+                                    fontSize = 12.sp,
+                                    lineHeight = 16.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.height(34.dp)
+                                )
+
+                                Spacer(modifier = Modifier.height(12.dp))
+
+                                OutlinedButton(
+                                    onClick = {
+                                        val manager = AppWidgetManager.getInstance(context)
+                                        val provider = ComponentName(context, spec.providerClass)
+                                        val pinned = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && manager.isRequestPinAppWidgetSupported) {
+                                            runCatching { manager.requestPinAppWidget(provider, null, null) }.getOrDefault(false)
+                                        } else {
+                                            false
+                                        }
+                                        if (!pinned) {
+                                            Toast.makeText(
+                                                context,
+                                                String.format(
+                                                    Locale.getDefault(),
+                                                    strings.widgetPinnedFallbackFormat,
+                                                    spec.title
+                                                ),
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("pin_widget_${spec.id}"),
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, spec.accentColor.copy(alpha = 0.6f))
+                                ) {
+                                    Text(
+                                        text = strings.pinAction,
+                                        color = colorScheme.onSurface,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
                             }
                         }
-                    )
+                    }
                 }
             }
 

@@ -59,6 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.performance.LocalAdaptiveRuntimeConfig
+import com.example.performance.rememberBoundedImageRequest
 import com.example.ui.tv.tvFocusable
 import coil.compose.AsyncImage
 import com.example.live.data.api.ArabicSportsCatalog
@@ -115,17 +116,23 @@ fun ChannelLogoBadge(
 ) {
     val monogram = remember(channel.name) { ArabicSportsCatalog.buildChannelMonogram(channel.name) }
     val accentColor = remember(channel.id, channel.name) { Color(ArabicSportsCatalog.channelBrandAccentArgb(channel)) }
+    val logoReq = rememberBoundedImageRequest(
+        url = channel.logoUrl,
+        widthPx = (sizeDp * 3).coerceIn(72, 220),
+        heightPx = (sizeDp * 3).coerceIn(72, 220),
+        crossfadeMs = 0
+    )
     Box(
         modifier = modifier
             .size(sizeDp.dp)
             .clip(RoundedCornerShape((sizeDp / 4).coerceAtLeast(6).dp))
-            .background(if (!channel.logoUrl.isNullOrBlank()) Color(0xFF141418) else accentColor.copy(alpha = 0.22f))
+            .background(if (logoReq != null) Color(0xFF141418) else accentColor.copy(alpha = 0.22f))
             .border(1.dp, accentColor.copy(alpha = 0.45f), RoundedCornerShape((sizeDp / 4).coerceAtLeast(6).dp)),
         contentAlignment = Alignment.Center
     ) {
-        if (!channel.logoUrl.isNullOrBlank()) {
+        if (logoReq != null) {
             AsyncImage(
-                model = channel.logoUrl,
+                model = logoReq,
                 contentDescription = channel.name,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
@@ -162,6 +169,12 @@ fun LiveChannelCard(
             .testTag("live_channel_card_${channel.id}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        val cardLogoReq = rememberBoundedImageRequest(
+            url = channel.logoUrl,
+            widthPx = 144,
+            heightPx = 144,
+            crossfadeMs = 0
+        )
         Box(
             modifier = Modifier
                 .size(48.dp)
@@ -169,9 +182,9 @@ fun LiveChannelCard(
                 .background(Color(0xFF141418)),
             contentAlignment = Alignment.Center
         ) {
-            if (!channel.logoUrl.isNullOrBlank()) {
+            if (cardLogoReq != null) {
                 AsyncImage(
-                    model = channel.logoUrl,
+                    model = cardLogoReq,
                     contentDescription = channel.name,
                     contentScale = ContentScale.Fit,
                     modifier = Modifier

@@ -137,6 +137,8 @@ import com.example.data.torrent.LocalTorrentStreamEngine
 import com.example.data.torrent.TorrentStreamStatus
 import com.example.performance.DevicePerformanceMonitor
 import com.example.performance.LocalAdaptiveRuntimeConfig
+import com.example.player.BeyondMediaPlaybackService
+import com.example.player.PlaybackMediaCommand
 import com.example.remote.BeyondRemoteCoordinator
 import com.example.remote.RemoteSection
 import com.example.remote.TvRemoteAction
@@ -947,6 +949,44 @@ fun VideoPlayerScreen(
                 }
                 else -> Unit
             }
+        }
+    }
+
+    LaunchedEffect(canonicalTitle, isPlaying, item.posterUrl, item.year, durationMs) {
+        BeyondMediaPlaybackService.startOrUpdate(
+            context = context,
+            title = canonicalTitle,
+            subtitle = listOfNotNull(
+                item.year?.takeIf { it.isNotBlank() },
+                item.type.name.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }
+            ).joinToString(" · "),
+            artworkUrl = item.backgroundUrl ?: item.landscapeUrl ?: item.posterUrl,
+            isPlaying = isPlaying,
+            isLive = false,
+            positionMs = currentPositionMs,
+            durationMs = durationMs,
+            route = "home"
+        )
+    }
+
+    LaunchedEffect(exoPlayer) {
+        BeyondMediaPlaybackService.commands.collect { cmd ->
+            if (isPlayerReleasedRef.get()) return@collect
+            when (cmd) {
+                PlaybackMediaCommand.PLAY_PAUSE -> {
+                    runCatching { if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play() }
+                    controlsVisible = true
+                }
+                PlaybackMediaCommand.SEEK_BACK -> seekByDelta(-10_000L)
+                PlaybackMediaCommand.SEEK_FORWARD -> seekByDelta(10_000L)
+                PlaybackMediaCommand.STOP -> onBack()
+            }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            BeyondMediaPlaybackService.stop(context)
         }
     }
 

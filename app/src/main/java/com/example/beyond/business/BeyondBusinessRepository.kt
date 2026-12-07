@@ -211,6 +211,7 @@ class BeyondBusinessRepository(
             onSuccess = { json ->
                 val next = parseBootstrapResponse(json, isSignedIn, detectedCountry, locationCountry)
                 _state.value = next
+                runCatching { com.example.widget.BeyondWidgetHelpers.requestAllUpdates(context) }
                 Result.success(next)
             },
             onFailure = { err ->
@@ -326,6 +327,8 @@ class BeyondBusinessRepository(
         val entitlements = SupabaseBusinessClient.parseEntitlements(json.optJSONObject("entitlements"))
         val notifPrefs = SupabaseBusinessClient.parseNotificationPreferences(json.optJSONObject("notificationPreferences"))
         val follows = SupabaseBusinessClient.parseFollows(json.optJSONArray("follows"))
+        persistNotificationSnapshot(prefs, notifPrefs, follows)
+        persistEntitlementSnapshot(prefs, entitlements, globalCfg.freeContentConfig.strictPaywallEnabled)
 
         val paymentsArr = json.optJSONArray("myPayments")
         val myPayments = buildList {
@@ -520,6 +523,7 @@ class BeyondBusinessRepository(
         }).map { json ->
             val parsed = SupabaseBusinessClient.parseNotificationPreferences(json.optJSONObject("preferences"))
             _state.value = _state.value.copy(notificationPreferences = parsed)
+            persistNotificationSnapshot(prefs, parsed, _state.value.follows)
             parsed
         }
     }
@@ -537,6 +541,7 @@ class BeyondBusinessRepository(
         return client.invokeClientApi("toggle_follow", payload).map { json ->
             val follows = SupabaseBusinessClient.parseFollows(json.optJSONArray("follows"))
             _state.value = _state.value.copy(follows = follows)
+            persistNotificationSnapshot(prefs, _state.value.notificationPreferences, follows)
             json.optBoolean("following", false)
         }
     }
@@ -1238,6 +1243,99 @@ class BeyondBusinessRepository(
                     )
                 )
             }
+        }
+    }
+
+    companion object {
+        private const val PREFS_NAME = "beyond_business_snapshot"
+        private const val KEY_NOTIF_PREFS_JSON = "cached_notification_prefs_json"
+        private const val KEY_FOLLOWS_JSON = "cached_follows_json"
+
+        internal fun persistNotificationSnapshot(
+            prefs: android.content.SharedPreferences,
+            notifPrefs: NotificationPreferences,
+            follows: List<UserFollowEntry>
+        ) {
+            val pObj = JSONObject().apply {
+                put("push_enabled", notifPrefs.pushEnabled)
+                put("new_movies", notifPrefs.newMovies)
+                put("new_tv_shows", notifPrefs.newTvShows)
+                put("personalized_recs", notifPrefs.personalizedRecs)
+                put("match_reminders", notifPrefs.matchReminders)
+                put("reminder_minutes_before", notifPrefs.reminderMinutesBefore)
+                put("morning_schedule", notifPrefs.morningSchedule)
+                put("morning_hour_local", notifPrefs.morningHourLocal)
+                put("lineup_alerts", notifPrefs.lineupAlerts)
+                put("highlights_alerts", notifPrefs.highlightsAlerts)
+                put("live_goals_cards", notifPrefs.liveGoalsCards)
+                put("live_halftime_fulltime", notifPrefs.liveHalftimeFulltime)
+                put("quiet_hours_enabled", notifPrefs.quietHoursEnabled)
+                put("quiet_start_hour", notifPrefs.quietStartHour)
+                put("quiet_end_hour", notifPrefs.quietEndHour)
+                put("daily_cap", notifPrefs.dailyCap)
+                put("timezone", notifPrefs.timezone)
+            }
+            val fArr = JSONArray()
+            follows.forEach { f ->
+                fArr.put(
+                    JSONObject().apply {
+                        put("id", f.id)
+                        put("follow_type", f.followType)
+                        put("entity_id", f.entityId)
+                        put("entity_name", f.entityName)
+                    }
+                )
+            }
+            prefs.edit()
+                .putString(KEY_NOTIF_PREFS_JSON, pObj.toString())
+                .putString(KEY_FOLLOWS_JSON, fArr.toString())
+                .apply()
+        }
+
+        fun cachedNotificationPreferences(context: Context): NotificationPreferences {
+            val raw = context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_NOTIF_PREFS_JSON, null)
+            return if (raw.isNullOrBlank()) {
+                NotificationPreferences()
+            } else {
+                runCatching { SupabaseBusinessClient.parseNotificationPreferences(JSONObject(raw)) }
+                    .getOrDefault(NotificationPreferences())
+            }
+        }
+
+        fun cachedFollows(context: Context): List<UserFollowEntry> {
+            val raw = context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_FOLLOWS_JSON, null)
+            return if (raw.isNullOrBlank()) {
+                emptyList()
+            } else {
+                runCatching { SupabaseBusinessClient.parseFollows(JSONArray(raw)) }
+                    .getOrDefault(emptyList())
+            }
+        }
+
+        internal fun persistEntitlementSnapshot(
+            prefs: android.content.SharedPreferences,
+            entitlements: UserEntitlements,
+            strictPaywallEnabled: Boolean
+        ) {
+            prefs.edit()
+                .putBoolean("cached_is_premium", entitlements.effectiveIsPremium())
+                .putInt("cached_days_remaining", entitlements.daysRemaining)
+                .putString("cached_tier", entitlements.tier)
+                .putBoolean("cached_strict_paywall", strictPaywallEnabled)
+                .apply()
+        }
+
+        fun cachedMembershipSummary(context: Context): Triple<Boolean, Int, Boolean> {
+            val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            return Triple(
+                sp.getBoolean("cached_is_premium", false),
+                sp.getInt("cached_days_remaining", 0),
+                sp.getBoolean("cached_strict_paywall", false)
+            )
         }
     }
 }

@@ -802,7 +802,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
             }
             footballRepository.refreshFixturesForDate(MatchDateFilter.TODAY, forceRefresh = false)
             footballRepository.refreshLiveFixtures(forceRefresh = false)
-            runCatching { com.example.widget.BeyondAppWidgetProvider.requestUpdate(getApplication()) }
+            runCatching { com.example.widget.BeyondWidgetHelpers.requestAllUpdates(getApplication()) }
             delay(startupCfg.staggerStartupDelayMs)
             val (daysLoaded, hasMore) = footballRepository.loadPreviousFixtureDays(
                 currentDaysBack = 0,
@@ -966,7 +966,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
                 _hasMoreOlderFixtures.value = true
             }
             footballRepository.refreshUpcomingTwoMonths(forceRefresh = false)
-            runCatching { com.example.widget.BeyondAppWidgetProvider.requestUpdate(getApplication()) }
+            runCatching { com.example.widget.BeyondWidgetHelpers.requestAllUpdates(getApplication()) }
             launchSafely {
                 footballRepository.retryMissingHighlightsForRecentFinished(maxMatches = 4)
             }
@@ -998,6 +998,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
         launchSafely {
             credentialVault.toggleFavoriteCompetition(category)
             refreshStarredFeedsImmediate()
+            com.example.beyond.notifications.BeyondNotificationSyncWorker.enqueueImmediate(getApplication())
         }
     }
 
@@ -1005,6 +1006,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
         launchSafely {
             credentialVault.toggleFavoriteTeam(teamName)
             refreshStarredFeedsImmediate()
+            com.example.beyond.notifications.BeyondNotificationSyncWorker.enqueueImmediate(getApplication())
         }
     }
 
@@ -1013,6 +1015,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
         footballRepository.refreshLiveFixtures(forceRefresh = true)
         footballRepository.loadPreviousFixtureDays(currentDaysBack = 0, batchDays = 3)
         footballRepository.refreshUpcomingTwoMonths(forceRefresh = true)
+        runCatching { com.example.widget.BeyondWidgetHelpers.requestAllUpdates(getApplication()) }
     }
 
     fun selectTab(tab: LiveSectionTab) {

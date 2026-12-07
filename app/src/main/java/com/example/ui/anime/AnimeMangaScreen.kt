@@ -201,7 +201,11 @@ fun AnimeMangaScreen(
                     contentPadding = PaddingValues(bottom = 28.dp),
                     verticalArrangement = Arrangement.spacedBy(20.dp)
                 ) {
-                    items(shelves, key = { it.id }) { shelf ->
+                    items(
+                        items = shelves,
+                        key = { it.id },
+                        contentType = { "anime_shelf" }
+                    ) { shelf ->
                         Column(modifier = Modifier.fillMaxWidth()) {
                             Row(
                                 modifier = Modifier
@@ -239,7 +243,11 @@ fun AnimeMangaScreen(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 modifier = Modifier.testTag("anime_shelf_${shelf.id}")
                             ) {
-                                items(shelf.items, key = { "${shelf.id}_${it.id}" }) { anime ->
+                                items(
+                                    items = shelf.items,
+                                    key = { "${shelf.id}_${it.id}" },
+                                    contentType = { "anime_poster" }
+                                ) { anime ->
                                     RealMoviePosterCard(
                                         item = anime,
                                         onClick = { onMediaClick(anime) }

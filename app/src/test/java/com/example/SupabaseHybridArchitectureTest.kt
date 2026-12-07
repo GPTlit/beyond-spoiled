@@ -489,14 +489,30 @@ class SupabaseHybridArchitectureTest {
             assertEquals(1, kbsPage.channels.size)
             assertEquals("KBS World Asia", kbsPage.channels.first().channel.name)
 
-            // BeinEpgRepository skips XMLTV downloads when Supabase handles EPG off-device
+            // BeinEpgRepository uses fresh cached hybrid schedule when already populated
+            val nowMs = System.currentTimeMillis()
+            db.epgProgrammeDao().insertAll(
+                (1..40).map { idx ->
+                    com.example.live.data.database.EpgProgrammeEntity(
+                        id = "epg_seed_$idx",
+                        channelEpgId = "sb_bein_$idx",
+                        channelDisplayName = "beIN SPORTS $idx",
+                        title = "Matchday Live #$idx",
+                        startEpochMs = nowMs - 1_800_000L,
+                        endEpochMs = nowMs + 1_800_000L,
+                        isFootballMatch = true
+                    )
+                }
+            )
+            vault.setLastEpgSyncMs(nowMs)
             val epgRepo = BeinEpgRepository(
                 epgDao = db.epgProgrammeDao(),
                 credentialVault = vault,
+                epgSources = emptyList(),
                 isHybridActive = { true }
             )
             val skipReport = epgRepo.refreshIfStale()
-            assertEquals("Supabase server-processed EPG", skipReport.sourceUsed)
+            assertEquals("Supabase & XMLTV schedule cache", skipReport.sourceUsed)
 
             // Client-side validation loop is skipped when Supabase health worker is active
             val probed = iptvRepo.validateSportsAndHighlightedSources(force = true, maxToProbe = 20)

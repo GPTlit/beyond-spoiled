@@ -545,6 +545,7 @@ class BeyondBusinessAdminAndHighlightsTest {
 
         // Switch to Arabic Referrals tab and verify referral copy
         composeRule.onNodeWithTag("billing_tab_referrals").performClick()
+        composeRule.onNodeWithText(arStrings.viewRewardsAction).performClick()
         composeRule.onNodeWithText(arStrings.rewardTiersTitle, substring = true).assertExists()
         composeRule.onNodeWithTag("billing_lazy_column")
             .performScrollToNode(hasTestTag("referral_apply_button"))
@@ -618,9 +619,9 @@ class BeyondBusinessAdminAndHighlightsTest {
         composeRule.onNodeWithText("YouTube", substring = true, ignoreCase = true).assertDoesNotExist()
         composeRule.onNodeWithTag("highlight_beyond_badge_${clip.id}", useUnmergedTree = true).assertExists()
 
-        // Open Beyond Highlights Player and check custom tabs
+        // Open Beyond Highlights Player and check full-page custom watch screen & tabs
         composeRule.onNodeWithTag("match_highlight_item_${clip.id}").performScrollTo().performClick()
-        composeRule.onNodeWithTag("highlight_embed_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("beyond_video_watch_screen").assertIsDisplayed()
         composeRule.onNodeWithTag("beyond_player_tab_clips").assertIsDisplayed()
         composeRule.onNodeWithTag("beyond_player_tab_comments").assertIsDisplayed()
         composeRule.onNodeWithText("YouTube", substring = true, ignoreCase = true).assertDoesNotExist()

@@ -272,7 +272,8 @@ fun BeyondBottomNavigation(
     currentRoute: String,
     onNavigate: (Screen) -> Unit,
     modifier: Modifier = Modifier,
-    pagerPosition: Float? = null
+    pagerPosition: Float? = null,
+    pagerPositionProvider: (() -> Float?)? = null
 ) {
     val strings = LocalAppStrings.current
     val colorScheme = MaterialTheme.colorScheme
@@ -285,19 +286,18 @@ fun BeyondBottomNavigation(
         Screen.Downloads.route -> 4
         else -> 0
     }
-    val smoothTarget = pagerPosition ?: activeIndex.toFloat()
-    val animatedIndex = if (runtimeConfig.enableRichMotion) {
-        animateFloatAsState(
-            targetValue = smoothTarget,
-            animationSpec = spring(
+    val fallbackIndex = animateFloatAsState(
+        targetValue = activeIndex.toFloat(),
+        animationSpec = if (runtimeConfig.enableRichMotion) {
+            spring(
                 dampingRatio = Spring.DampingRatioNoBouncy,
                 stiffness = Spring.StiffnessMediumLow
-            ),
-            label = "bottom_nav_indicator"
-        ).value
-    } else {
-        smoothTarget
-    }
+            )
+        } else {
+            androidx.compose.animation.core.snap()
+        },
+        label = "bottom_nav_indicator"
+    )
 
     Column(
         modifier = modifier
@@ -315,7 +315,7 @@ fun BeyondBottomNavigation(
             val pillWidth = 28.dp
             val pillCenterOffset = (slotWidth - pillWidth) / 2f
 
-            // Sliding top pill indicator synced with swipe / selection
+            // Sliding top pill indicator evaluated in Draw phase via graphicsLayer (zero recomposition per drag frame)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -323,10 +323,13 @@ fun BeyondBottomNavigation(
             ) {
                 Box(
                     modifier = Modifier
-                        .offset {
+                        .graphicsLayer {
+                            val pos = pagerPositionProvider?.invoke()
+                                ?: pagerPosition
+                                ?: fallbackIndex.value
                             val pxPerSlot = slotWidth.toPx()
                             val startPx = pillCenterOffset.toPx()
-                            IntOffset((startPx + animatedIndex * pxPerSlot).roundToInt(), 0)
+                            translationX = startPx + pos * pxPerSlot
                         }
                         .width(pillWidth)
                         .height(2.5.dp)

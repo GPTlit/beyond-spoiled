@@ -172,6 +172,9 @@ class BeyondBusinessViewModel(application: Application) : AndroidViewModel(appli
     fun toggleFollow(followType: String, entityId: String, entityName: String) {
         launchSafely {
             val res = repository.toggleFollow(followType, entityId, entityName)
+            if (res.getOrNull() == true) {
+                com.example.beyond.notifications.BeyondNotificationSyncWorker.enqueueImmediate(getApplication())
+            }
             _statusMessage.value = res.fold(
                 onSuccess = { added -> if (added) "Following $entityName for alerts" else "Unfollowed $entityName" },
                 onFailure = { it.message ?: "Sign in to follow for alerts" }
@@ -277,7 +280,9 @@ class BeyondBusinessViewModel(application: Application) : AndroidViewModel(appli
     fun updateNotificationPreferences(prefs: NotificationPreferences) {
         launchSafely {
             val res = repository.updateNotificationPreferences(prefs)
-            if (res.isFailure) {
+            if (res.isSuccess) {
+                com.example.beyond.notifications.BeyondNotificationSyncWorker.enqueueImmediate(getApplication())
+            } else {
                 _statusMessage.value = res.exceptionOrNull()?.message ?: "Unable to save preferences"
             }
         }

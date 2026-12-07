@@ -31,6 +31,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.data.model.MediaItem
+import com.example.performance.LocalAdaptiveRuntimeConfig
+import com.example.performance.rememberBoundedImageRequest
 
 @Composable
 fun GreatMoviesSection(
@@ -61,7 +63,11 @@ fun GreatMoviesSection(
                 .fillMaxWidth()
                 .testTag("carousel_great_movies")
         ) {
-            items(items, key = { it.id }) { item ->
+            items(
+                items = items,
+                key = { it.id },
+                contentType = { "movie_poster" }
+            ) { item ->
                 MoviePosterCard(
                     item = item,
                     onClick = { onItemClick(item) }
@@ -77,6 +83,12 @@ fun MoviePosterCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val runtimeConfig = LocalAdaptiveRuntimeConfig.current
+    val imageReq = rememberBoundedImageRequest(
+        url = item.posterUrl,
+        widthPx = runtimeConfig.posterDecodeWidth,
+        heightPx = runtimeConfig.posterDecodeHeight
+    )
     Box(
         modifier = modifier
             .width(112.dp)
@@ -86,9 +98,9 @@ fun MoviePosterCard(
             .clickable { onClick() }
             .testTag("movie_card_${item.id}")
     ) {
-        if (!item.posterUrl.isNullOrBlank()) {
+        if (imageReq != null) {
             AsyncImage(
-                model = item.posterUrl,
+                model = imageReq,
                 contentDescription = item.title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
