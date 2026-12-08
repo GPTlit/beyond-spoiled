@@ -32,6 +32,7 @@ class BeyondBusinessViewModel(application: Application) : AndroidViewModel(appli
 
     val repository = BeyondBusinessRepository(application.applicationContext)
     val state: StateFlow<BeyondBootstrapState> = repository.state
+    val installedPatchVersion: StateFlow<Int> = repository.installedPatchVersion
 
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
@@ -580,11 +581,41 @@ class BeyondBusinessViewModel(application: Application) : AndroidViewModel(appli
 
     fun adminSaveGlobalConfig(cfg: GlobalAppConfig) {
         launchSafely {
-            repository.adminUpdateGlobalConfig(cfg).onSuccess {
-                _statusMessage.value = "Global config saved"
-                repository.refreshBootstrap(isSignedIn = true)
-            }.onFailure { _statusMessage.value = it.message }
+            _isAdminBusy.value = true
+            try {
+                repository.adminUpdateGlobalConfig(cfg).onSuccess {
+                    _statusMessage.value = "Global config saved"
+                    repository.refreshBootstrap(isSignedIn = true)
+                }.onFailure { _statusMessage.value = it.message ?: "Failed to save global config" }
+            } finally {
+                _isAdminBusy.value = false
+            }
         }
+    }
+
+    fun adminSaveChannelsAndPatch(
+        patch: AdminPatchRelease,
+        notifyUsers: Boolean
+    ) {
+        launchSafely {
+            _isAdminBusy.value = true
+            try {
+                repository.adminUpdateChannelsAndPatch(patch, notifyUsers).onSuccess { saved ->
+                    _statusMessage.value = if (notifyUsers) {
+                        "Patch v${saved.patchVersion} published & users notified"
+                    } else {
+                        "Channels & patch v${saved.patchVersion} saved"
+                    }
+                    repository.refreshBootstrap(isSignedIn = true)
+                }.onFailure { _statusMessage.value = it.message ?: "Failed to publish patch" }
+            } finally {
+                _isAdminBusy.value = false
+            }
+        }
+    }
+
+    fun markPatchInstalled(version: Int) {
+        repository.markPatchInstalled(version)
     }
 
     fun adminSaveFreeContentAndAddons(
@@ -594,7 +625,6 @@ class BeyondBusinessViewModel(application: Application) : AndroidViewModel(appli
         launchSafely {
             repository.adminUpdateFreeContentAndAddons(freeContentConfig, addonsConfig).onSuccess {
                 _statusMessage.value = "Paywall exceptions & add-ons saved"
-                repository.refreshBootstrap(isSignedIn = true)
             }.onFailure { _statusMessage.value = it.message }
         }
     }

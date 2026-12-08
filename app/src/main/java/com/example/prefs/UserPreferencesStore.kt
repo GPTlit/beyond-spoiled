@@ -485,7 +485,15 @@ data class AdminAndLiveStrings(
     val inviteFriendsAction: String,
     val pinAction: String,
     val widgetsGallerySub: String,
-    val widgetPinnedFallbackFormat: String
+    val widgetPinnedFallbackFormat: String,
+    val adminSchedulePickDateTimeAction: String,
+    val adminScheduleClearAction: String,
+    val adminScheduleIn15m: String,
+    val adminScheduleIn1h: String,
+    val adminScheduleTomorrow9am: String,
+    val signInRequiredActionTitle: String,
+    val signInRequiredActionBody: String,
+    val signInRequiredPromoBody: String
 )
 
 data class AppStrings(
@@ -949,6 +957,14 @@ data class AppStrings(
     val pinAction: String get() = adminLive.pinAction
     val widgetsGallerySub: String get() = adminLive.widgetsGallerySub
     val widgetPinnedFallbackFormat: String get() = adminLive.widgetPinnedFallbackFormat
+    val adminSchedulePickDateTimeAction: String get() = adminLive.adminSchedulePickDateTimeAction
+    val adminScheduleClearAction: String get() = adminLive.adminScheduleClearAction
+    val adminScheduleIn15m: String get() = adminLive.adminScheduleIn15m
+    val adminScheduleIn1h: String get() = adminLive.adminScheduleIn1h
+    val adminScheduleTomorrow9am: String get() = adminLive.adminScheduleTomorrow9am
+    val signInRequiredActionTitle: String get() = adminLive.signInRequiredActionTitle
+    val signInRequiredActionBody: String get() = adminLive.signInRequiredActionBody
+    val signInRequiredPromoBody: String get() = adminLive.signInRequiredPromoBody
 
     fun localizedCompetition(shortName: String): String = when (shortName) {
         "All" -> compAll
@@ -1498,7 +1514,15 @@ fun stringsFor(language: AppLanguage): AppStrings = when (language) {
         inviteFriendsAction = "Invite Friends",
         pinAction = "Pin",
         widgetsGallerySub = "12 interactive widgets across 2x1, 4x1, 2x2, 4x2 & 4x4 sizes",
-        widgetPinnedFallbackFormat = "Long-press home screen -> Widgets -> %s"
+        widgetPinnedFallbackFormat = "Long-press home screen -> Widgets -> %s",
+        adminSchedulePickDateTimeAction = "Pick Date & Time",
+        adminScheduleClearAction = "Clear",
+        adminScheduleIn15m = "+15m",
+        adminScheduleIn1h = "+1h",
+        adminScheduleTomorrow9am = "09:00",
+        signInRequiredActionTitle = "Sign In Required",
+        signInRequiredActionBody = "Please sign in with Google before watching content, redeeming codes, using referrals, or subscribing.",
+        signInRequiredPromoBody = "Sign in with Google first to redeem codes, subscribe, or share referrals."
     ))
 
     AppLanguage.AR -> AppStrings(
@@ -1960,7 +1984,15 @@ fun stringsFor(language: AppLanguage): AppStrings = when (language) {
         inviteFriendsAction = "دعوة الأصدقاء",
         pinAction = "تثبيت",
         widgetsGallerySub = "١٢ أداة تفاعلية بمقاسات متعددة لشاشتك الرئيسية",
-        widgetPinnedFallbackFormat = "اضغط مطولاً على الشاشة الرئيسية -> الأدوات المصغرة -> %s"
+        widgetPinnedFallbackFormat = "اضغط مطولاً على الشاشة الرئيسية -> الأدوات المصغرة -> %s",
+        adminSchedulePickDateTimeAction = "اختر التاريخ والوقت",
+        adminScheduleClearAction = "مسح",
+        adminScheduleIn15m = "+١٥ د",
+        adminScheduleIn1h = "+١ س",
+        adminScheduleTomorrow9am = "٠٩:٠٠",
+        signInRequiredActionTitle = "يلزم تسجيل الدخول",
+        signInRequiredActionBody = "يرجى تسجيل الدخول بحساب Google أولاً قبل مشاهدة أي محتوى أو تفعيل الأكواد أو استخدام الدعوات أو الاشتراك.",
+        signInRequiredPromoBody = "سجّل الدخول بحساب Google أولاً لتفعيل الأكواد أو الاشتراك أو استخدام الدعوات."
     ))
 
     AppLanguage.FR -> AppStrings(
@@ -2422,7 +2454,15 @@ fun stringsFor(language: AppLanguage): AppStrings = when (language) {
         inviteFriendsAction = "Inviter des amis",
         pinAction = "Épingler",
         widgetsGallerySub = "12 widgets interactifs aux formats 2x1, 4x1, 2x2, 4x2 et 4x4",
-        widgetPinnedFallbackFormat = "Appui long sur l'écran d'accueil -> Widgets -> %s"
+        widgetPinnedFallbackFormat = "Appui long sur l'écran d'accueil -> Widgets -> %s",
+        adminSchedulePickDateTimeAction = "Choisir date et heure",
+        adminScheduleClearAction = "Effacer",
+        adminScheduleIn15m = "+15 min",
+        adminScheduleIn1h = "+1 h",
+        adminScheduleTomorrow9am = "09:00",
+        signInRequiredActionTitle = "Connexion requise",
+        signInRequiredActionBody = "Veuillez vous connecter avec Google avant de regarder, utiliser un code, parrainer ou vous abonner.",
+        signInRequiredPromoBody = "Connectez-vous avec Google d'abord pour utiliser un code, vous abonner ou parrainer."
     ))
 }
 

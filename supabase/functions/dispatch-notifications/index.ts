@@ -66,7 +66,7 @@ Deno.serve(async (req) => {
         .eq("account_status", "ACTIVE");
       let userIds = (allUsers ?? []).map((u: any) => String(u.user_id));
 
-      if (camp.target_audience === "USER" && camp.target_user_id) {
+      if ((camp.target_audience === "USER" || camp.target_audience === "SPECIFIC_USER") && camp.target_user_id) {
         userIds = [String(camp.target_user_id)];
       } else if (camp.target_audience === "PREMIUM" || camp.target_audience === "FREE") {
         const { data: actSubs } = await supabase
@@ -88,13 +88,14 @@ Deno.serve(async (req) => {
         body: camp.body,
         deepLinkType: camp.deep_link_type ?? "HOME",
         deepLinkId: camp.deep_link_id ?? undefined,
+        bypassPreferences: true,
       });
 
       await supabase
         .from("beyond_notification_campaigns")
         .update({
           status: "SENT",
-          sent_count: res.sent,
+          sent_count: res.deliveredTotal,
           failed_count: res.failed,
           sent_at: new Date().toISOString(),
         })

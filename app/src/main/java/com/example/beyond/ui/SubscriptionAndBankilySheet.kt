@@ -17,7 +17,6 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -616,8 +615,13 @@ fun SubscriptionAndBankilySheet(
 
                                              Button(
                                                  onClick = {
-                                                     selectedPlanKey = plan.planKey
-                                                     checkoutStep = 1
+                                                     if (!isSignedIn) {
+                                                         Toast.makeText(context, strings.signInRequiredPromoBody, Toast.LENGTH_SHORT).show()
+                                                         onSignInRequested()
+                                                     } else {
+                                                         selectedPlanKey = plan.planKey
+                                                         checkoutStep = 1
+                                                     }
                                                  },
                                                  shape = RoundedCornerShape(999.dp),
                                                  colors = ButtonDefaults.buttonColors(
@@ -691,6 +695,8 @@ fun SubscriptionAndBankilySheet(
                                 }
                                 OutlinedButton(
                                     onClick = { checkoutStep = 0 },
+                                    border = null,
+                                    colors = ButtonDefaults.outlinedButtonColors(containerColor = cs.surface),
                                     modifier = Modifier.testTag("change_plan_button")
                                 ) {
                                     Text(strings.changePlanAction, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
@@ -866,6 +872,8 @@ fun SubscriptionAndBankilySheet(
                                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                                 )
                                             },
+                                            border = null,
+                                            colors = ButtonDefaults.outlinedButtonColors(containerColor = cs.surface),
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .height(46.dp)
@@ -886,25 +894,29 @@ fun SubscriptionAndBankilySheet(
                                                 modifier = Modifier
                                                     .size(46.dp)
                                                     .clip(RoundedCornerShape(8.dp))
-                                                    .border(1.dp, cs.outline, RoundedCornerShape(8.dp))
                                             )
                                         }
                                     }
 
                                     Button(
-                                        enabled = isSignedIn && !isBusy,
+                                        enabled = !isBusy,
                                         onClick = {
-                                            val parsedUri = receiptUriString?.let { runCatching { Uri.parse(it) }.getOrNull() }
-                                            onSubmitBankily(
-                                                selectedPlan.planKey,
-                                                selectedMethod.methodKey,
-                                                senderPhone,
-                                                bankilyTxRef,
-                                                activationMode,
-                                                parsedUri,
-                                                clientReference
-                                            )
-                                            clientReference = generateClientBankilyRef()
+                                            if (!isSignedIn) {
+                                                Toast.makeText(context, strings.signInRequiredPromoBody, Toast.LENGTH_SHORT).show()
+                                                onSignInRequested()
+                                            } else {
+                                                val parsedUri = receiptUriString?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                                                onSubmitBankily(
+                                                    selectedPlan.planKey,
+                                                    selectedMethod.methodKey,
+                                                    senderPhone,
+                                                    bankilyTxRef,
+                                                    activationMode,
+                                                    parsedUri,
+                                                    clientReference
+                                                )
+                                                clientReference = generateClientBankilyRef()
+                                            }
                                         },
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -916,6 +928,11 @@ fun SubscriptionAndBankilySheet(
 
                                     OutlinedButton(
                                         onClick = {
+                                            if (!isSignedIn) {
+                                                Toast.makeText(context, strings.signInRequiredPromoBody, Toast.LENGTH_SHORT).show()
+                                                onSignInRequested()
+                                                return@OutlinedButton
+                                            }
                                             val msg = WhatsAppPaymentRedirectHelper.buildFallbackMessage(
                                                 methodDisplayName = selectedMethod.displayName,
                                                 targetPhone = selectedMethod.phone,
@@ -944,6 +961,8 @@ fun SubscriptionAndBankilySheet(
                                                 ).show()
                                             }
                                         },
+                                        border = null,
+                                        colors = ButtonDefaults.outlinedButtonColors(containerColor = cs.surface),
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .height(44.dp)
@@ -985,6 +1004,8 @@ fun SubscriptionAndBankilySheet(
                                                             Toast.makeText(context, "WhatsApp", Toast.LENGTH_SHORT).show()
                                                         }
                                                     },
+                                                    border = null,
+                                                    colors = ButtonDefaults.outlinedButtonColors(containerColor = cs.surfaceVariant),
                                                     modifier = Modifier.weight(1f)
                                                 ) {
                                                     Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1026,16 +1047,23 @@ fun SubscriptionAndBankilySheet(
                                         fontSize = 12.sp
                                     )
                                     OutlinedButton(
-                                        enabled = isSignedIn && !isBusy,
+                                        enabled = !isBusy,
                                         onClick = {
-                                            onInitiateCardCheckout(selectedPlan.planKey) { url ->
-                                                runCatching {
-                                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                                                }.onFailure {
-                                                    Toast.makeText(context, strings.cardPayUnavailableMsg, Toast.LENGTH_SHORT).show()
+                                            if (!isSignedIn) {
+                                                Toast.makeText(context, strings.signInRequiredPromoBody, Toast.LENGTH_SHORT).show()
+                                                onSignInRequested()
+                                            } else {
+                                                onInitiateCardCheckout(selectedPlan.planKey) { url ->
+                                                    runCatching {
+                                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                                    }.onFailure {
+                                                        Toast.makeText(context, strings.cardPayUnavailableMsg, Toast.LENGTH_SHORT).show()
+                                                    }
                                                 }
                                             }
                                         },
+                                        border = null,
+                                        colors = ButtonDefaults.outlinedButtonColors(containerColor = cs.surface),
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .height(46.dp)
@@ -1077,6 +1105,11 @@ fun SubscriptionAndBankilySheet(
                                         }
                                         OutlinedButton(
                                             onClick = {
+                                                if (!isSignedIn) {
+                                                    Toast.makeText(context, strings.signInRequiredPromoBody, Toast.LENGTH_SHORT).show()
+                                                    onSignInRequested()
+                                                    return@OutlinedButton
+                                                }
                                                 val msg = WhatsAppPaymentRedirectHelper.buildFallbackMessage(
                                                     methodDisplayName = "International",
                                                     targetPhone = state.globalConfig.whatsappNumber,
@@ -1091,6 +1124,8 @@ fun SubscriptionAndBankilySheet(
                                                 )
                                                 runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
                                             },
+                                            border = null,
+                                            colors = ButtonDefaults.outlinedButtonColors(containerColor = cs.surface),
                                             modifier = Modifier.weight(1f)
                                         ) {
                                             Text("WhatsApp", fontWeight = FontWeight.SemiBold)
@@ -1200,10 +1235,15 @@ fun SubscriptionAndBankilySheet(
                                     .testTag("redeem_code_input")
                             )
                             Button(
-                                enabled = isSignedIn && !isBusy && redeemInput.trim().length >= 6,
+                                enabled = !isBusy && (!isSignedIn || redeemInput.trim().length >= 6),
                                 onClick = {
-                                    onRedeemCode(redeemInput.trim())
-                                    redeemInput = ""
+                                    if (!isSignedIn) {
+                                        Toast.makeText(context, strings.signInRequiredPromoBody, Toast.LENGTH_SHORT).show()
+                                        onSignInRequested()
+                                    } else {
+                                        onRedeemCode(redeemInput.trim())
+                                        redeemInput = ""
+                                    }
                                 },
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1225,9 +1265,20 @@ fun SubscriptionAndBankilySheet(
                         val rewardDaysTotal = state.referralRewards.size * 30
                         var showRewardTiers by rememberSaveable { mutableStateOf(false) }
                         val isDarkSurface = cs.background.luminance() < 0.5f
-                        val displayCode = state.myReferralCode.ifBlank { "BEYOND" }
+                        val displayCode = if (!isSignedIn) {
+                            "—"
+                        } else {
+                            com.example.beyond.business.BeyondBusinessRepository
+                                .resolveUniqueUserReferralCode(state.userId, state.myReferralCode)
+                                .ifBlank { "—" }
+                        }
 
                         fun shareInviteNow() {
+                            if (!isSignedIn || displayCode == "—") {
+                                Toast.makeText(context, strings.signInRequiredPromoBody, Toast.LENGTH_SHORT).show()
+                                onSignInRequested()
+                                return
+                            }
                             val shareText = when {
                                 isAr -> "انضم إليّ في تطبيق Beyond واستخدم كود الدعوة الخاص بي $displayCode قبل الاشتراك!"
                                 isFr -> "Rejoins-moi sur Beyond et utilise mon code de parrainage $displayCode avant de t'abonner !"
@@ -1323,7 +1374,12 @@ fun SubscriptionAndBankilySheet(
                                             .clip(RoundedCornerShape(999.dp))
                                             .background(Color.White)
                                             .clickable {
-                                                copyToClipboard(context, strings.yourInviteCodeLabel, displayCode, strings.numberCopiedToast)
+                                                if (!isSignedIn || displayCode == "—") {
+                                                    Toast.makeText(context, strings.signInRequiredPromoBody, Toast.LENGTH_SHORT).show()
+                                                    onSignInRequested()
+                                                } else {
+                                                    copyToClipboard(context, strings.yourInviteCodeLabel, displayCode, strings.numberCopiedToast)
+                                                }
                                             }
                                             .padding(horizontal = 16.dp, vertical = 8.dp)
                                     ) {
@@ -1489,10 +1545,15 @@ fun SubscriptionAndBankilySheet(
                                     modifier = Modifier.fillMaxWidth()
                                 )
                                 Button(
-                                    enabled = isSignedIn && !isBusy && friendRefInput.trim().length >= 4,
+                                    enabled = !isBusy && (!isSignedIn || friendRefInput.trim().length >= 4),
                                     onClick = {
-                                        onApplyReferralCode(friendRefInput.trim())
-                                        friendRefInput = ""
+                                        if (!isSignedIn) {
+                                            Toast.makeText(context, strings.signInRequiredPromoBody, Toast.LENGTH_SHORT).show()
+                                            onSignInRequested()
+                                        } else {
+                                            onApplyReferralCode(friendRefInput.trim())
+                                            friendRefInput = ""
+                                        }
                                     },
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -1657,10 +1718,10 @@ internal fun BankLogoBadge(
     val bundledDrawableRes: Int? = remember(displayName, trimmed) {
         val hint = "$displayName $trimmed".lowercase(Locale.US)
         when {
-            "bankily" in hint -> R.drawable.bank_logo_bankily
-            "sedad" in hint -> R.drawable.bank_logo_sedad
-            "masrivi" in hint -> R.drawable.bank_logo_masrivi
-            "bimbank" in hint || "bim" in hint -> R.drawable.bank_logo_bimbank
+            "bankily" in hint -> R.drawable.img_bank_bankily_1796722678094
+            "sedad" in hint -> R.drawable.img_bank_sedad_1796722678721
+            "masrivi" in hint -> R.drawable.img_bank_masrivi_1796722680587
+            "bimbank" in hint || "bim" in hint -> R.drawable.img_bank_bimbank_1796722679533
             else -> null
         }
     }

@@ -1,6 +1,7 @@
 package com.example.data.manga
 
 import android.content.Context
+import com.example.prefs.AppLanguage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -14,7 +15,30 @@ class MangaRepository(
     context: Context,
     private val httpClient: OkHttpClient = defaultOkHttpClient()
 ) {
-    private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private fun preferredLanguageCode(): String {
+        val raw = appContext.getSharedPreferences("beyond_user_preferences", Context.MODE_PRIVATE)
+            .getString("app_language", AppLanguage.EN.name)
+        return (AppLanguage.entries.firstOrNull { it.name == raw } ?: AppLanguage.EN).code
+    }
+
+    private fun pickLocalizedJsonText(obj: JSONObject?, langCode: String): String {
+        if (obj == null) return ""
+        val candidates = listOf(langCode, "en", "ja-ro").distinct()
+        for (k in candidates) {
+            val v = obj.optString(k).trim()
+            if (v.isNotBlank() && v != "null") return v
+        }
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            val v = obj.optString(k).trim()
+            if (v.isNotBlank() && v != "null") return v
+        }
+        return ""
+    }
 
     fun getBaseUrl(): String {
         return normalizeBaseUrl(prefs.getString(KEY_BASE_URL, DEFAULT_MANGAHOOK_URL) ?: DEFAULT_MANGAHOOK_URL)
@@ -190,6 +214,7 @@ class MangaRepository(
         type: String,
         page: Int
     ): MangaListResult {
+        val langCode = preferredLanguageCode()
         val limit = 24
         val offset = ((page - 1).coerceAtLeast(0)) * limit
         val orderParam = when {
@@ -200,7 +225,11 @@ class MangaRepository(
             append("https://api.mangadex.org/manga?limit=").append(limit)
             append("&offset=").append(offset)
             append("&includes[]=cover_art&contentRating[]=safe&contentRating[]=suggestive")
-            append("&hasAvailableChapters=true&availableTranslatedLanguage[]=en")
+            append("&hasAvailableChapters=true")
+            if (langCode != "en") {
+                append("&availableTranslatedLanguage[]=").append(langCode)
+            }
+            append("&availableTranslatedLanguage[]=en")
             append("&").append(orderParam)
             if (!query.isNullOrBlank()) {
                 append("&title=").append(encode(query))
@@ -218,12 +247,8 @@ class MangaRepository(
                 val obj = data.optJSONObject(i) ?: continue
                 val id = obj.optString("id").trim()
                 val attrs = obj.optJSONObject("attributes") ?: continue
-                val titleObj = attrs.optJSONObject("title")
-                val title = titleObj?.optString("en")?.takeIf { it.isNotBlank() }
-                    ?: titleObj?.keys()?.asSequence()?.firstOrNull()?.let { titleObj.optString(it) }
-                    ?: continue
-                val descObj = attrs.optJSONObject("description")
-                val desc = descObj?.optString("en").orEmpty()
+                val title = pickLocalizedJsonText(attrs.optJSONObject("title"), langCode).ifBlank { continue }
+                val desc = pickLocalizedJsonText(attrs.optJSONObject("description"), langCode)
                 val origLang = attrs.optString("originalLanguage")
                 val lastCh = attrs.optString("lastChapter").takeIf { it.isNotBlank() }?.let { "Ch. $it" } ?: "Chapters"
 
@@ -271,15 +296,13 @@ class MangaRepository(
     }
 
     private fun fetchMangaDexDetail(rawId: String): MangaDetail {
+        val langCode = preferredLanguageCode()
         val mangaJson = JSONObject(
             executeGet("https://api.mangadex.org/manga/$rawId?includes[]=cover_art&includes[]=author")
         ).getJSONObject("data")
         val attrs = mangaJson.getJSONObject("attributes")
-        val titleObj = attrs.optJSONObject("title")
-        val title = titleObj?.optString("en")?.takeIf { it.isNotBlank() }
-            ?: titleObj?.keys()?.asSequence()?.firstOrNull()?.let { titleObj.optString(it) }
-            ?: "Untitled"
-        val description = attrs.optJSONObject("description")?.optString("en").orEmpty()
+        val title = pickLocalizedJsonText(attrs.optJSONObject("title"), langCode).ifBlank { "Untitled" }
+        val description = pickLocalizedJsonText(attrs.optJSONObject("description"), langCode)
         val status = attrs.optString("status").replaceFirstChar { it.uppercase() }.ifBlank { "Ongoing" }
 
         val genres = buildList {
@@ -308,11 +331,15 @@ class MangaRepository(
         }
         val coverUrl = if (coverFile.isNotBlank()) "https://uploads.mangadex.org/covers/$rawId/$coverFile.512.jpg" else ""
 
-        val feedJson = JSONObject(
-            executeGet(
-                "https://api.mangadex.org/manga/$rawId/feed?limit=100&translatedLanguage[]=en&order[chapter]=desc&contentRating[]=safe&contentRating[]=suggestive"
-            )
-        )
+        val feedUrl = buildString {
+            append("https://api.mangadex.org/manga/").append(rawId)
+            append("/feed?limit=100")
+            if (langCode != "en") {
+                append("&translatedLanguage[]=").append(langCode)
+            }
+            append("&translatedLanguage[]=en&order[chapter]=desc&contentRating[]=safe&contentRating[]=suggestive")
+        }
+        val feedJson = JSONObject(executeGet(feedUrl))
         val chData = feedJson.optJSONArray("data") ?: JSONArray()
         val chapters = buildList {
             for (i in 0 until chData.length()) {

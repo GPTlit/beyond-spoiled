@@ -73,6 +73,8 @@ import coil.request.ImageRequest
 import com.example.data.manga.MangaChapterPages
 import com.example.data.manga.MangaChapterSummary
 import com.example.data.manga.MangaDetail
+import com.example.prefs.LocalAppStrings
+import com.example.prefs.rememberLocalizedDescription
 import com.example.data.manga.MangaReadingMode
 import com.example.data.manga.MangaRepository
 import com.example.data.manga.MangaSummary
@@ -90,6 +92,7 @@ fun MangaDetailOverlay(
     modifier: Modifier = Modifier
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val strings = LocalAppStrings.current
     val context = LocalContext.current
     var sortOldestFirst by rememberSaveable { mutableStateOf(false) }
 
@@ -98,7 +101,8 @@ fun MangaDetailOverlay(
     val detail = (detailState as? MangaUiState.Success)?.data
     val displayTitle = detail?.title ?: summary.title
     val displayCover = detail?.imageUrl?.takeIf { it.isNotBlank() } ?: summary.imageUrl
-    val displayDesc = detail?.description?.takeIf { it.isNotBlank() } ?: summary.description
+    val rawDesc = detail?.description?.takeIf { it.isNotBlank() } ?: summary.description
+    val displayDesc = rememberLocalizedDescription(rawDesc, strings.language)
     val chaptersRaw = detail?.chapters.orEmpty()
     val displayedChapters = remember(chaptersRaw, sortOldestFirst) {
         if (sortOldestFirst) chaptersRaw.reversed() else chaptersRaw
@@ -375,7 +379,11 @@ fun MangaDetailOverlay(
                                 textAlign = TextAlign.Center
                             )
                             Spacer(modifier = Modifier.height(10.dp))
-                            OutlinedButton(onClick = onRetry) {
+                            OutlinedButton(
+                                onClick = onRetry,
+                                border = null,
+                                colors = ButtonDefaults.outlinedButtonColors(containerColor = colorScheme.surface)
+                            ) {
                                 Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("Retry")

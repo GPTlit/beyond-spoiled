@@ -126,8 +126,7 @@ fun ChannelLogoBadge(
         modifier = modifier
             .size(sizeDp.dp)
             .clip(RoundedCornerShape((sizeDp / 4).coerceAtLeast(6).dp))
-            .background(if (logoReq != null) Color(0xFF141418) else accentColor.copy(alpha = 0.22f))
-            .border(1.dp, accentColor.copy(alpha = 0.45f), RoundedCornerShape((sizeDp / 4).coerceAtLeast(6).dp)),
+            .background(if (logoReq != null) Color(0xFF141418) else accentColor.copy(alpha = 0.22f)),
         contentAlignment = Alignment.Center
     ) {
         if (logoReq != null) {
@@ -748,9 +747,7 @@ fun FootballMatchCard(
                             .background(if (isDelayed) Color(0xFF3B2A0C) else Color(0xFF242429))
                             .then(
                                 if (isDelayed) {
-                                    Modifier
-                                        .border(1.dp, Color(0x66FBBF24), RoundedCornerShape(8.dp))
-                                        .testTag("match_delayed_badge_${match.id}")
+                                    Modifier.testTag("match_delayed_badge_${match.id}")
                                 } else {
                                     Modifier
                                 }

@@ -458,7 +458,9 @@ fun SubtitleMenuDialog(
                         },
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.White,
-                            checkedTrackColor = Color(0xFF38BDF8)
+                            checkedTrackColor = Color(0xFF38BDF8),
+                            checkedBorderColor = Color.Transparent,
+                            uncheckedBorderColor = Color.Transparent
                         ),
                         modifier = Modifier.testTag("subtitle_stroke_switch")
                     )

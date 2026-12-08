@@ -9,13 +9,13 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -28,8 +28,11 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -180,21 +183,35 @@ fun BeyondApp(
         contract = ActivityResultContracts.RequestPermission()
     ) { _ -> }
 
-    val locationPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
+    val startupPermissionsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        if (results[Manifest.permission.ACCESS_COARSE_LOCATION] == true) {
             businessViewModel.onLocationPermissionUpdated(businessViewModel.state.value.userId != null)
         }
     }
 
     LaunchedEffect(Unit) {
-        val hasCoarse = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.ACCESS_COARSE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
-        if (!hasCoarse) {
-            locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+        val runtimePrefs = context.getSharedPreferences("beyond_runtime_prefs", Context.MODE_PRIVATE)
+        if (!runtimePrefs.getBoolean("did_request_startup_permissions_v1", false)) {
+            val candidates = buildList {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    add(Manifest.permission.POST_NOTIFICATIONS)
+                }
+                add(Manifest.permission.ACCESS_COARSE_LOCATION)
+                add(Manifest.permission.CAMERA)
+                add(Manifest.permission.RECORD_AUDIO)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    add(Manifest.permission.BLUETOOTH_SCAN)
+                    add(Manifest.permission.BLUETOOTH_CONNECT)
+                }
+            }.filter { perm ->
+                ContextCompat.checkSelfPermission(context, perm) != PackageManager.PERMISSION_GRANTED
+            }
+            runtimePrefs.edit().putBoolean("did_request_startup_permissions_v1", true).apply()
+            if (candidates.isNotEmpty()) {
+                startupPermissionsLauncher.launch(candidates.toTypedArray())
+            }
         }
     }
 
@@ -763,6 +780,27 @@ fun BeyondApp(
 
         val strings = LocalAppStrings.current
         var paywallPromptMessage by remember { mutableStateOf<String?>(null) }
+        var showSignInRequiredDialog by remember { mutableStateOf(false) }
+
+        fun triggerGoogleSignInDirect() {
+            viewModel.signInWithGoogle(context) { result ->
+                if (result.isFailure) {
+                    Toast.makeText(
+                        context,
+                        "Sign-in error: ${result.exceptionOrNull()?.message ?: "Check connection"}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+
+        fun requireSignedInForAction(onSignedIn: () -> Unit) {
+            if (currentUser != null) {
+                onSignedIn()
+            } else {
+                showSignInRequiredDialog = true
+            }
+        }
 
         LaunchedEffect(businessState.globalConfig.addonsConfig) {
             val remoteAddons = businessState.globalConfig.addonsConfig
@@ -776,40 +814,50 @@ fun BeyondApp(
             episodes: List<com.example.data.stremio.model.StremioVideoEpisode> = emptyList(),
             episodeIndex: Int = -1
         ) {
-            val mType = when (media.type) {
-                com.example.data.model.MediaType.TV_SHOW -> "SERIES"
-                com.example.data.model.MediaType.ANIME -> "ANIME"
-                else -> "MOVIE"
-            }
-            if (businessViewModel.isMediaPlayable(media.id, media.imdbId, media.title, mType)) {
-                viewModel.playMedia(media, episodes, episodeIndex)
-            } else {
-                paywallPromptMessage = strings.paywallPlaybackBody
+            requireSignedInForAction {
+                val mType = when (media.type) {
+                    com.example.data.model.MediaType.TV_SHOW -> "SERIES"
+                    com.example.data.model.MediaType.ANIME -> "ANIME"
+                    else -> "MOVIE"
+                }
+                if (businessViewModel.isMediaPlayable(media.id, media.imdbId, media.title, mType)) {
+                    viewModel.playMedia(media, episodes, episodeIndex)
+                } else {
+                    paywallPromptMessage = strings.paywallPlaybackBody
+                }
             }
         }
 
         fun gateQuickPlayMedia(media: MediaItem) {
-            val mType = when (media.type) {
-                com.example.data.model.MediaType.TV_SHOW -> "SERIES"
-                com.example.data.model.MediaType.ANIME -> "ANIME"
-                else -> "MOVIE"
-            }
-            if (businessViewModel.isMediaPlayable(media.id, media.imdbId, media.title, mType)) {
-                viewModel.quickPlayOrOpenDetails(media)
-            } else {
-                paywallPromptMessage = strings.paywallPlaybackBody
+            requireSignedInForAction {
+                val mType = when (media.type) {
+                    com.example.data.model.MediaType.TV_SHOW -> "SERIES"
+                    com.example.data.model.MediaType.ANIME -> "ANIME"
+                    else -> "MOVIE"
+                }
+                if (businessViewModel.isMediaPlayable(media.id, media.imdbId, media.title, mType)) {
+                    viewModel.quickPlayOrOpenDetails(media)
+                } else {
+                    paywallPromptMessage = strings.paywallPlaybackBody
+                }
             }
         }
 
         fun gatePlayLiveChannel(channel: LiveChannel) {
-            if (businessViewModel.isLiveChannelPlayable(channel.id, channel.name)) {
-                liveViewModel.playLiveChannel(channel)
-            } else {
-                paywallPromptMessage = strings.paywallLiveBody
+            requireSignedInForAction {
+                if (businessViewModel.isLiveChannelPlayable(channel.id, channel.name)) {
+                    liveViewModel.playLiveChannel(channel)
+                } else {
+                    paywallPromptMessage = strings.paywallLiveBody
+                }
             }
         }
 
         fun gateDownloadsOrPrompt(): Boolean {
+            if (currentUser == null) {
+                showSignInRequiredDialog = true
+                return false
+            }
             return if (businessViewModel.isDownloadsAllowed()) {
                 true
             } else {
@@ -875,8 +923,7 @@ fun BeyondApp(
                 },
                 onApplyReferralCode = { code -> businessViewModel.applyReferralCode(code) },
                 onSignInRequested = {
-                    isSubscriptionSheetOpen = false
-                    viewModel.openProfile()
+                    triggerGoogleSignInDirect()
                 },
                 onClearBankilyResult = { businessViewModel.clearLatestBankilyResult() },
                 onBack = { isSubscriptionSheetOpen = false }
@@ -969,21 +1016,23 @@ fun BeyondApp(
             val bookmarkedIds by viewModel.bookmarkedIds.collectAsState()
             val activeEpisodes by viewModel.activeEpisodes.collectAsState()
             val activeEpisodeIndex by viewModel.activeEpisodeIndex.collectAsState()
-            VideoPlayerScreen(
-                item = playerMedia,
-                isBookmarked = bookmarkedIds.contains(playerMedia.id),
-                hasPreviousEpisode = activeEpisodes.isNotEmpty() && activeEpisodeIndex > 0,
-                hasNextEpisode = activeEpisodes.isNotEmpty() && activeEpisodeIndex in 0 until (activeEpisodes.size - 1),
-                onPreviousEpisode = { viewModel.playPreviousEpisode() },
-                onNextEpisode = { viewModel.playNextEpisode() },
-                onToggleBookmark = { viewModel.toggleBookmark(it) },
-                onFetchStreams = { media -> viewModel.fetchStreams(media) },
-                onFetchSubtitles = { media -> viewModel.fetchSubtitles(media) },
-                onBack = { viewModel.dismissPlayer() },
-                onUpdateProgress = { pos, dur ->
-                    viewModel.updateWatchProgress(playerMedia, pos, dur)
-                }
-            )
+            androidx.compose.runtime.key(playerMedia.id, playerMedia.episodeInfo) {
+                VideoPlayerScreen(
+                    item = playerMedia,
+                    isBookmarked = bookmarkedIds.contains(playerMedia.id),
+                    hasPreviousEpisode = activeEpisodes.isNotEmpty() && activeEpisodeIndex > 0,
+                    hasNextEpisode = activeEpisodes.isNotEmpty() && activeEpisodeIndex in 0 until (activeEpisodes.size - 1),
+                    onPreviousEpisode = { viewModel.playPreviousEpisode() },
+                    onNextEpisode = { viewModel.playNextEpisode() },
+                    onToggleBookmark = { viewModel.toggleBookmark(it) },
+                    onFetchStreams = { media -> viewModel.fetchStreams(media) },
+                    onFetchSubtitles = { media -> viewModel.fetchSubtitles(media) },
+                    onBack = { viewModel.dismissPlayer() },
+                    onUpdateProgress = { pos, dur ->
+                        viewModel.updateWatchProgress(playerMedia, pos, dur)
+                    }
+                )
+            }
         } else if (isLiveSettingsOpen) {
         val liveProviders by liveViewModel.providers.collectAsState()
         val pickerChannels by liveViewModel.pickerChannels.collectAsState()
@@ -1120,12 +1169,14 @@ fun BeyondApp(
                 )
             },
             onOpenVideoWatch = { video, clips, clipId ->
-                activeWatchVideoSession = ActiveVideoWatchSession(
-                    video = video,
-                    matchTitle = "${matchDetail.match.homeTeam.name} vs ${matchDetail.match.awayTeam.name}",
-                    matchClips = clips,
-                    activeClipId = clipId
-                )
+                requireSignedInForAction {
+                    activeWatchVideoSession = ActiveVideoWatchSession(
+                        video = video,
+                        matchTitle = "${matchDetail.match.homeTeam.name} vs ${matchDetail.match.awayTeam.name}",
+                        matchClips = clips,
+                        activeClipId = clipId
+                    )
+                }
             }
         )
         } else if (isAddonsOpen && canAccessAdminDashboard) {
@@ -1200,8 +1251,10 @@ fun BeyondApp(
             onLanguageChange = { lang -> viewModel.setAppLanguage(lang) },
             onImportLocalMedia = { uris -> viewModel.importLocalMediaUris(uris) },
             onPlayLocalMedia = { entry ->
-                viewModel.dismissProfile()
-                viewModel.playLocalMediaEntry(entry)
+                requireSignedInForAction {
+                    viewModel.dismissProfile()
+                    viewModel.playLocalMediaEntry(entry)
+                }
             },
             onRemoveLocalMedia = { id -> viewModel.removeLocalMediaEntry(id) },
             onToggleFavoriteCompetition = { comp -> liveViewModel.toggleFavoriteCompetition(comp) },
@@ -1305,7 +1358,11 @@ fun BeyondApp(
             lastReadChapterId = lastReadChapterId,
             onBack = { mangaViewModel.dismissDetail() },
             onRetry = { mangaViewModel.retryMangaDetail() },
-            onChapterClick = { ch -> mangaViewModel.openChapter(ch) }
+            onChapterClick = { ch ->
+                requireSignedInForAction {
+                    mangaViewModel.openChapter(ch)
+                }
+            }
         )
         } else {
         BoxWithConstraints(
@@ -1368,7 +1425,11 @@ fun BeyondApp(
                                 storageSummary = storageSummary,
                                 localMediaQueue = localMediaQueue,
                                 onImportLocalMedia = { uris -> viewModel.importLocalMediaUris(uris) },
-                                onPlayLocalMedia = { entry -> viewModel.playLocalMediaEntry(entry) },
+                                onPlayLocalMedia = { entry ->
+                                    requireSignedInForAction {
+                                        viewModel.playLocalMediaEntry(entry)
+                                    }
+                                },
                                 onRemoveLocalMedia = { id -> viewModel.removeLocalMediaEntry(id) },
                                 onPauseDownload = { id -> viewModel.pauseDownload(id) },
                                 onResumeDownload = { entity ->
@@ -1378,21 +1439,23 @@ fun BeyondApp(
                                     }
                                 },
                                 onPlayDownload = { entity ->
-                                    viewModel.playMedia(
-                                        MediaItem(
-                                            id = entity.mediaId,
-                                            title = entity.title,
-                                            overview = "Downloaded offline media on phone storage (${RealDownloadManager.formatFileSize(entity.fileSizeBytes)})",
-                                            year = entity.year,
-                                            rating = "Offline",
-                                            category = entity.category,
-                                            posterUrl = entity.posterUrl,
-                                            landscapeUrl = entity.backdropUrl ?: entity.posterUrl,
-                                            streamUrl = entity.filePath,
-                                            localSubtitlePath = entity.subtitleLocalPath,
-                                            provider = "Phone Storage"
+                                    requireSignedInForAction {
+                                        viewModel.playMedia(
+                                            MediaItem(
+                                                id = entity.mediaId,
+                                                title = entity.title,
+                                                overview = "Downloaded offline media on phone storage (${RealDownloadManager.formatFileSize(entity.fileSizeBytes)})",
+                                                year = entity.year,
+                                                rating = "Offline",
+                                                category = entity.category,
+                                                posterUrl = entity.posterUrl,
+                                                landscapeUrl = entity.backdropUrl ?: entity.posterUrl,
+                                                streamUrl = entity.filePath,
+                                                localSubtitlePath = entity.subtitleLocalPath,
+                                                provider = "Phone Storage"
+                                            )
                                         )
-                                    )
+                                    }
                                 },
                                 onDeleteDownload = { id -> viewModel.deleteDownload(id) },
                                 onDeleteDownloads = { ids -> viewModel.deleteDownloads(ids) },
@@ -1439,7 +1502,9 @@ fun BeyondApp(
                             BeyondVideoRepository.sharedInstance.getSuggestedVideos(strings.language.code)
                         },
                         onVideoClick = { video ->
-                            activeWatchVideoSession = ActiveVideoWatchSession(video = video)
+                            requireSignedInForAction {
+                                activeWatchVideoSession = ActiveVideoWatchSession(video = video)
+                            }
                         },
                         externalQuery = tvSearchQuery,
                         onQueryChanged = { next -> tvSearchQuery = next },
@@ -1583,6 +1648,38 @@ fun BeyondApp(
                 onDismiss = { paywallPromptMessage = null }
             )
         }
+
+        if (showSignInRequiredDialog) {
+            AlertDialog(
+                onDismissRequest = { showSignInRequiredDialog = false },
+                title = {
+                    Text(
+                        text = strings.signInRequiredActionTitle,
+                        fontWeight = FontWeight.Bold
+                    )
+                },
+                text = {
+                    Text(text = strings.signInRequiredActionBody)
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            showSignInRequiredDialog = false
+                            triggerGoogleSignInDirect()
+                        },
+                        modifier = Modifier.testTag("sign_in_required_confirm_button")
+                    ) {
+                        Text(strings.signInWithGoogle)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showSignInRequiredDialog = false }) {
+                        Text(strings.closeAction)
+                    }
+                },
+                modifier = Modifier.testTag("sign_in_required_dialog")
+            )
+        }
     }
 }
 
@@ -1606,7 +1703,6 @@ private fun BeyondRootOsdHost(modifier: Modifier = Modifier) {
             modifier = modifier
                 .clip(RoundedCornerShape(999.dp))
                 .background(Color(0xE6000000))
-                .border(1.dp, Color(0xFF424242), RoundedCornerShape(999.dp))
                 .padding(horizontal = 14.dp, vertical = 7.dp)
                 .testTag("tv_remote_root_osd_pill")
         ) {

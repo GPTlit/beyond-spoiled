@@ -428,7 +428,6 @@ private fun LineupStatusBadgeRow(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
             .background(ScoreCenterColors.CardBg)
-            .border(1.dp, Color(0xFF2B2C32), RoundedCornerShape(14.dp))
             .padding(horizontal = 12.dp, vertical = 5.dp)
             .testTag("pitch_lineup_status_badge"),
         verticalAlignment = Alignment.CenterVertically,
@@ -527,7 +526,6 @@ private fun PitchPlayerNode(
                         .offset(x = 8.dp, y = (-4).dp)
                         .clip(RoundedCornerShape(6.dp))
                         .background(ratingBg)
-                        .border(1.dp, Color(0xFF0B0E14), RoundedCornerShape(6.dp))
                         .padding(horizontal = 4.dp, vertical = 1.dp)
                         .testTag("pitch_player_rating_${player.id}")
                 ) {

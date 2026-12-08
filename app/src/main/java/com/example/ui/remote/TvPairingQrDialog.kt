@@ -156,8 +156,7 @@ fun TvPairingQrDialog(
                         modifier = Modifier
                             .size(40.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFF161616))
-                            .border(1.dp, Color(0xFF2E2E2E), CircleShape),
+                            .background(Color(0xFF161616)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -217,7 +216,6 @@ fun TvPairingQrDialog(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
                     .background(Color(0xFF141414))
-                    .border(1.dp, Color(0xFF262626), RoundedCornerShape(12.dp))
                     .padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
@@ -263,7 +261,6 @@ fun TvPairingQrDialog(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(18.dp))
                             .background(Color(0xFF111111))
-                            .border(1.dp, Color(0xFF262626), RoundedCornerShape(18.dp))
                             .padding(20.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
@@ -353,8 +350,8 @@ fun TvPairingQrDialog(
                             Spacer(modifier = Modifier.height(14.dp))
                             OutlinedButton(
                                 onClick = { pairNonce += 1 },
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                                border = BorderStroke(1.dp, Color(0xFF404040)),
+                                colors = ButtonDefaults.outlinedButtonColors(containerColor = Color(0xFF1E1E1E), contentColor = Color.White),
+                                border = null,
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
@@ -392,8 +389,8 @@ fun TvPairingQrDialog(
                             Spacer(modifier = Modifier.height(14.dp))
                             OutlinedButton(
                                 onClick = { authNonce += 1 },
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                                border = BorderStroke(1.dp, Color(0xFF404040)),
+                                colors = ButtonDefaults.outlinedButtonColors(containerColor = Color(0xFF1E1E1E), contentColor = Color.White),
+                                border = null,
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
@@ -463,7 +460,6 @@ private fun AuthorizedClientRow(
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .background(Color(0xFF141414))
-            .border(1.dp, Color(0xFF282828), RoundedCornerShape(12.dp))
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -528,7 +524,6 @@ fun QrAuthApprovalDialog(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(20.dp))
                 .background(Color(0xFF111111))
-                .border(1.dp, Color(0xFF303030), RoundedCornerShape(20.dp))
                 .padding(22.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -536,8 +531,7 @@ fun QrAuthApprovalDialog(
                 modifier = Modifier
                     .size(52.dp)
                     .clip(CircleShape)
-                    .background(Color(0xFF1E1E1E))
-                    .border(1.dp, Color(0xFF3A3A3A), CircleShape),
+                    .background(Color(0xFF1E1E1E)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -663,8 +657,8 @@ fun QrAuthApprovalDialog(
             OutlinedButton(
                 onClick = onReject,
                 enabled = !isBusy,
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                border = BorderStroke(1.dp, Color(0xFF3C3C3C)),
+                colors = ButtonDefaults.outlinedButtonColors(containerColor = Color(0xFF1E1E1E), contentColor = Color.White),
+                border = null,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()

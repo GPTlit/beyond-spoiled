@@ -249,7 +249,14 @@ fun AdminPaymentsAndBankilySection(businessViewModel: BeyondBusinessViewModel) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(strings.payViaInternationalCardTitle, color = cs.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                    Switch(checked = cardEnabled, onCheckedChange = { cardEnabled = it })
+                    Switch(
+                        checked = cardEnabled,
+                        colors = SwitchDefaults.colors(
+                            checkedBorderColor = Color.Transparent,
+                            uncheckedBorderColor = Color.Transparent
+                        ),
+                        onCheckedChange = { cardEnabled = it }
+                    )
                 }
                 OutlinedTextField(
                     value = cardPaymentLink,
@@ -366,7 +373,8 @@ fun AdminPaymentsAndBankilySection(businessViewModel: BeyondBusinessViewModel) {
                                 colors = SwitchDefaults.colors(
                                     checkedThumbColor = Color.White,
                                     checkedTrackColor = Color(0xFF22C55E),
-                                    checkedBorderColor = Color(0xFF16A34A)
+                                    checkedBorderColor = Color.Transparent,
+                                    uncheckedBorderColor = Color.Transparent
                                 ),
                                 onCheckedChange = { enabled ->
                                     localMethods = localMethods.toMutableList().apply {
@@ -439,6 +447,10 @@ fun AdminPaymentsAndBankilySection(businessViewModel: BeyondBusinessViewModel) {
                                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                     )
                                 },
+                                border = null,
+                                colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
+                                    containerColor = cs.surfaceVariant
+                                ),
                                 modifier = Modifier.testTag("admin_bank_logo_upload_${m.methodKey}")
                             ) {
                                 Text(strings.adminUploadLogoAction, fontSize = 11.5.sp)
@@ -550,6 +562,8 @@ fun AdminPaymentsAndBankilySection(businessViewModel: BeyondBusinessViewModel) {
                             businessViewModel.adminReviewBankilyPayment(target.id, "REQUEST_MORE_PROOF", adminNote)
                             reviewTarget = null
                         },
+                        border = null,
+                        colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(containerColor = cs.surfaceVariant),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
@@ -565,6 +579,8 @@ fun AdminPaymentsAndBankilySection(businessViewModel: BeyondBusinessViewModel) {
                             businessViewModel.adminReviewBankilyPayment(target.id, "REJECT", adminNote)
                             reviewTarget = null
                         },
+                        border = null,
+                        colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(containerColor = cs.surfaceVariant),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(strings.adminRejectAction, color = Color(0xFFF87171))
@@ -614,11 +630,22 @@ private fun CardProviderEditorRow(provider: CardProviderConfig, onSave: (CardPro
     ) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text("${provider.displayName} (${provider.providerKey})", color = cs.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-            Switch(checked = enabled, onCheckedChange = { enabled = it })
+            Switch(
+                checked = enabled,
+                colors = SwitchDefaults.colors(
+                    checkedBorderColor = Color.Transparent,
+                    uncheckedBorderColor = Color.Transparent
+                ),
+                onCheckedChange = { enabled = it }
+            )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("TEST", "LIVE").forEach { m ->
-                OutlinedButton(onClick = { mode = m }) {
+                OutlinedButton(
+                    onClick = { mode = m },
+                    border = null,
+                    colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(containerColor = cs.surface)
+                ) {
                     Text(m, fontWeight = if (mode == m) FontWeight.Bold else FontWeight.Normal)
                 }
             }
@@ -715,7 +742,11 @@ fun AdminReferralsSection(businessViewModel: BeyondBusinessViewModel) {
                 Text("${ref.inviterUserId} -> ${ref.invitedUserId}", color = cs.onSurfaceVariant, fontSize = 11.5.sp)
                 if (ref.status != "FRAUD_BLOCKED" && ref.status != "REVERSED") {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { businessViewModel.adminReverseReferral(ref.id, false, "Admin reversal") }) {
+                        OutlinedButton(
+                            onClick = { businessViewModel.adminReverseReferral(ref.id, false, "Admin reversal") },
+                            border = null,
+                            colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(containerColor = cs.surface)
+                        ) {
                             Text(
                                 text = when {
                                     isAr -> "إرجاع المكافأة"
@@ -725,7 +756,11 @@ fun AdminReferralsSection(businessViewModel: BeyondBusinessViewModel) {
                                 fontSize = 11.5.sp
                             )
                         }
-                        OutlinedButton(onClick = { businessViewModel.adminReverseReferral(ref.id, true, "Suspicious referral fraud") }) {
+                        OutlinedButton(
+                            onClick = { businessViewModel.adminReverseReferral(ref.id, true, "Suspicious referral fraud") },
+                            border = null,
+                            colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(containerColor = cs.surface)
+                        ) {
                             Text(
                                 text = when {
                                     isAr -> "تحديد كاحتيال"
@@ -781,7 +816,14 @@ fun AdminReferralsSection(businessViewModel: BeyondBusinessViewModel) {
                     )
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text(strings.statusActive)
-                        Switch(checked = active, onCheckedChange = { active = it })
+                        Switch(
+                            checked = active,
+                            colors = SwitchDefaults.colors(
+                                checkedBorderColor = Color.Transparent,
+                                uncheckedBorderColor = Color.Transparent
+                            ),
+                            onCheckedChange = { active = it }
+                        )
                     }
                 }
             },

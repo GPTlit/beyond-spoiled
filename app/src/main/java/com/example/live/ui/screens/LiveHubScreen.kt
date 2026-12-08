@@ -374,11 +374,6 @@ fun LiveHubScreen(
                                 .height(44.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(MaterialTheme.colorScheme.surface)
-                                .border(
-                                    width = 1.dp,
-                                    color = MaterialTheme.colorScheme.outlineVariant,
-                                    shape = RoundedCornerShape(12.dp)
-                                )
                                 .padding(horizontal = 12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -440,12 +435,6 @@ fun LiveHubScreen(
                                     .background(
                                         if (activeFilterCount > 0) MaterialTheme.colorScheme.primary
                                         else MaterialTheme.colorScheme.surface
-                                    )
-                                    .border(
-                                        width = 1.dp,
-                                        color = if (activeFilterCount > 0) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.outlineVariant,
-                                        shape = RoundedCornerShape(12.dp)
                                     )
                                     .tvFocusable(shape = RoundedCornerShape(12.dp))
                                     .testTag("live_filter_button")

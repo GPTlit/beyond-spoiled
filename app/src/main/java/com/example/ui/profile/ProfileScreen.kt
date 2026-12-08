@@ -79,6 +79,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -376,7 +377,6 @@ fun ProfileScreen(
                                 disabledContainerColor = Color.White.copy(alpha = 0.72f),
                                 disabledContentColor = Color(0xFF1F1F1F).copy(alpha = 0.6f)
                             ),
-                            border = BorderStroke(1.dp, Color(0xFFDADCE0)),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -454,11 +454,6 @@ fun ProfileScreen(
                                 Brush.horizontalGradient(
                                     listOf(Color(0xFF231D0F), Color(0xFF151822))
                                 )
-                            )
-                            .border(
-                                width = 1.dp,
-                                color = Color(0xFFFBBF24).copy(alpha = 0.55f),
-                                shape = RoundedCornerShape(16.dp)
                             )
                             .clickable { onOpenAdminPanel?.invoke() }
                             .padding(horizontal = 16.dp, vertical = 14.dp)
@@ -630,7 +625,6 @@ fun ProfileScreen(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(16.dp))
                             .background(colorScheme.surface)
-                            .border(1.dp, colorScheme.outlineVariant, RoundedCornerShape(16.dp))
                             .padding(horizontal = 14.dp, vertical = 12.dp)
                     ) {
                         SectionLabel(text = strings.tvRemoteAudioSection)
@@ -1437,11 +1431,6 @@ fun ProfileScreen(
                                     .width(214.dp)
                                     .clip(RoundedCornerShape(16.dp))
                                     .background(colorScheme.surfaceVariant)
-                                    .border(
-                                        width = 1.dp,
-                                        color = colorScheme.outlineVariant.copy(alpha = 0.55f),
-                                        shape = RoundedCornerShape(16.dp)
-                                    )
                                     .padding(14.dp),
                                 verticalArrangement = Arrangement.SpaceBetween
                             ) {
@@ -1528,7 +1517,8 @@ fun ProfileScreen(
                                         .minimumInteractiveComponentSize()
                                         .testTag("pin_widget_${spec.id}"),
                                     shape = RoundedCornerShape(10.dp),
-                                    border = BorderStroke(1.dp, spec.accentColor.copy(alpha = 0.6f))
+                                    border = null,
+                                    colors = ButtonDefaults.outlinedButtonColors(containerColor = spec.accentColor.copy(alpha = 0.14f))
                                 ) {
                                     Text(
                                         text = strings.pinAction,
@@ -1928,7 +1918,14 @@ private fun EditProfileDialog(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(strings.discoverableInSearchLabel, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                    Switch(checked = discoverable, onCheckedChange = { discoverable = it })
+                    Switch(
+                        checked = discoverable,
+                        onCheckedChange = { discoverable = it },
+                        colors = SwitchDefaults.colors(
+                            checkedBorderColor = Color.Transparent,
+                            uncheckedBorderColor = Color.Transparent
+                        )
+                    )
                 }
             }
         },
@@ -1967,8 +1964,7 @@ private fun ProfileAvatarCircle(
         modifier = Modifier
             .size(sizeDp.dp)
             .clip(CircleShape)
-            .background(colorScheme.surface)
-            .border(1.dp, colorScheme.outline, CircleShape),
+            .background(colorScheme.surface),
         contentAlignment = Alignment.Center
     ) {
         if (!imageModel.isNullOrBlank()) {

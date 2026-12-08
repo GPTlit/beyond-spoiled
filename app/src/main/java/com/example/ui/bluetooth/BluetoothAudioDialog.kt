@@ -195,8 +195,7 @@ fun BluetoothAudioDialogContent(
                         modifier = Modifier
                             .size(42.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFF1A1A1A))
-                            .border(1.dp, Color(0xFF363636), CircleShape),
+                            .background(Color(0xFF1A1A1A)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -252,7 +251,6 @@ fun BluetoothAudioDialogContent(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
                     .background(Color(0xFF121212))
-                    .border(1.dp, Color(0xFF282828), RoundedCornerShape(16.dp))
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
@@ -439,6 +437,8 @@ fun BluetoothAudioDialogContent(
 
                 OutlinedButton(
                     onClick = onOpenSystemSettings,
+                    border = null,
+                    colors = ButtonDefaults.outlinedButtonColors(containerColor = Color(0xFF161616), contentColor = Color.White),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .height(48.dp)
@@ -518,7 +518,6 @@ fun BluetoothAudioDialogContent(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(Color(0xFF101010))
-                                .border(1.dp, Color(0xFF222222), RoundedCornerShape(14.dp))
                                 .padding(18.dp)
                         ) {
                             Text(
@@ -559,11 +558,6 @@ private fun BluetoothDeviceCard(
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
             .background(Color(0xFF121212))
-            .border(
-                width = 1.dp,
-                color = if (item.isConnectedAudio || item.isLikelyAirPods) Color(0xFF3A3A3A) else Color(0xFF242424),
-                shape = RoundedCornerShape(14.dp)
-            )
             .padding(horizontal = 14.dp, vertical = 12.dp)
             .testTag("bt_device_${item.address}"),
         verticalAlignment = Alignment.CenterVertically,
@@ -622,6 +616,8 @@ private fun BluetoothDeviceCard(
             if (item.isConnectedAudio) {
                 OutlinedButton(
                     onClick = onDisconnect,
+                    border = null,
+                    colors = ButtonDefaults.outlinedButtonColors(containerColor = Color(0xFF1E1E1E), contentColor = Color.White),
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier
                         .height(44.dp)

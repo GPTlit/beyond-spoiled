@@ -17,6 +17,25 @@ import {
   processQualifyingPurchaseReferral,
 } from "../_shared/beyondBusiness.ts";
 
+function extractErrorMessage(err: unknown): string {
+  if (typeof err === "string") return err;
+  if (err instanceof Error && err.message) return err.message;
+  if (err && typeof err === "object") {
+    const anyErr = err as Record<string, unknown>;
+    const parts = [anyErr.message, anyErr.details, anyErr.hint]
+      .filter((v) => typeof v === "string" && String(v).trim().length > 0)
+      .map((v) => String(v).trim());
+    if (parts.length > 0) return parts.join(" — ");
+    try {
+      const json = JSON.stringify(err);
+      if (json && json !== "{}") return json;
+    } catch {
+      // ignore stringify errors
+    }
+  }
+  return "Unexpected server error";
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
 
@@ -570,7 +589,14 @@ Deno.serve(async (req) => {
         if (!hasAdminPermission(access, "payments") && !hasAdminPermission(access, "global_config")) {
           return forbiddenResponse("Missing permission: payments");
         }
+        const { data: existingCfg } = await supabase
+          .from("beyond_global_config")
+          .select("*")
+          .eq("id", "default")
+          .maybeSingle();
+
         const updatePayload: Record<string, unknown> = {
+          ...(existingCfg ?? {}),
           id: "default",
           updated_at: new Date().toISOString(),
         };
@@ -598,8 +624,14 @@ Deno.serve(async (req) => {
           .upsert(updatePayload, { onConflict: "id" })
           .select("*")
           .single();
-        if (error) throw error;
-        await writeAuditLog(supabase, verified, access.roleName, "UPDATE_PAYMENT_SETTINGS", "global_config", "default", updatePayload);
+        if (error) {
+          return jsonResponse({ error: extractErrorMessage(error) }, 400);
+        }
+        await writeAuditLog(supabase, verified, access.roleName, "UPDATE_PAYMENT_SETTINGS", "global_config", "default", {
+          bankily_enabled: updatePayload.bankily_enabled,
+          card_payments_enabled: updatePayload.card_payments_enabled,
+          methods_count: Array.isArray(updatePayload.payment_methods_config) ? updatePayload.payment_methods_config.length : 0,
+        });
         return jsonResponse({ ok: true, globalConfig: data });
       }
 
@@ -843,7 +875,8 @@ Deno.serve(async (req) => {
         const msgBody = String(body?.body ?? "").trim();
         if (!title || !msgBody) return jsonResponse({ error: "Title and message required" }, 400);
 
-        const targetAudience = String(body?.targetAudience ?? "ALL").toUpperCase();
+        const rawAud = String(body?.targetAudience ?? "ALL").toUpperCase();
+        const targetAudience = rawAud === "SPECIFIC_USER" ? "USER" : rawAud;
         const targetUserId = body?.targetUserId ? String(body.targetUserId).trim() : null;
         const deepLinkType = String(body?.deepLinkType ?? "HOME");
         const deepLinkId = body?.deepLinkId ? String(body.deepLinkId) : undefined;
@@ -955,23 +988,30 @@ Deno.serve(async (req) => {
         const denied = requirePerm("global_config");
         if (denied) return denied;
         const cfg = body?.config ?? body;
+        const { data: existingCfg } = await supabase
+          .from("beyond_global_config")
+          .select("*")
+          .eq("id", "default")
+          .maybeSingle();
+
         const payload: Record<string, unknown> = {
+          ...(existingCfg ?? {}),
           id: "default",
-          maintenance_mode: Boolean(cfg.maintenance_mode),
-          maintenance_message: String(cfg.maintenance_message ?? "Beyond is under maintenance."),
-          bankily_enabled: cfg.bankily_enabled !== false,
-          bankily_phone: String(cfg.bankily_phone ?? "26749039"),
-          bankily_account_name: String(cfg.bankily_account_name ?? "Beyond"),
-          bankily_instructions: String(cfg.bankily_instructions ?? ""),
-          whatsapp_number: String(cfg.whatsapp_number ?? "+22226749039"),
-          whatsapp_business_enabled: Boolean(cfg.whatsapp_business_enabled),
-          card_payments_enabled: Boolean(cfg.card_payments_enabled),
-          card_payment_link: String(cfg.card_payment_link ?? "").trim(),
-          referrals_enabled: cfg.referrals_enabled !== false,
-          promo_banner_enabled: Boolean(cfg.promo_banner_enabled),
-          promo_banner_title: String(cfg.promo_banner_title ?? ""),
-          promo_banner_subtitle: String(cfg.promo_banner_subtitle ?? ""),
-          sections_config: cfg.sections_config ?? {
+          maintenance_mode: Boolean(cfg.maintenance_mode ?? existingCfg?.maintenance_mode),
+          maintenance_message: String(cfg.maintenance_message ?? existingCfg?.maintenance_message ?? "Beyond is under maintenance."),
+          bankily_enabled: cfg.bankily_enabled !== undefined ? cfg.bankily_enabled !== false : (existingCfg?.bankily_enabled !== false),
+          bankily_phone: String(cfg.bankily_phone ?? existingCfg?.bankily_phone ?? "26749039"),
+          bankily_account_name: String(cfg.bankily_account_name ?? existingCfg?.bankily_account_name ?? "Beyond"),
+          bankily_instructions: String(cfg.bankily_instructions ?? existingCfg?.bankily_instructions ?? ""),
+          whatsapp_number: String(cfg.whatsapp_number ?? existingCfg?.whatsapp_number ?? "+22226749039"),
+          whatsapp_business_enabled: Boolean(cfg.whatsapp_business_enabled ?? existingCfg?.whatsapp_business_enabled),
+          card_payments_enabled: Boolean(cfg.card_payments_enabled ?? existingCfg?.card_payments_enabled),
+          card_payment_link: String(cfg.card_payment_link ?? existingCfg?.card_payment_link ?? "").trim(),
+          referrals_enabled: cfg.referrals_enabled !== undefined ? cfg.referrals_enabled !== false : (existingCfg?.referrals_enabled !== false),
+          promo_banner_enabled: Boolean(cfg.promo_banner_enabled ?? existingCfg?.promo_banner_enabled),
+          promo_banner_title: String(cfg.promo_banner_title ?? existingCfg?.promo_banner_title ?? ""),
+          promo_banner_subtitle: String(cfg.promo_banner_subtitle ?? existingCfg?.promo_banner_subtitle ?? ""),
+          sections_config: cfg.sections_config ?? existingCfg?.sections_config ?? {
             live_tv: true, football: true, movies: true, anime: true, manga: true, downloads: true, smart_remote: true,
           },
           updated_at: new Date().toISOString(),
@@ -985,21 +1025,139 @@ Deno.serve(async (req) => {
         if (Array.isArray(cfg.addons_config)) {
           payload.addons_config = cfg.addons_config;
         }
+        if (typeof cfg.app_icon_url === "string") {
+          payload.app_icon_url = cfg.app_icon_url.trim();
+        }
+        if (cfg.store_links_config && typeof cfg.store_links_config === "object") {
+          payload.store_links_config = cfg.store_links_config;
+        }
+        if (cfg.channels_patch_config && typeof cfg.channels_patch_config === "object") {
+          payload.channels_patch_config = cfg.channels_patch_config;
+        }
         const { data, error } = await supabase
           .from("beyond_global_config")
           .upsert(payload, { onConflict: "id" })
           .select("*")
           .single();
-        if (error) throw error;
-        await writeAuditLog(supabase, verified, access.roleName, "UPDATE_GLOBAL_CONFIG", "global_config", "default", payload);
+        if (error) {
+          return jsonResponse({ error: extractErrorMessage(error) }, 400);
+        }
+        await writeAuditLog(supabase, verified, access.roleName, "UPDATE_GLOBAL_CONFIG", "global_config", "default", {
+          updatedAt: payload.updated_at,
+        });
         return jsonResponse({ ok: true, globalConfig: data });
+      }
+
+      case "update_channels_and_patch": {
+        if (!hasAdminPermission(access, "global_config") && !hasAdminPermission(access, "features")) {
+          return forbiddenResponse("Missing permission: global_config or features");
+        }
+        const { data: existingCfg } = await supabase
+          .from("beyond_global_config")
+          .select("*")
+          .eq("id", "default")
+          .maybeSingle();
+
+        const existingPatch = existingCfg?.channels_patch_config ?? {};
+        const incomingPatch = body?.channels_patch_config ?? {};
+        const prevVersion = Number(existingPatch?.patch_version ?? 0) || 0;
+        const requestedVersion = Number(incomingPatch?.patch_version ?? 0) || 0;
+        const nextVersion = requestedVersion > prevVersion ? requestedVersion : prevVersion + 1;
+        const nowIso = new Date().toISOString();
+        const mergedPatch = {
+          patch_version: nextVersion,
+          title: String(incomingPatch?.title ?? "Beyond Live & Features Patch").trim(),
+          notes: String(incomingPatch?.notes ?? "").trim(),
+          feature_highlights: Array.isArray(incomingPatch?.feature_highlights) ? incomingPatch.feature_highlights : [],
+          channel_overrides: Array.isArray(incomingPatch?.channel_overrides) ? incomingPatch.channel_overrides : [],
+          playlists: Array.isArray(incomingPatch?.playlists) ? incomingPatch.playlists : [],
+          published_at: nowIso,
+        };
+
+        const updatePayload: Record<string, unknown> = {
+          ...(existingCfg ?? {}),
+          id: "default",
+          channels_patch_config: mergedPatch,
+          updated_at: nowIso,
+        };
+        const { data, error } = await supabase
+          .from("beyond_global_config")
+          .upsert(updatePayload, { onConflict: "id" })
+          .select("*")
+          .single();
+        if (error) {
+          return jsonResponse({ error: extractErrorMessage(error) }, 400);
+        }
+
+        const notifyUsers = body?.notifyUsers === true;
+        let deliveryStats = { sent: 0, queued: 0, deliveredTotal: 0, skipped: 0, failed: 0, fcmConfigured: false };
+        if (notifyUsers) {
+          const notifTitle = mergedPatch.title || `New Beyond Update v${nextVersion}`;
+          const notifBody = mergedPatch.notes || "New channels, playlists, and features are ready to install inside Beyond.";
+          const { data: camp } = await supabase
+            .from("beyond_notification_campaigns")
+            .insert({
+              title: notifTitle,
+              body: notifBody,
+              target_audience: "ALL",
+              deep_link_type: "PATCH_UPDATE",
+              deep_link_id: String(nextVersion),
+              status: "SENT",
+              created_by: verified.email,
+              sent_at: nowIso,
+            })
+            .select("*")
+            .maybeSingle();
+
+          const { data: allUsers } = await supabase
+            .from("beyond_users")
+            .select("user_id")
+            .eq("account_status", "ACTIVE");
+          const recipientIds = Array.from(new Set([
+            ...(allUsers ?? []).map((u: any) => String(u.user_id)),
+            ...(verified.userId ? [verified.userId] : []),
+          ]));
+
+          if (recipientIds.length > 0) {
+            deliveryStats = await dispatchPushToUsers(supabase, {
+              userIds: recipientIds,
+              categoryKey: "admin_campaign",
+              dedupePrefix: `patch_${nextVersion}_${Date.now()}`,
+              title: notifTitle,
+              body: notifBody,
+              deepLinkType: "PATCH_UPDATE",
+              deepLinkId: String(nextVersion),
+              bypassPreferences: true,
+            });
+            if (camp?.id) {
+              await supabase
+                .from("beyond_notification_campaigns")
+                .update({ sent_count: deliveryStats.deliveredTotal, failed_count: deliveryStats.failed })
+                .eq("id", camp.id);
+            }
+          }
+        }
+
+        await writeAuditLog(supabase, verified, access.roleName, "UPDATE_CHANNELS_PATCH", "global_config", "default", {
+          patchVersion: nextVersion,
+          overridesCount: mergedPatch.channel_overrides.length,
+          playlistsCount: mergedPatch.playlists.length,
+          notifyUsers,
+        });
+        return jsonResponse({ ok: true, globalConfig: data, patch: mergedPatch, deliveryStats });
       }
 
       case "update_free_content_and_addons": {
         if (!hasAdminPermission(access, "global_config") && !hasAdminPermission(access, "features")) {
           return forbiddenResponse("Missing permission: global_config or features");
         }
+        const { data: existingCfg } = await supabase
+          .from("beyond_global_config")
+          .select("*")
+          .eq("id", "default")
+          .maybeSingle();
         const updatePayload: Record<string, unknown> = {
+          ...(existingCfg ?? {}),
           id: "default",
           updated_at: new Date().toISOString(),
         };
@@ -1014,7 +1172,9 @@ Deno.serve(async (req) => {
           .upsert(updatePayload, { onConflict: "id" })
           .select("*")
           .single();
-        if (error) throw error;
+        if (error) {
+          return jsonResponse({ error: extractErrorMessage(error) }, 400);
+        }
         await writeAuditLog(supabase, verified, access.roleName, "UPDATE_PAYWALL_AND_ADDONS", "global_config", "default", updatePayload);
         return jsonResponse({ ok: true, globalConfig: data });
       }
@@ -1151,6 +1311,6 @@ Deno.serve(async (req) => {
         return jsonResponse({ error: `Unknown admin action: ${action}` }, 400);
     }
   } catch (err) {
-    return jsonResponse({ error: String(err) }, 500);
+    return jsonResponse({ error: extractErrorMessage(err) }, 500);
   }
 });

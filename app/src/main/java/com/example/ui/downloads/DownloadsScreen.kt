@@ -1021,8 +1021,7 @@ private fun SlimDownloadBannerCard(
                         modifier = Modifier
                             .size(38.dp)
                             .clip(CircleShape)
-                            .background(Color.Black)
-                            .border(1.dp, Color(0xFF343642), CircleShape),
+                            .background(Color.Black),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -1048,8 +1047,7 @@ private fun SlimDownloadBannerCard(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(CircleShape)
-                                .background(Color.Black)
-                                .border(1.dp, Color(0xFF343642), CircleShape),
+                                .background(Color.Black),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -1074,8 +1072,7 @@ private fun SlimDownloadBannerCard(
                         modifier = Modifier
                             .size(38.dp)
                             .clip(CircleShape)
-                            .background(Color.Black)
-                            .border(1.dp, Color(0xFF343642), CircleShape),
+                            .background(Color.Black),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -1101,8 +1098,7 @@ private fun SlimDownloadBannerCard(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(CircleShape)
-                                .background(Color.Black)
-                                .border(1.dp, Color(0xFF343642), CircleShape),
+                                .background(Color.Black),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -1127,8 +1123,7 @@ private fun SlimDownloadBannerCard(
                         modifier = Modifier
                             .size(38.dp)
                             .clip(CircleShape)
-                            .background(Color.Black)
-                            .border(1.dp, Color(0xFF343642), CircleShape),
+                            .background(Color.Black),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(

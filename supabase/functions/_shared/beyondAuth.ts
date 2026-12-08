@@ -201,6 +201,25 @@ export function generateCryptoCode(prefix: string, segments = 3, segLen = 4): st
   return `${prefix}-${parts.join("-")}`;
 }
 
+async function allocateUniqueReferralCode(
+  supabase: SupabaseClient,
+  excludeUserId?: string
+): Promise<string> {
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const candidate = generateCryptoCode("BYD", 1, 7).replace("BYD-", "BYD");
+    const { data: clash } = await supabase
+      .from("beyond_users")
+      .select("user_id")
+      .eq("referral_code", candidate)
+      .maybeSingle();
+    if (!clash || (excludeUserId && String(clash.user_id) === excludeUserId)) {
+      return candidate;
+    }
+  }
+  const fallbackSuffix = crypto.randomUUID().replace(/-/g, "").slice(0, 8).toUpperCase();
+  return `BYD${fallbackSuffix}`;
+}
+
 export async function ensureBeyondUserRecord(
   supabase: SupabaseClient,
   verified: VerifiedUser,
@@ -214,25 +233,37 @@ export async function ensureBeyondUserRecord(
 
   const nowIso = new Date().toISOString();
   if (!existing) {
-    const referralCode = generateCryptoCode("BYD", 1, 7).replace("BYD-", "BYD");
-    const row = {
-      user_id: verified.userId,
-      email: verified.email,
-      display_name: verified.displayName,
-      handle: meta?.handle ?? null,
-      avatar_url: verified.avatarUrl,
-      country_code: (meta?.countryCode || "US").toUpperCase(),
-      timezone: meta?.timezone || "UTC",
-      referral_code: referralCode,
-      last_active_at: nowIso,
-      updated_at: nowIso,
-    };
-    const { data: inserted, error } = await supabase
-      .from("beyond_users")
-      .insert(row)
-      .select("*")
-      .single();
-    if (error) throw error;
+    let inserted: any = null;
+    let lastError: unknown = null;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const referralCode = await allocateUniqueReferralCode(supabase, verified.userId);
+      const row = {
+        user_id: verified.userId,
+        email: verified.email,
+        display_name: verified.displayName,
+        handle: meta?.handle ?? null,
+        avatar_url: verified.avatarUrl,
+        country_code: (meta?.countryCode || "US").toUpperCase(),
+        timezone: meta?.timezone || "UTC",
+        referral_code: referralCode,
+        last_active_at: nowIso,
+        updated_at: nowIso,
+      };
+      const { data, error } = await supabase
+        .from("beyond_users")
+        .insert(row)
+        .select("*")
+        .single();
+      if (!error) {
+        inserted = data;
+        break;
+      }
+      lastError = error;
+      if (String((error as any)?.code ?? "") !== "23505") {
+        throw error;
+      }
+    }
+    if (!inserted) throw lastError ?? new Error("Unable to allocate unique referral code");
 
     await supabase.from("beyond_notification_preferences").upsert({
       user_id: verified.userId,
@@ -253,6 +284,23 @@ export async function ensureBeyondUserRecord(
   if (meta?.countryCode) updateFields.country_code = meta.countryCode.toUpperCase();
   if (meta?.timezone) updateFields.timezone = meta.timezone;
   if (meta?.handle) updateFields.handle = meta.handle;
+
+  const existingCode = String(existing.referral_code ?? "").trim().toUpperCase();
+  let needsNewCode = !existingCode || existingCode === "NULL" || existingCode === "BEYOND";
+  if (!needsNewCode) {
+    const { data: sameCodeUsers } = await supabase
+      .from("beyond_users")
+      .select("user_id")
+      .eq("referral_code", existingCode)
+      .neq("user_id", verified.userId)
+      .limit(1);
+    if (sameCodeUsers && sameCodeUsers.length > 0) {
+      needsNewCode = true;
+    }
+  }
+  if (needsNewCode) {
+    updateFields.referral_code = await allocateUniqueReferralCode(supabase, verified.userId);
+  }
 
   const { data: updated } = await supabase
     .from("beyond_users")

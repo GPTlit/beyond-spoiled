@@ -174,6 +174,58 @@ data class AdminAddonConfig(
     val isEnabled: Boolean = true
 )
 
+data class StoreLinksConfig(
+    val directDownloadUrl: String = "",
+    val playStoreUrl: String = "",
+    val appStoreUrl: String = "",
+    val appGalleryUrl: String = "",
+    val websiteUrl: String = ""
+) {
+    fun primaryShareLink(): String {
+        return directDownloadUrl.trim()
+            .ifBlank { playStoreUrl.trim() }
+            .ifBlank { websiteUrl.trim() }
+            .ifBlank { appGalleryUrl.trim() }
+            .ifBlank { appStoreUrl.trim() }
+    }
+}
+
+data class ChannelPatchOverride(
+    val channelId: String,
+    val channelName: String = "",
+    val streamUrl: String = "",
+    val logoUrl: String = "",
+    val category: String = ""
+)
+
+data class AdminPlaylistPatchEntry(
+    val id: String,
+    val name: String,
+    val playlistUrl: String = "",
+    val m3uContent: String = "",
+    val category: String = "Live",
+    val enabled: Boolean = true
+)
+
+data class AdminPatchRelease(
+    val patchVersion: Int = 0,
+    val title: String = "",
+    val notes: String = "",
+    val featureHighlights: List<String> = emptyList(),
+    val channelOverrides: List<ChannelPatchOverride> = emptyList(),
+    val playlists: List<AdminPlaylistPatchEntry> = emptyList(),
+    val publishedAt: String = ""
+) {
+    fun hasPendingPatch(installedVersion: Int): Boolean {
+        if (patchVersion <= 0 || patchVersion <= installedVersion) return false
+        return channelOverrides.isNotEmpty() ||
+            playlists.any { it.enabled && (it.playlistUrl.isNotBlank() || it.m3uContent.isNotBlank()) } ||
+            notes.isNotBlank() ||
+            featureHighlights.isNotEmpty() ||
+            title.isNotBlank()
+    }
+}
+
 data class GlobalAppConfig(
     val maintenanceMode: Boolean = false,
     val maintenanceMessage: String = "",
@@ -200,7 +252,10 @@ data class GlobalAppConfig(
         "smart_remote" to true
     ),
     val freeContentConfig: FreeContentConfig = FreeContentConfig(),
-    val addonsConfig: List<AdminAddonConfig> = emptyList()
+    val addonsConfig: List<AdminAddonConfig> = emptyList(),
+    val appIconUrl: String = "",
+    val storeLinksConfig: StoreLinksConfig = StoreLinksConfig(),
+    val channelsPatchConfig: AdminPatchRelease = AdminPatchRelease()
 ) {
     fun enabledPaymentMethods(): List<LocalBankMethodConfig> {
         val base = paymentMethods.ifEmpty {
@@ -505,6 +560,7 @@ data class BeyondBootstrapState(
     val userEmail: String? = null,
     val userCountryCode: String = "US",
     val detectedCountryCode: String? = null,
+    val accountCreatedAt: String? = null,
     val accountStatus: String = "ACTIVE",
     val suspensionReason: String? = null,
     val myReferralCode: String = "",

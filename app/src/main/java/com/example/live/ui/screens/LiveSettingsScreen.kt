@@ -286,7 +286,9 @@ fun LiveSettingsScreen(
                                 onCheckedChange = { checked -> onToggleAudioToPhone?.invoke(checked) },
                                 colors = SwitchDefaults.colors(
                                     checkedThumbColor = Color.Black,
-                                    checkedTrackColor = Color.White
+                                    checkedTrackColor = Color.White,
+                                    checkedBorderColor = Color.Transparent,
+                                    uncheckedBorderColor = Color.Transparent
                                 ),
                                 modifier = Modifier.testTag("settings_send_sound_to_phone_switch")
                             )
@@ -320,7 +322,9 @@ fun LiveSettingsScreen(
                                     onCheckedChange = { mute -> onToggleMuteTvSpeakersForPhone(mute) },
                                     colors = SwitchDefaults.colors(
                                         checkedThumbColor = Color.Black,
-                                        checkedTrackColor = Color.White
+                                        checkedTrackColor = Color.White,
+                                        checkedBorderColor = Color.Transparent,
+                                        uncheckedBorderColor = Color.Transparent
                                     ),
                                     modifier = Modifier.testTag("settings_mute_tv_audio_switch")
                                 )
@@ -676,7 +680,9 @@ fun LiveSettingsScreen(
                             onCheckedChange = { onSetProviderEnabled(provider.id, it) },
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = Color.Black,
-                                checkedTrackColor = Color.White
+                                checkedTrackColor = Color.White,
+                                checkedBorderColor = Color.Transparent,
+                                uncheckedBorderColor = Color.Transparent
                             )
                         )
                         IconButton(onClick = { onDeleteProvider(provider.id) }) {
@@ -781,7 +787,12 @@ fun LiveSettingsScreen(
                         Switch(
                             checked = preferences.autoReconnect,
                             onCheckedChange = { onUpdatePreferences(null, it, null, null) },
-                            colors = SwitchDefaults.colors(checkedThumbColor = Color.Black, checkedTrackColor = Color.White)
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.Black,
+                                checkedTrackColor = Color.White,
+                                checkedBorderColor = Color.Transparent,
+                                uncheckedBorderColor = Color.Transparent
+                            )
                         )
                     }
 
@@ -797,7 +808,12 @@ fun LiveSettingsScreen(
                         Switch(
                             checked = preferences.enablePip,
                             onCheckedChange = { onUpdatePreferences(null, null, it, null) },
-                            colors = SwitchDefaults.colors(checkedThumbColor = Color.Black, checkedTrackColor = Color.White)
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.Black,
+                                checkedTrackColor = Color.White,
+                                checkedBorderColor = Color.Transparent,
+                                uncheckedBorderColor = Color.Transparent
+                            )
                         )
                     }
 

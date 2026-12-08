@@ -104,6 +104,7 @@ fun MaintenanceModeOverlay(
             if (!isSignedIn) {
                 OutlinedButton(
                     onClick = onSignInClick,
+                    border = null,
                     modifier = Modifier.fillMaxWidth().height(44.dp)
                 ) {
                     Text(strings.ownerAdminSignInAction)
@@ -243,7 +244,6 @@ fun PromoAndAnnouncementsBanner(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
                     .background(cs.primary.copy(alpha = 0.14f))
-                    .border(1.dp, cs.primary.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
                     .clickable { onActionClick("PROFILE_SUBSCRIPTION") }
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -321,6 +321,7 @@ fun PaywallRequiredDialog(
                 )
                 OutlinedButton(
                     onClick = onRedeemCode,
+                    border = null,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("paywall_redeem_button")

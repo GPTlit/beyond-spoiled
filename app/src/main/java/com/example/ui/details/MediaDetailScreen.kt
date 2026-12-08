@@ -76,6 +76,7 @@ import com.example.data.stremio.model.StremioStream
 import com.example.data.stremio.model.StremioSubtitle
 import com.example.data.stremio.model.StremioVideoEpisode
 import com.example.prefs.LocalAppStrings
+import com.example.prefs.rememberLocalizedDescription
 import kotlinx.coroutines.launch
 
 import com.example.data.model.MediaType
@@ -373,7 +374,8 @@ fun MediaDetailScreen(
 
                 Spacer(modifier = Modifier.height(16.dp))
 
-                val description = metaDetail?.description ?: item.overview
+                val rawDescription = metaDetail?.description ?: item.overview
+                val description = rememberLocalizedDescription(rawDescription, strings.language)
                 if (description.isNotBlank()) {
                     Text(
                         text = description,
@@ -545,6 +547,8 @@ fun MediaDetailScreen(
                 ) {
                     OutlinedButton(
                         onClick = { onToggleAnticipate?.invoke(canonicalTargetItem) },
+                        border = null,
+                        colors = ButtonDefaults.outlinedButtonColors(containerColor = colorScheme.surfaceVariant),
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier
                             .weight(1f)
@@ -568,6 +572,8 @@ fun MediaDetailScreen(
 
                     OutlinedButton(
                         onClick = { onToggleRemindMe?.invoke(canonicalTargetItem) },
+                        border = null,
+                        colors = ButtonDefaults.outlinedButtonColors(containerColor = colorScheme.surfaceVariant),
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier
                             .weight(1f)

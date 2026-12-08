@@ -17,6 +17,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -117,7 +118,17 @@ fun AdminGlobalConfigSection(businessViewModel: BeyondBusinessViewModel) {
                     }
                 }
 
-                Button(onClick = { businessViewModel.adminSaveGlobalConfig(cfg) }, modifier = Modifier.fillMaxWidth()) {
+                Button(
+                    onClick = {
+                        businessViewModel.adminSaveGlobalConfig(
+                            cfg.copy(
+                                freeContentConfig = state.globalConfig.freeContentConfig,
+                                addonsConfig = state.globalConfig.addonsConfig
+                            )
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     Text(strings.adminSaveConfigAction, fontWeight = FontWeight.Bold)
                 }
             }
@@ -154,7 +165,14 @@ fun AdminGlobalConfigSection(businessViewModel: BeyondBusinessViewModel) {
 internal fun ConfigToggle(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         Text(label, color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onChange)
+        Switch(
+            checked = checked,
+            onCheckedChange = onChange,
+            colors = SwitchDefaults.colors(
+                checkedBorderColor = Color.Transparent,
+                uncheckedBorderColor = Color.Transparent
+            )
+        )
     }
 }
 

@@ -346,8 +346,7 @@ fun RemoteQrScannerScreen(
                     modifier = Modifier
                         .size(64.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFF141414))
-                        .border(1.dp, Color(0xFF333333), CircleShape),
+                        .background(Color(0xFF141414)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -412,8 +411,8 @@ fun RemoteQrScannerScreen(
 
                 OutlinedButton(
                     onClick = { showFallbackSheet = true },
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                    border = BorderStroke(1.dp, Color(0xFF3D3D3D)),
+                    colors = ButtonDefaults.outlinedButtonColors(containerColor = Color(0xFF1C1C1C), contentColor = Color.White),
+                    border = null,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -446,7 +445,6 @@ fun RemoteQrScannerScreen(
                     .minimumInteractiveComponentSize()
                     .clip(CircleShape)
                     .background(Color(0xAA111111))
-                    .border(1.dp, Color(0x44FFFFFF), CircleShape)
                     .testTag("remote_scanner_close_button")
             ) {
                 Icon(
@@ -463,7 +461,6 @@ fun RemoteQrScannerScreen(
                         .minimumInteractiveComponentSize()
                         .clip(CircleShape)
                         .background(if (torchEnabled) Color.White else Color(0xAA111111))
-                        .border(1.dp, Color(0x44FFFFFF), CircleShape)
                         .testTag("remote_scanner_torch_button")
                 ) {
                     Icon(
@@ -520,7 +517,6 @@ fun RemoteQrScannerScreen(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
                             .background(Color(0xEE181818))
-                            .border(1.dp, Color(0xFF424242), RoundedCornerShape(12.dp))
                             .padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -559,7 +555,7 @@ fun RemoteQrScannerScreen(
                         containerColor = Color(0x99121212),
                         contentColor = Color.White
                     ),
-                    border = BorderStroke(1.dp, Color(0x66FFFFFF)),
+                    border = null,
                     shape = RoundedCornerShape(999.dp),
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
@@ -688,8 +684,8 @@ private fun ManualTvConnectionSheet(
             )
             OutlinedButton(
                 onClick = onBackToCamera,
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                border = BorderStroke(1.dp, Color(0xFF424242)),
+                colors = ButtonDefaults.outlinedButtonColors(containerColor = Color(0xFF1C1C1C), contentColor = Color.White),
+                border = null,
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
@@ -723,7 +719,6 @@ private fun ManualTvConnectionSheet(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
                             .background(Color(0xFF141414))
-                            .border(1.dp, Color(0xFF282828), RoundedCornerShape(12.dp))
                             .clickable { onConnectSaved(saved) }
                             .padding(12.dp)
                             .testTag("saved_tv_${saved.tvId}"),
@@ -774,7 +769,6 @@ private fun ManualTvConnectionSheet(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
                             .background(Color(0xFF141414))
-                            .border(1.dp, Color(0xFF282828), RoundedCornerShape(12.dp))
                             .clickable {
                                 if (alreadyPaired) {
                                     onConnectDiscovered(endpoint, "")

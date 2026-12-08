@@ -33,9 +33,42 @@ class BeyondBusinessRepository(
 ) {
     private val prefs = context.getSharedPreferences("beyond_business_snapshot", Context.MODE_PRIVATE)
     private val bankLogoPrefs = context.getSharedPreferences("beyond_bank_logos_cache", Context.MODE_PRIVATE)
+    @Volatile
+    private var lastLocalFreeContentSaveAtMs: Long = 0L
+    @Volatile
+    private var lastLocalPaymentSaveAtMs: Long = 0L
 
-    private val _state = MutableStateFlow(BeyondBootstrapState())
+    private val _installedPatchVersion = MutableStateFlow(prefs.getInt(KEY_INSTALLED_PATCH_VERSION, 0))
+    val installedPatchVersion: StateFlow<Int> = _installedPatchVersion.asStateFlow()
+
+    private val _state = MutableStateFlow(loadInitialSnapshotState())
     val state: StateFlow<BeyondBootstrapState> = _state.asStateFlow()
+
+    private fun loadInitialSnapshotState(): BeyondBootstrapState {
+        val cachedFree = readCachedFreeContentConfig(prefs) ?: FreeContentConfig(
+            strictPaywallEnabled = if (prefs.contains("cached_strict_paywall")) {
+                prefs.getBoolean("cached_strict_paywall", true)
+            } else {
+                true
+            }
+        )
+        val cachedAddons = readCachedAddonsConfig(prefs)
+        val cachedAppIconUrl = prefs.getString(KEY_APP_ICON_URL, "").orEmpty()
+        val cachedStoreLinks = readCachedStoreLinks(prefs)
+        val cachedPatch = readCachedChannelsPatch(prefs)
+        return BeyondBootstrapState(
+            globalConfig = GlobalAppConfig(
+                paymentMethods = mergeCachedBankLogos(LocalBankMethodConfig.defaultMauritanianMethods()),
+                freeContentConfig = cachedFree,
+                addonsConfig = cachedAddons,
+                appIconUrl = cachedAppIconUrl,
+                storeLinksConfig = cachedStoreLinks,
+                channelsPatchConfig = cachedPatch
+            ),
+            notificationPreferences = cachedNotificationPreferences(context),
+            follows = cachedFollows(context)
+        )
+    }
 
     val isBackendConfigured: Boolean
         get() = client.isConfigured()
@@ -168,6 +201,7 @@ class BeyondBusinessRepository(
     }
 
     fun clearSessionStateOnSignOut() {
+        prefs.edit().remove(KEY_ACCOUNT_CREATED_AT).apply()
         val detected = currentCountryCode()
         _state.value = BeyondBootstrapState(
             userCountryCode = detected,
@@ -213,8 +247,14 @@ class BeyondBusinessRepository(
                 _state.value = next
                 if (isSignedIn) {
                     runCatching {
+                        val minTs = com.example.beyond.notifications.BeyondRemoteNotificationDispatcher
+                            .parseIsoMillis(next.accountCreatedAt)
                         com.example.beyond.notifications.BeyondRemoteNotificationDispatcher
-                            .dispatchUnseenRemoteNotifications(context, next.notificationHistory)
+                            .dispatchUnseenRemoteNotifications(
+                                context = context,
+                                entries = next.notificationHistory,
+                                minTimestampMs = minTs
+                            )
                     }
                 }
                 runCatching { com.example.widget.BeyondWidgetHelpers.requestAllUpdates(context) }
@@ -265,9 +305,57 @@ class BeyondBusinessRepository(
             .ifEmpty { BeyondBootstrapState.defaultSeedPlans() }
         val regPricing = SupabaseBusinessClient.parseRegionalPricing(json.optJSONArray("regionalPricing"))
             .ifEmpty { BeyondBootstrapState.defaultSeedRegionalPricing() }
-        val rawGlobalCfg = SupabaseBusinessClient.parseGlobalConfig(json.optJSONObject("globalConfig"))
+        val globalConfigJson = json.optJSONObject("globalConfig")
+        val rawGlobalCfg = SupabaseBusinessClient.parseGlobalConfig(globalConfigJson)
         persistBankLogosCache(rawGlobalCfg.paymentMethods, overwriteCleared = false)
-        val globalCfg = rawGlobalCfg.copy(paymentMethods = mergeCachedBankLogos(rawGlobalCfg.paymentMethods))
+        val withinOptimisticWindow = (System.currentTimeMillis() - lastLocalFreeContentSaveAtMs) < 10_000L
+        val resolvedFreeCfg = when {
+            withinOptimisticWindow -> readCachedFreeContentConfig(prefs) ?: _state.value.globalConfig.freeContentConfig
+            globalConfigJson?.optJSONObject("free_content_config") != null -> {
+                persistFreeContentSnapshot(prefs, rawGlobalCfg.freeContentConfig)
+                rawGlobalCfg.freeContentConfig
+            }
+            else -> readCachedFreeContentConfig(prefs) ?: rawGlobalCfg.freeContentConfig
+        }
+        val resolvedAddonsCfg = when {
+            withinOptimisticWindow -> readCachedAddonsConfig(prefs).ifEmpty { _state.value.globalConfig.addonsConfig }
+            globalConfigJson?.optJSONArray("addons_config") != null -> {
+                persistAddonsSnapshot(prefs, rawGlobalCfg.addonsConfig)
+                rawGlobalCfg.addonsConfig
+            }
+            else -> readCachedAddonsConfig(prefs).ifEmpty { rawGlobalCfg.addonsConfig }
+        }
+        val resolvedAppIcon = rawGlobalCfg.appIconUrl.trim().ifBlank {
+            prefs.getString(KEY_APP_ICON_URL, "").orEmpty()
+        }.also { icon ->
+            if (icon.isNotBlank()) prefs.edit().putString(KEY_APP_ICON_URL, icon).apply()
+        }
+        val resolvedStoreLinks = if (globalConfigJson?.optJSONObject("store_links_config") != null) {
+            persistStoreLinksSnapshot(prefs, rawGlobalCfg.storeLinksConfig)
+            rawGlobalCfg.storeLinksConfig
+        } else {
+            readCachedStoreLinks(prefs)
+        }
+        val resolvedPatchCfg = if (globalConfigJson?.optJSONObject("channels_patch_config") != null) {
+            persistChannelsPatchSnapshot(prefs, rawGlobalCfg.channelsPatchConfig)
+            rawGlobalCfg.channelsPatchConfig
+        } else {
+            readCachedChannelsPatch(prefs)
+        }
+        val paymentWithinOptimistic = (System.currentTimeMillis() - lastLocalPaymentSaveAtMs) < 10_000L
+        val resolvedMethods = if (paymentWithinOptimistic) {
+            _state.value.globalConfig.paymentMethods.ifEmpty { mergeCachedBankLogos(rawGlobalCfg.paymentMethods) }
+        } else {
+            mergeCachedBankLogos(rawGlobalCfg.paymentMethods)
+        }
+        val globalCfg = rawGlobalCfg.copy(
+            paymentMethods = resolvedMethods,
+            freeContentConfig = resolvedFreeCfg,
+            addonsConfig = resolvedAddonsCfg,
+            appIconUrl = resolvedAppIcon,
+            storeLinksConfig = resolvedStoreLinks,
+            channelsPatchConfig = resolvedPatchCfg
+        )
         val versionPolicy = SupabaseBusinessClient.parseVersionPolicy(json.optJSONObject("versionPolicy"))
         val featurePermissions = SupabaseBusinessClient.parseFeaturePermissions(json.optJSONArray("featurePermissions"))
         val serverCountry = json.optString("detectedCountryCode")
@@ -349,6 +437,11 @@ class BeyondBusinessRepository(
         val rewards = parseReferralRewards(json.optJSONArray("referralRewards"))
         val notifHist = parseNotifHistory(json.optJSONArray("notificationHistory"))
 
+        val accountCreatedAt = userObj?.optString("created_at")?.takeIf { it.isNotBlank() && it != "null" }
+        if (accountCreatedAt != null) {
+            prefs.edit().putString(KEY_ACCOUNT_CREATED_AT, accountCreatedAt).apply()
+        }
+
         return BeyondBootstrapState(
             isLoading = false,
             isLoadedFromServer = true,
@@ -356,9 +449,13 @@ class BeyondBusinessRepository(
             userEmail = userObj?.optString("email"),
             userCountryCode = resolvedCountry,
             detectedCountryCode = resolvedCountry,
+            accountCreatedAt = accountCreatedAt,
             accountStatus = userObj?.optString("account_status", "ACTIVE") ?: "ACTIVE",
             suspensionReason = userObj?.optString("suspension_reason")?.takeIf { it.isNotBlank() && it != "null" },
-            myReferralCode = userObj?.optString("referral_code").orEmpty(),
+            myReferralCode = resolveUniqueUserReferralCode(
+                userObj?.optString("user_id"),
+                userObj?.optString("referral_code")
+            ),
             referredByUserId = userObj?.optString("referred_by_user_id")?.takeIf { it.isNotBlank() && it != "null" },
             adminAccess = adminAccess,
             entitlements = entitlements,
@@ -399,9 +496,22 @@ class BeyondBusinessRepository(
         )
         res.fold(
             onSuccess = { json ->
+                val serverCreatedAt = json.optString("userCreatedAt")
+                    .takeIf { it.isNotBlank() && it != "null" }
+                    ?: _state.value.accountCreatedAt
+                    ?: prefs.getString(KEY_ACCOUNT_CREATED_AT, null)
+                if (!serverCreatedAt.isNullOrBlank()) {
+                    prefs.edit().putString(KEY_ACCOUNT_CREATED_AT, serverCreatedAt).apply()
+                }
+                val minTs = com.example.beyond.notifications.BeyondRemoteNotificationDispatcher
+                    .parseIsoMillis(serverCreatedAt)
                 val history = parseNotifHistory(json.optJSONArray("notificationHistory"))
                 com.example.beyond.notifications.BeyondRemoteNotificationDispatcher
-                    .dispatchUnseenRemoteNotifications(context, history)
+                    .dispatchUnseenRemoteNotifications(
+                        context = context,
+                        entries = history,
+                        minTimestampMs = minTs
+                    )
             },
             onFailure = { 0 }
         )
@@ -427,28 +537,41 @@ class BeyondBusinessRepository(
     }
 
     suspend fun encodeImageUriToBase64Jpeg(uri: Uri): Result<String> =
-        encodeImageUriToBase64JpegInternal(uri = uri, maxDim = 1280)
+        encodeImageUriToBase64JpegInternal(uri = uri, maxDim = 1280, quality = 82, maxBytes = 4_800_000)
 
     suspend fun encodeBankLogoUriToBase64(uri: Uri): Result<String> =
-        encodeImageUriToBase64JpegInternal(uri = uri, maxDim = 256)
+        encodeImageUriToBase64JpegInternal(uri = uri, maxDim = 160, quality = 76, maxBytes = 120_000)
 
-    private suspend fun encodeImageUriToBase64JpegInternal(uri: Uri, maxDim: Int): Result<String> =
+    suspend fun encodeAppIconUriToBase64(uri: Uri): Result<String> =
+        encodeImageUriToBase64JpegInternal(uri = uri, maxDim = 192, quality = 80, maxBytes = 150_000)
+
+    private suspend fun encodeImageUriToBase64JpegInternal(
+        uri: Uri,
+        maxDim: Int,
+        quality: Int,
+        maxBytes: Int
+    ): Result<String> =
         withContext(Dispatchers.IO) {
             runCatching {
                 val stream = context.contentResolver.openInputStream(uri)
-                    ?: throw IllegalStateException("Unable to read selected receipt image")
+                    ?: throw IllegalStateException("Unable to read selected image")
                 val original = stream.use { BitmapFactory.decodeStream(it) }
                     ?: throw IllegalStateException("Unsupported image format")
                 val scale = minOf(maxDim.toFloat() / original.width, maxDim.toFloat() / original.height, 1f)
                 val targetW = (original.width * scale).toInt().coerceAtLeast(1)
                 val targetH = (original.height * scale).toInt().coerceAtLeast(1)
                 val resized = if (scale < 1f) Bitmap.createScaledBitmap(original, targetW, targetH, true) else original
-                val out = ByteArrayOutputStream()
-                resized.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                var currentQuality = quality
+                var bytes: ByteArray
+                do {
+                    val out = ByteArrayOutputStream()
+                    resized.compress(Bitmap.CompressFormat.JPEG, currentQuality, out)
+                    bytes = out.toByteArray()
+                    currentQuality -= 10
+                } while (bytes.size > maxBytes && currentQuality >= 40)
                 if (resized !== original) resized.recycle()
                 original.recycle()
-                val bytes = out.toByteArray()
-                if (bytes.size > 4_800_000) {
+                if (bytes.size > maxBytes && maxBytes > 500_000) {
                     throw IllegalStateException("Receipt image is too large even after compression.")
                 }
                 "data:image/jpeg;base64," + Base64.encodeToString(bytes, Base64.NO_WRAP)
@@ -932,6 +1055,8 @@ class BeyondBusinessRepository(
 
     suspend fun adminUpdateGlobalConfig(cfg: GlobalAppConfig): Result<Unit> {
         persistBankLogosCache(cfg.paymentMethods, overwriteCleared = true)
+        persistStoreLinksSnapshot(prefs, cfg.storeLinksConfig)
+        prefs.edit().putString(KEY_APP_ICON_URL, cfg.appIconUrl.trim()).apply()
         val sectionsJson = JSONObject().apply {
             cfg.sectionsConfig.forEach { (k, v) -> put(k, v) }
         }
@@ -955,6 +1080,8 @@ class BeyondBusinessRepository(
             put("sections_config", sectionsJson)
             put("free_content_config", SupabaseBusinessClient.serializeFreeContentConfig(cfg.freeContentConfig))
             put("addons_config", SupabaseBusinessClient.serializeAddonsConfig(cfg.addonsConfig))
+            put("app_icon_url", cfg.appIconUrl.trim())
+            put("store_links_config", SupabaseBusinessClient.serializeStoreLinksConfig(cfg.storeLinksConfig))
         }).map { json ->
             json.optJSONObject("globalConfig")?.let { updatedObj ->
                 val parsed = SupabaseBusinessClient.parseGlobalConfig(updatedObj)
@@ -965,10 +1092,62 @@ class BeyondBusinessRepository(
         }
     }
 
+    suspend fun adminUpdateChannelsAndPatch(
+        patch: AdminPatchRelease,
+        notifyUsers: Boolean
+    ): Result<AdminPatchRelease> {
+        val nextVersion = if (patch.patchVersion > _state.value.globalConfig.channelsPatchConfig.patchVersion) {
+            patch.patchVersion
+        } else {
+            _state.value.globalConfig.channelsPatchConfig.patchVersion + 1
+        }
+        val optimisticPatch = patch.copy(patchVersion = nextVersion)
+        persistChannelsPatchSnapshot(prefs, optimisticPatch)
+        _state.value = _state.value.copy(
+            globalConfig = _state.value.globalConfig.copy(channelsPatchConfig = optimisticPatch)
+        )
+        if (!client.isConfigured()) {
+            return Result.success(optimisticPatch)
+        }
+        return client.invokeAdminApi("update_channels_and_patch", JSONObject().apply {
+            put("channels_patch_config", SupabaseBusinessClient.serializeChannelsPatchConfig(optimisticPatch))
+            put("notifyUsers", notifyUsers)
+        }).map { json ->
+            val savedPatch = json.optJSONObject("patch")
+                ?.let { SupabaseBusinessClient.parseChannelsPatchConfig(it) }
+                ?: optimisticPatch
+            persistChannelsPatchSnapshot(prefs, savedPatch)
+            _state.value = _state.value.copy(
+                globalConfig = _state.value.globalConfig.copy(channelsPatchConfig = savedPatch)
+            )
+            savedPatch
+        }
+    }
+
+    fun markPatchInstalled(version: Int) {
+        if (version <= 0) return
+        val current = _installedPatchVersion.value
+        val next = maxOf(current, version)
+        _installedPatchVersion.value = next
+        prefs.edit().putInt(KEY_INSTALLED_PATCH_VERSION, next).apply()
+    }
+
     suspend fun adminUpdateFreeContentAndAddons(
         freeContentConfig: FreeContentConfig,
         addonsConfig: List<AdminAddonConfig>? = null
     ): Result<Unit> {
+        lastLocalFreeContentSaveAtMs = System.currentTimeMillis()
+        persistFreeContentSnapshot(prefs, freeContentConfig)
+        addonsConfig?.let { persistAddonsSnapshot(prefs, it) }
+        val optimisticCfg = _state.value.globalConfig.copy(
+            freeContentConfig = freeContentConfig,
+            addonsConfig = addonsConfig ?: _state.value.globalConfig.addonsConfig
+        )
+        _state.value = _state.value.copy(globalConfig = optimisticCfg)
+        persistEntitlementSnapshot(prefs, _state.value.entitlements, freeContentConfig.strictPaywallEnabled)
+        if (!client.isConfigured()) {
+            return Result.success(Unit)
+        }
         return client.invokeAdminApi("update_free_content_and_addons", JSONObject().apply {
             put("free_content_config", SupabaseBusinessClient.serializeFreeContentConfig(freeContentConfig))
             if (addonsConfig != null) {
@@ -977,10 +1156,30 @@ class BeyondBusinessRepository(
         }).map { json ->
             json.optJSONObject("globalConfig")?.let { updatedObj ->
                 val parsed = SupabaseBusinessClient.parseGlobalConfig(updatedObj)
+                val mergedFree = if (updatedObj.optJSONObject("free_content_config") != null) {
+                    parsed.freeContentConfig
+                } else {
+                    freeContentConfig
+                }
+                val mergedAddons = if (updatedObj.optJSONArray("addons_config") != null) {
+                    parsed.addonsConfig
+                } else {
+                    addonsConfig ?: parsed.addonsConfig
+                }
+                persistFreeContentSnapshot(prefs, mergedFree)
+                persistAddonsSnapshot(prefs, mergedAddons)
                 _state.value = _state.value.copy(
-                    globalConfig = parsed.copy(paymentMethods = mergeCachedBankLogos(parsed.paymentMethods))
+                    globalConfig = parsed.copy(
+                        paymentMethods = mergeCachedBankLogos(parsed.paymentMethods),
+                        freeContentConfig = mergedFree,
+                        addonsConfig = mergedAddons
+                    )
                 )
             }
+            Unit
+        }.recoverCatching {
+            adminUpdateGlobalConfig(optimisticCfg).getOrThrow()
+            Unit
         }
     }
 
@@ -991,7 +1190,19 @@ class BeyondBusinessRepository(
         whatsappNumber: String,
         paymentMethods: List<LocalBankMethodConfig>
     ): Result<Unit> {
+        lastLocalPaymentSaveAtMs = System.currentTimeMillis()
         persistBankLogosCache(paymentMethods, overwriteCleared = true)
+        val optimisticCfg = _state.value.globalConfig.copy(
+            bankilyEnabled = bankilyEnabled,
+            cardPaymentsEnabled = cardPaymentsEnabled,
+            cardPaymentLink = cardPaymentLink.trim(),
+            whatsappNumber = whatsappNumber.trim(),
+            paymentMethods = paymentMethods
+        )
+        _state.value = _state.value.copy(globalConfig = optimisticCfg)
+        if (!client.isConfigured()) {
+            return Result.success(Unit)
+        }
         val methodsArr = SupabaseBusinessClient.serializePaymentMethods(paymentMethods)
         return client.invokeAdminApi("update_payment_settings", JSONObject().apply {
             put("bankily_enabled", bankilyEnabled)
@@ -1004,16 +1215,14 @@ class BeyondBusinessRepository(
             val parsedCfg = if (updatedObj != null) {
                 SupabaseBusinessClient.parseGlobalConfig(updatedObj)
             } else {
-                _state.value.globalConfig.copy(
-                    bankilyEnabled = bankilyEnabled,
-                    cardPaymentsEnabled = cardPaymentsEnabled,
-                    cardPaymentLink = cardPaymentLink.trim(),
-                    whatsappNumber = whatsappNumber.trim(),
-                    paymentMethods = paymentMethods
-                )
+                optimisticCfg
             }
-            val mergedCfg = parsedCfg.copy(paymentMethods = mergeCachedBankLogos(parsedCfg.paymentMethods))
-            _state.value = _state.value.copy(globalConfig = mergedCfg)
+            val mergedMethods = paymentMethods.map { local ->
+                val remote = parsedCfg.paymentMethods.firstOrNull { it.methodKey.equals(local.methodKey, ignoreCase = true) }
+                if (remote != null && remote.logoUrl.isNotBlank()) remote
+                else local
+            }
+            _state.value = _state.value.copy(globalConfig = parsedCfg.copy(paymentMethods = mergedMethods))
         }
     }
 
@@ -1268,6 +1477,102 @@ class BeyondBusinessRepository(
         private const val PREFS_NAME = "beyond_business_snapshot"
         private const val KEY_NOTIF_PREFS_JSON = "cached_notification_prefs_json"
         private const val KEY_FOLLOWS_JSON = "cached_follows_json"
+        private const val KEY_FREE_CONTENT_JSON = "cached_free_content_json"
+        private const val KEY_ADDONS_CONFIG_JSON = "cached_addons_config_json"
+        private const val KEY_APP_ICON_URL = "cached_app_icon_url"
+        private const val KEY_STORE_LINKS_JSON = "cached_store_links_json"
+        private const val KEY_CHANNELS_PATCH_JSON = "cached_channels_patch_json"
+        private const val KEY_INSTALLED_PATCH_VERSION = "installed_patch_version"
+        private const val KEY_ACCOUNT_CREATED_AT = "cached_account_created_at"
+
+        internal fun persistStoreLinksSnapshot(
+            prefs: android.content.SharedPreferences,
+            cfg: StoreLinksConfig
+        ) {
+            prefs.edit()
+                .putString(KEY_STORE_LINKS_JSON, SupabaseBusinessClient.serializeStoreLinksConfig(cfg).toString())
+                .apply()
+        }
+
+        internal fun readCachedStoreLinks(
+            prefs: android.content.SharedPreferences
+        ): StoreLinksConfig {
+            val raw = prefs.getString(KEY_STORE_LINKS_JSON, null)
+            if (raw.isNullOrBlank()) return StoreLinksConfig()
+            return runCatching { SupabaseBusinessClient.parseStoreLinksConfig(JSONObject(raw)) }
+                .getOrDefault(StoreLinksConfig())
+        }
+
+        internal fun persistChannelsPatchSnapshot(
+            prefs: android.content.SharedPreferences,
+            patch: AdminPatchRelease
+        ) {
+            prefs.edit()
+                .putString(KEY_CHANNELS_PATCH_JSON, SupabaseBusinessClient.serializeChannelsPatchConfig(patch).toString())
+                .apply()
+        }
+
+        internal fun readCachedChannelsPatch(
+            prefs: android.content.SharedPreferences
+        ): AdminPatchRelease {
+            val raw = prefs.getString(KEY_CHANNELS_PATCH_JSON, null)
+            if (raw.isNullOrBlank()) return AdminPatchRelease()
+            return runCatching { SupabaseBusinessClient.parseChannelsPatchConfig(JSONObject(raw)) }
+                .getOrDefault(AdminPatchRelease())
+        }
+
+        fun resolveUniqueUserReferralCode(userId: String?, serverCode: String?): String {
+            val cleanUid = userId?.trim().takeIf { !it.isNullOrBlank() && it != "null" } ?: return ""
+            val cleanServer = serverCode?.trim()?.uppercase(Locale.US).orEmpty()
+            if (cleanServer.isNotBlank() && cleanServer != "NULL" && cleanServer != "BEYOND") {
+                return cleanServer
+            }
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(cleanUid.toByteArray(Charsets.UTF_8))
+            val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+            val suffix = buildString(7) {
+                for (i in 0 until 7) {
+                    val b = digest[i].toInt() and 0xFF
+                    append(alphabet[b % alphabet.length])
+                }
+            }
+            return "BYD$suffix"
+        }
+
+        internal fun persistFreeContentSnapshot(
+            prefs: android.content.SharedPreferences,
+            cfg: FreeContentConfig
+        ) {
+            prefs.edit()
+                .putString(KEY_FREE_CONTENT_JSON, SupabaseBusinessClient.serializeFreeContentConfig(cfg).toString())
+                .putBoolean("cached_strict_paywall", cfg.strictPaywallEnabled)
+                .apply()
+        }
+
+        internal fun readCachedFreeContentConfig(
+            prefs: android.content.SharedPreferences
+        ): FreeContentConfig? {
+            val raw = prefs.getString(KEY_FREE_CONTENT_JSON, null)
+            if (raw.isNullOrBlank()) return null
+            return runCatching { SupabaseBusinessClient.parseFreeContentConfig(JSONObject(raw)) }.getOrNull()
+        }
+
+        internal fun persistAddonsSnapshot(
+            prefs: android.content.SharedPreferences,
+            addons: List<AdminAddonConfig>
+        ) {
+            prefs.edit()
+                .putString(KEY_ADDONS_CONFIG_JSON, SupabaseBusinessClient.serializeAddonsConfig(addons).toString())
+                .apply()
+        }
+
+        internal fun readCachedAddonsConfig(
+            prefs: android.content.SharedPreferences
+        ): List<AdminAddonConfig> {
+            val raw = prefs.getString(KEY_ADDONS_CONFIG_JSON, null)
+            if (raw.isNullOrBlank()) return emptyList()
+            return runCatching { SupabaseBusinessClient.parseAddonsConfig(JSONArray(raw)) }.getOrDefault(emptyList())
+        }
 
         internal fun persistNotificationSnapshot(
             prefs: android.content.SharedPreferences,

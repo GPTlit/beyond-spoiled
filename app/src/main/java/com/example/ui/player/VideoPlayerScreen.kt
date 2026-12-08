@@ -9,10 +9,12 @@ import android.media.AudioManager
 import android.net.Uri
 import android.provider.Settings
 import android.util.TypedValue
+import android.view.LayoutInflater
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.Toast
+import com.example.R
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
@@ -255,8 +257,14 @@ fun VideoPlayerScreen(
                 .take(15)
 
             if (ordered.isNotEmpty()) {
-                candidateStreams = ordered
-                if (candidateIndex >= ordered.size) candidateIndex = 0
+                val keepCurrentFirst = candidateStreams.getOrNull(candidateIndex)?.let { current ->
+                    listOf(current) + ordered.filterNot {
+                        (it.url != null && it.url == current.url) ||
+                            (!it.infoHash.isNullOrBlank() && it.infoHash == current.infoHash)
+                    }
+                } ?: ordered
+                candidateStreams = keepCurrentFirst
+                if (candidateIndex >= keepCurrentFirst.size) candidateIndex = 0
                 noPlayableSourcesFound = false
             } else if (candidateStreams.isEmpty()) {
                 noPlayableSourcesFound = true
@@ -392,8 +400,9 @@ fun VideoPlayerScreen(
     var activeMenu by remember { mutableStateOf(PlayerMenuType.NONE) }
 
     var isPlaying by remember(resolvedStreamUri) { mutableStateOf(true) }
-    var isBuffering by remember(resolvedStreamUri) { mutableStateOf(true) }
+    var isBuffering by remember(resolvedStreamUri) { mutableStateOf(resolvedStreamUri.isNotBlank()) }
     var hasReachedReady by remember(resolvedStreamUri) { mutableStateOf(false) }
+    var hasRenderedFirstFrame by remember(resolvedStreamUri) { mutableStateOf(false) }
     var forceHlsMime by remember(item.id, candidateIndex, resolvedStreamUri) { mutableStateOf(false) }
     var playerErrorMessage by remember(resolvedStreamUri) { mutableStateOf<String?>(null) }
     var transientRetryCount by remember(resolvedStreamUri) { mutableIntStateOf(0) }
@@ -699,18 +708,30 @@ fun VideoPlayerScreen(
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
+                if (playing && exoPlayer.playbackState != Player.STATE_BUFFERING) {
+                    isBuffering = false
+                }
+            }
+
+            override fun onRenderedFirstFrame() {
+                hasRenderedFirstFrame = true
+                isBuffering = false
+                playerErrorMessage = null
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
-                isBuffering = playbackState == Player.STATE_BUFFERING
+                isBuffering = playbackState == Player.STATE_BUFFERING && !exoPlayer.isPlaying
                 if (playbackState == Player.STATE_READY) {
                     hasReachedReady = true
+                    isBuffering = false
                     playerErrorMessage = null
                     transientRetryCount = 0
                     val dur = runCatching { exoPlayer.duration }.getOrDefault(C.TIME_UNSET)
                     if (dur != C.TIME_UNSET && dur > 0) {
                         durationMs = dur
                     }
+                } else if (playbackState == Player.STATE_ENDED) {
+                    isBuffering = false
                 }
             }
 
@@ -856,7 +877,18 @@ fun VideoPlayerScreen(
 
     val torrentError = if (!hasMoreCandidates) (torrentStatus as? TorrentStreamStatus.Error)?.message else null
     val displayError = playerErrorMessage ?: torrentError ?: if (noPlayableSourcesFound) "" else null
-    val isPreparingStream = (isDiscoveringStreams || resolvedStreamUri.isBlank()) && displayError == null
+    val isPreparingStream = computeIsPreparingStream(
+        resolvedStreamUri = resolvedStreamUri,
+        displayError = displayError
+    )
+    val showCenterBufferingOverlay = computeShowCenterBufferingOverlay(
+        isPreparingStream = isPreparingStream,
+        displayError = displayError,
+        isBuffering = isBuffering,
+        isPlaying = isPlaying,
+        controlsVisible = controlsVisible,
+        hasRenderedFirstFrame = hasRenderedFirstFrame
+    )
 
     val displayCachedSegments = remember(isTorrentStream, torrentCachedSegments, httpMaxPlayedFraction, httpBufferedFraction, durationMs, currentPositionMs) {
         if (isTorrentStream) {
@@ -1192,53 +1224,56 @@ fun VideoPlayerScreen(
             }
             .testTag("video_player_screen")
     ) {
-        if (resolvedStreamUri.isNotBlank()) {
-            AndroidView(
-                factory = { ctx ->
-                    PlayerView(ctx).apply {
-                        player = exoPlayer
-                        useController = false
-                        keepScreenOn = true
-                        resizeMode = aspectOption.mode
-                        layoutParams = FrameLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT
+        AndroidView(
+            factory = { ctx ->
+                val inflated = runCatching {
+                    LayoutInflater.from(ctx).inflate(R.layout.beyond_texture_player_view, null, false) as? PlayerView
+                }.getOrNull()
+                (inflated ?: PlayerView(ctx)).apply {
+                    player = exoPlayer
+                    useController = false
+                    keepScreenOn = true
+                    resizeMode = aspectOption.mode
+                    setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+                    setShutterBackgroundColor(AndroidColor.TRANSPARENT)
+                    layoutParams = FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                }
+            },
+            update = { viewRef ->
+                if (!isPlayerReleasedRef.get()) {
+                    if (viewRef.player !== exoPlayer) {
+                        viewRef.player = exoPlayer
+                    }
+                    viewRef.keepScreenOn = true
+                    viewRef.resizeMode = aspectOption.mode
+                }
+                viewRef.subtitleView?.apply {
+                    setApplyEmbeddedStyles(false)
+                    setApplyEmbeddedFontSizes(false)
+                    setStyle(
+                        CaptionStyleCompat(
+                            subtitleStyle.textColorArgb,
+                            subtitleStyle.backgroundMode.argb,
+                            AndroidColor.TRANSPARENT,
+                            if (subtitleStyle.strokeEnabled) {
+                                CaptionStyleCompat.EDGE_TYPE_OUTLINE
+                            } else {
+                                CaptionStyleCompat.EDGE_TYPE_NONE
+                            },
+                            AndroidColor.BLACK,
+                            null
                         )
-                    }
-                },
-                update = { viewRef ->
-                    if (!isPlayerReleasedRef.get()) {
-                        if (viewRef.player !== exoPlayer) {
-                            viewRef.player = exoPlayer
-                        }
-                        viewRef.keepScreenOn = true
-                        viewRef.resizeMode = aspectOption.mode
-                    }
-                    viewRef.subtitleView?.apply {
-                        setApplyEmbeddedStyles(false)
-                        setApplyEmbeddedFontSizes(false)
-                        setStyle(
-                            CaptionStyleCompat(
-                                subtitleStyle.textColorArgb,
-                                subtitleStyle.backgroundMode.argb,
-                                AndroidColor.TRANSPARENT,
-                                if (subtitleStyle.strokeEnabled) {
-                                    CaptionStyleCompat.EDGE_TYPE_OUTLINE
-                                } else {
-                                    CaptionStyleCompat.EDGE_TYPE_NONE
-                                },
-                                AndroidColor.BLACK,
-                                null
-                            )
-                        )
-                        setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, subtitleStyle.textSizeSp)
-                    }
-                },
-                modifier = Modifier.fillMaxSize()
-            )
-        }
+                    )
+                    setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, subtitleStyle.textSizeSp)
+                }
+            },
+            modifier = Modifier.fillMaxSize()
+        )
 
-        // Sleek circular low-opacity spinning "Beyond" loading screen
+        // Sleek circular low-opacity spinning "Beyond" loading screen ONLY while URI is still unresolved
         if (isPreparingStream) {
             Box(
                 modifier = Modifier
@@ -1574,7 +1609,7 @@ fun VideoPlayerScreen(
                             .testTag("player_play_pause"),
                         contentAlignment = Alignment.Center
                     ) {
-                        if (isBuffering) {
+                        if (isBuffering && !isPlaying && !showCenterBufferingOverlay) {
                             BeyondWaveLoader(
                                 width = 46.dp,
                                 height = 12.dp,
@@ -1749,8 +1784,8 @@ fun VideoPlayerScreen(
             }
         }
 
-        // Genuine Buffering Waves ONLY when ExoPlayer reports STATE_BUFFERING
-        if (isBuffering && !controlsVisible && displayError == null && resolvedStreamUri.isNotBlank()) {
+        // Genuine Buffering Waves ONLY when rebuffering and not actively playing
+        if (showCenterBufferingOverlay) {
             BeyondWaveLoader(
                 tint = Color.White,
                 subtitleColor = Color.White.copy(alpha = 0.72f),

@@ -475,10 +475,7 @@ private fun ShotLegendChip(label: String, color: Color, filled: Boolean) {
             modifier = Modifier
                 .size(8.dp)
                 .clip(CircleShape)
-                .then(
-                    if (filled) Modifier.background(color)
-                    else Modifier.border(1.5.dp, color, CircleShape)
-                )
+                .background(if (filled) color else color.copy(alpha = 0.28f))
         )
         Text(text = label, color = ScoreCenterColors.TextMuted, fontSize = 10.5.sp)
     }

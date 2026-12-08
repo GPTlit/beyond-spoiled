@@ -997,7 +997,6 @@ fun MatchHighlightsCard(
                         .width(226.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(ScoreCenterColors.CardHeaderBg)
-                        .border(1.dp, ScoreCenterColors.Divider, RoundedCornerShape(12.dp))
                         .minimumInteractiveComponentSize()
                         .clickable { onPlayHighlight(clip) }
                         .testTag("match_highlight_item_${clip.id}")
@@ -1043,7 +1042,6 @@ fun MatchHighlightsCard(
                                     .padding(8.dp)
                                     .clip(RoundedCornerShape(6.dp))
                                     .background(Color(0xE6141822))
-                                    .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(6.dp))
                                     .padding(horizontal = 7.dp, vertical = 2.dp)
                                     .testTag("highlight_minute_badge_${clip.id}")
                             ) {
@@ -1061,7 +1059,6 @@ fun MatchHighlightsCard(
                                 .padding(8.dp)
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(Color(0xE6141822))
-                                .border(1.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(6.dp))
                                 .padding(horizontal = 7.dp, vertical = 2.dp)
                                 .testTag("highlight_beyond_badge_${clip.id}")
                         ) {

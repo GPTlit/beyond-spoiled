@@ -77,7 +77,6 @@ fun AdminOverviewSection(businessViewModel: BeyondBusinessViewModel) {
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
                     .background(accent.copy(alpha = 0.13f))
-                    .border(BorderStroke(1.3.dp, accent.copy(alpha = 0.7f)), RoundedCornerShape(16.dp))
                     .padding(14.dp)
                     .testTag("admin_master_lock_card"),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -115,8 +114,10 @@ fun AdminOverviewSection(businessViewModel: BeyondBusinessViewModel) {
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.White,
                             checkedTrackColor = Color(0xFFF59E0B),
+                            checkedBorderColor = Color.Transparent,
                             uncheckedThumbColor = Color.White,
-                            uncheckedTrackColor = Color(0xFF22C55E)
+                            uncheckedTrackColor = Color(0xFF22C55E),
+                            uncheckedBorderColor = Color.Transparent
                         ),
                         onCheckedChange = { next ->
                             lockEnabled = next
@@ -242,7 +243,14 @@ fun AdminUsersAndSubscriptionsSection(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(strings.adminPremiumOnlyToggle, color = cs.onSurfaceVariant, fontSize = 12.sp)
                     Spacer(modifier = Modifier.width(6.dp))
-                    Switch(checked = filterOnlyPremium, onCheckedChange = { filterOnlyPremium = it })
+                    Switch(
+                        checked = filterOnlyPremium,
+                        colors = androidx.compose.material3.SwitchDefaults.colors(
+                            checkedBorderColor = Color.Transparent,
+                            uncheckedBorderColor = Color.Transparent
+                        ),
+                        onCheckedChange = { filterOnlyPremium = it }
+                    )
                 }
             }
         }
@@ -356,6 +364,10 @@ private fun AdminUserDetailDialog(
                                     else -> "365"
                                 }
                             },
+                            border = null,
+                            colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant
+                            ),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                         ) {
                             Text(strings.localizedPlanTitle(pk, pk), fontSize = 10.sp, fontWeight = if (planKey == pk) FontWeight.Bold else FontWeight.Normal)
@@ -381,7 +393,14 @@ private fun AdminUserDetailDialog(
                     Button(onClick = { onModifySub("GRANT", planKey, parsedDays, reason, countsAsPaid) }, modifier = Modifier.weight(1f)) {
                         Text(strings.adminGrantAction, fontSize = 12.sp)
                     }
-                    OutlinedButton(onClick = { onModifySub("REVOKE", planKey, 0, reason, false) }, modifier = Modifier.weight(1f)) {
+                    OutlinedButton(
+                        onClick = { onModifySub("REVOKE", planKey, 0, reason, false) },
+                        border = null,
+                        colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant
+                        ),
+                        modifier = Modifier.weight(1f)
+                    ) {
                         Text(strings.adminRevokeAction, fontSize = 12.sp, color = Color(0xFFF87171))
                     }
                 }
@@ -390,6 +409,10 @@ private fun AdminUserDetailDialog(
                 val isSuspended = u.accountStatus.equals("SUSPENDED", ignoreCase = true)
                 OutlinedButton(
                     onClick = { onSetSuspended(!isSuspended, reason.ifBlank { "Admin action" }) },
+                    border = null,
+                    colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(if (isSuspended) strings.adminUnbanAction else strings.adminBanAction, color = if (isSuspended) Color(0xFF4ADE80) else Color(0xFFF87171))
@@ -495,7 +518,14 @@ private fun EditPlanDialog(
                 OutlinedTextField(value = discount, onValueChange = { discount = it }, label = { Text("${strings.savePrefix} %") }, singleLine = true)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                     Text(strings.statusActive)
-                    Switch(checked = active, onCheckedChange = { active = it })
+                    Switch(
+                        checked = active,
+                        colors = androidx.compose.material3.SwitchDefaults.colors(
+                            checkedBorderColor = Color.Transparent,
+                            uncheckedBorderColor = Color.Transparent
+                        ),
+                        onCheckedChange = { active = it }
+                    )
                 }
             }
         },

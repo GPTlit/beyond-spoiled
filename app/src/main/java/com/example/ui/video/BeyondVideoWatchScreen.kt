@@ -1224,7 +1224,6 @@ fun BeyondVideoWatchScreen(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(18.dp))
                                         .background(Color(0xFF1A1E29))
-                                        .border(1.dp, ScoreCenterColors.Divider, RoundedCornerShape(18.dp))
                                         .clickable { reactionCounts[emoji] = count + 1 }
                                         .padding(horizontal = 12.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -1807,11 +1806,6 @@ private fun MatchClipWatchRow(
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .background(if (isActive) Color(0xFF232631) else ScoreCenterColors.CardBg)
-            .border(
-                width = if (isActive) 1.dp else 0.5.dp,
-                color = if (isActive) Color.White.copy(alpha = 0.5f) else ScoreCenterColors.Divider,
-                shape = RoundedCornerShape(12.dp)
-            )
             .clickable(onClick = onClick)
             .padding(10.dp)
             .testTag("beyond_player_clip_item_${clip.id}"),

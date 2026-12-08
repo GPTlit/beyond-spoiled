@@ -561,7 +561,9 @@ private fun PrefSwitchRow(
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color.White,
                 checkedTrackColor = NotifSwitchGreen,
-                checkedBorderColor = NotifSwitchGreenDark
+                checkedBorderColor = Color.Transparent,
+                uncheckedThumbColor = Color.White,
+                uncheckedBorderColor = Color.Transparent
             )
         )
     }

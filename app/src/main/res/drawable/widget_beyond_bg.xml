@@ -5,8 +5,5 @@
         android:angle="135"
         android:endColor="#FF0D1017"
         android:startColor="#FF07080C" />
-    <stroke
-        android:width="1dp"
-        android:color="#FF242731" />
     <corners android:radius="22dp" />
 </shape>

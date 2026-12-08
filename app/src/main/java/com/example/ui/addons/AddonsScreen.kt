@@ -384,7 +384,9 @@ fun AddonItemCard(
                         onCheckedChange = { onToggle() },
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.White,
-                            checkedTrackColor = Color(0xFF30D158)
+                            checkedTrackColor = Color(0xFF30D158),
+                            checkedBorderColor = Color.Transparent,
+                            uncheckedBorderColor = Color.Transparent
                         )
                     )
                 } else if (!isInstalled && onInstall != null) {

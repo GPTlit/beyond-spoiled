@@ -3,6 +3,7 @@ package com.example.beyond.notifications
 import android.content.Context
 import com.example.beyond.business.NotificationHistoryEntry
 import java.time.Instant
+import java.time.OffsetDateTime
 import java.util.concurrent.TimeUnit
 
 object BeyondRemoteNotificationDispatcher {
@@ -16,7 +17,8 @@ object BeyondRemoteNotificationDispatcher {
     fun dispatchUnseenRemoteNotifications(
         context: Context,
         entries: List<NotificationHistoryEntry>,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        minTimestampMs: Long? = null
     ): Int {
         if (entries.isEmpty()) return 0
         val appCtx = context.applicationContext
@@ -34,6 +36,10 @@ object BeyondRemoteNotificationDispatcher {
             if (id.isBlank() || seenIds.contains(id)) continue
 
             val sentAtMs = parseIsoMillis(entry.sentAt)
+            if (minTimestampMs != null && minTimestampMs > 0L && sentAtMs != null && sentAtMs < minTimestampMs) {
+                seenIds.add(id)
+                continue
+            }
             if (sentAtMs != null && (nowMs - sentAtMs) > MAX_AGE_MS) {
                 seenIds.add(id)
                 continue
@@ -107,9 +113,13 @@ object BeyondRemoteNotificationDispatcher {
         return "${title.trim()}|${body.trim()}|${deepLinkType.trim()}".hashCode().toString()
     }
 
-    private fun parseIsoMillis(iso: String?): Long? {
+    internal fun parseIsoMillis(iso: String?): Long? {
         if (iso.isNullOrBlank()) return null
-        return runCatching { Instant.parse(iso.trim()).toEpochMilli() }.getOrNull()
+        val trimmed = iso.trim()
+        return runCatching { Instant.parse(trimmed).toEpochMilli() }
+            .getOrElse {
+                runCatching { OffsetDateTime.parse(trimmed).toInstant().toEpochMilli() }.getOrNull()
+            }
     }
 
     private fun parseRecentFingerprints(raw: Set<String>, nowMs: Long): MutableMap<String, Long> {

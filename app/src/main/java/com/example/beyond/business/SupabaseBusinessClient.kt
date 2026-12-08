@@ -292,6 +292,125 @@ class SupabaseBusinessClient(
             }
         }
 
+        fun parseStoreLinksConfig(o: JSONObject?): StoreLinksConfig {
+            if (o == null) return StoreLinksConfig()
+            fun clean(k: String): String = o.optString(k).takeIf { it.isNotBlank() && it != "null" }.orEmpty()
+            return StoreLinksConfig(
+                directDownloadUrl = clean("direct_download_url"),
+                playStoreUrl = clean("play_store_url"),
+                appStoreUrl = clean("app_store_url"),
+                appGalleryUrl = clean("app_gallery_url"),
+                websiteUrl = clean("website_url")
+            )
+        }
+
+        fun serializeStoreLinksConfig(cfg: StoreLinksConfig): JSONObject {
+            return JSONObject().apply {
+                put("direct_download_url", cfg.directDownloadUrl.trim())
+                put("play_store_url", cfg.playStoreUrl.trim())
+                put("app_store_url", cfg.appStoreUrl.trim())
+                put("app_gallery_url", cfg.appGalleryUrl.trim())
+                put("website_url", cfg.websiteUrl.trim())
+            }
+        }
+
+        fun parseChannelsPatchConfig(o: JSONObject?): AdminPatchRelease {
+            if (o == null) return AdminPatchRelease()
+            val highlightsArr = o.optJSONArray("feature_highlights")
+            val highlights = buildList {
+                if (highlightsArr != null) {
+                    for (i in 0 until highlightsArr.length()) {
+                        val s = highlightsArr.optString(i).trim()
+                        if (s.isNotBlank() && s != "null") add(s)
+                    }
+                }
+            }
+            val overridesArr = o.optJSONArray("channel_overrides")
+            val overrides = buildList {
+                if (overridesArr != null) {
+                    for (i in 0 until overridesArr.length()) {
+                        val item = overridesArr.optJSONObject(i) ?: continue
+                        val chId = item.optString("channel_id").ifBlank { item.optString("channelId") }.trim()
+                        val chName = item.optString("channel_name").ifBlank { item.optString("channelName") }.trim()
+                        if (chId.isBlank() && chName.isBlank()) continue
+                        add(
+                            ChannelPatchOverride(
+                                channelId = chId,
+                                channelName = chName,
+                                streamUrl = item.optString("stream_url").ifBlank { item.optString("streamUrl") }.takeIf { it != "null" }.orEmpty().trim(),
+                                logoUrl = item.optString("logo_url").ifBlank { item.optString("logoUrl") }.takeIf { it != "null" }.orEmpty().trim(),
+                                category = item.optString("category").takeIf { it != "null" }.orEmpty().trim()
+                            )
+                        )
+                    }
+                }
+            }
+            val playlistsArr = o.optJSONArray("playlists")
+            val playlists = buildList {
+                if (playlistsArr != null) {
+                    for (i in 0 until playlistsArr.length()) {
+                        val item = playlistsArr.optJSONObject(i) ?: continue
+                        val name = item.optString("name").trim()
+                        val url = item.optString("playlist_url").ifBlank { item.optString("playlistUrl") }.takeIf { it != "null" }.orEmpty().trim()
+                        val content = item.optString("m3u_content").ifBlank { item.optString("m3uContent") }.takeIf { it != "null" }.orEmpty().trim()
+                        if (url.isBlank() && content.isBlank()) continue
+                        add(
+                            AdminPlaylistPatchEntry(
+                                id = item.optString("id").ifBlank { "pl_$i" },
+                                name = name.ifBlank { "Patch Playlist ${i + 1}" },
+                                playlistUrl = url,
+                                m3uContent = content,
+                                category = item.optString("category", "Live").ifBlank { "Live" },
+                                enabled = item.optBoolean("enabled", true)
+                            )
+                        )
+                    }
+                }
+            }
+            return AdminPatchRelease(
+                patchVersion = o.optInt("patch_version", 0),
+                title = o.optString("title").takeIf { it != "null" }.orEmpty(),
+                notes = o.optString("notes").takeIf { it != "null" }.orEmpty(),
+                featureHighlights = highlights,
+                channelOverrides = overrides,
+                playlists = playlists,
+                publishedAt = o.optString("published_at").takeIf { it != "null" }.orEmpty()
+            )
+        }
+
+        fun serializeChannelsPatchConfig(patch: AdminPatchRelease): JSONObject {
+            return JSONObject().apply {
+                put("patch_version", patch.patchVersion)
+                put("title", patch.title.trim())
+                put("notes", patch.notes.trim())
+                put("feature_highlights", JSONArray(patch.featureHighlights.map { it.trim() }.filter { it.isNotBlank() }))
+                put("channel_overrides", JSONArray().apply {
+                    patch.channelOverrides.forEach { ov ->
+                        put(JSONObject().apply {
+                            put("channel_id", ov.channelId.trim())
+                            put("channel_name", ov.channelName.trim())
+                            put("stream_url", ov.streamUrl.trim())
+                            put("logo_url", ov.logoUrl.trim())
+                            put("category", ov.category.trim())
+                        })
+                    }
+                })
+                put("playlists", JSONArray().apply {
+                    patch.playlists.forEach { pl ->
+                        put(JSONObject().apply {
+                            put("id", pl.id.trim())
+                            put("name", pl.name.trim())
+                            put("playlist_url", pl.playlistUrl.trim())
+                            put("m3u_content", pl.m3uContent)
+                            put("category", pl.category.trim())
+                            put("enabled", pl.enabled)
+                        })
+                    }
+                })
+                put("published_at", patch.publishedAt)
+            }
+        }
+
         fun parseGlobalConfig(o: JSONObject?): GlobalAppConfig {
             if (o == null) return GlobalAppConfig()
             val secObj = o.optJSONObject("sections_config")
@@ -333,7 +452,10 @@ class SupabaseBusinessClient(
                 promoBannerSubtitle = o.optString("promo_banner_subtitle"),
                 sectionsConfig = secMap,
                 freeContentConfig = parseFreeContentConfig(o.optJSONObject("free_content_config")),
-                addonsConfig = parseAddonsConfig(o.optJSONArray("addons_config"))
+                addonsConfig = parseAddonsConfig(o.optJSONArray("addons_config")),
+                appIconUrl = o.optString("app_icon_url").takeIf { it != "null" }.orEmpty(),
+                storeLinksConfig = parseStoreLinksConfig(o.optJSONObject("store_links_config")),
+                channelsPatchConfig = parseChannelsPatchConfig(o.optJSONObject("channels_patch_config"))
             )
         }
 

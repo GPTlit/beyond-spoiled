@@ -778,10 +778,14 @@ fun LiveTvPlayerScreen(
     ) {
         AndroidView(
             factory = { ctx ->
-                PlayerView(ctx).apply {
+                val inflated = runCatching {
+                    LayoutInflater.from(ctx).inflate(R.layout.beyond_texture_player_view, null, false) as? PlayerView
+                }.getOrNull()
+                (inflated ?: PlayerView(ctx)).apply {
                     useController = false
                     keepScreenOn = true
-                    setShutterBackgroundColor(AndroidColor.BLACK)
+                    setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+                    setShutterBackgroundColor(AndroidColor.TRANSPARENT)
                     layoutParams = FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT

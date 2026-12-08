@@ -43,12 +43,17 @@ import com.example.beyond.business.BeyondBusinessViewModel
 import com.example.beyond.ui.StatusPill
 import java.util.Locale
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.border
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.SwitchDefaults
+import androidx.compose.ui.platform.LocalContext
 import com.example.beyond.business.FreeContentConfig
 import com.example.data.stremio.AddonManager
 import com.example.prefs.LocalAppStrings
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.TimeZone
 
 @Composable
 fun AdminFeaturesSection(
@@ -73,13 +78,11 @@ fun AdminFeaturesSection(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            val accent = if (strictPaywall) Color(0xFFF59E0B) else Color(0xFF22C55E)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
                     .background(cs.surfaceVariant)
-                    .border(BorderStroke(1.2.dp, accent.copy(alpha = 0.65f)), RoundedCornerShape(14.dp))
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -103,8 +106,10 @@ fun AdminFeaturesSection(
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.White,
                             checkedTrackColor = Color(0xFFF59E0B),
+                            checkedBorderColor = Color.Transparent,
                             uncheckedThumbColor = Color.White,
-                            uncheckedTrackColor = Color(0xFF22C55E)
+                            uncheckedTrackColor = Color(0xFF22C55E),
+                            uncheckedBorderColor = Color.Transparent
                         ),
                         onCheckedChange = { next ->
                             strictPaywall = next
@@ -216,6 +221,8 @@ fun AdminFeaturesSection(
                         }
                         OutlinedButton(
                             onClick = onOpenFullAddons,
+                            border = null,
+                            colors = ButtonDefaults.outlinedButtonColors(containerColor = cs.surface),
                             modifier = Modifier.testTag("admin_open_full_addons_button")
                         ) {
                             Text(strings.adminManageAllAction)
@@ -241,7 +248,8 @@ fun AdminFeaturesSection(
                                 colors = SwitchDefaults.colors(
                                     checkedThumbColor = Color.White,
                                     checkedTrackColor = Color(0xFF22C55E),
-                                    checkedBorderColor = Color(0xFF16A34A)
+                                    checkedBorderColor = Color.Transparent,
+                                    uncheckedBorderColor = Color.Transparent
                                 ),
                                 onCheckedChange = {
                                     addonManager.toggleAddon(addon.id)
@@ -295,7 +303,8 @@ fun AdminFeaturesSection(
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.White,
                             checkedTrackColor = Color(0xFF22C55E),
-                            checkedBorderColor = Color(0xFF16A34A)
+                            checkedBorderColor = Color.Transparent,
+                            uncheckedBorderColor = Color.Transparent
                         ),
                         onCheckedChange = { businessViewModel.adminUpdateFeature(rule.copy(isGloballyEnabled = it)) }
                     )
@@ -326,6 +335,7 @@ fun AdminNotificationsSection(businessViewModel: BeyondBusinessViewModel) {
     val campaigns by businessViewModel.adminCampaigns.collectAsState()
     val automations by businessViewModel.adminAutomationConfigs.collectAsState()
 
+    val context = LocalContext.current
     var title by rememberSaveable { mutableStateOf("") }
     var body by rememberSaveable { mutableStateOf("") }
     var audience by rememberSaveable { mutableStateOf("ALL") }
@@ -333,6 +343,16 @@ fun AdminNotificationsSection(businessViewModel: BeyondBusinessViewModel) {
     var deepLinkType by rememberSaveable { mutableStateOf("HOME") }
     var deepLinkId by rememberSaveable { mutableStateOf("") }
     var scheduledForIso by rememberSaveable { mutableStateOf("") }
+    var scheduledPreview by rememberSaveable { mutableStateOf("") }
+
+    fun setScheduledCalendar(cal: Calendar) {
+        val isoFmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+        val localFmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+        scheduledForIso = isoFmt.format(cal.time)
+        scheduledPreview = localFmt.format(cal.time)
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().testTag("admin_notifications_section"),
@@ -349,10 +369,10 @@ fun AdminNotificationsSection(businessViewModel: BeyondBusinessViewModel) {
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(strings.adminTabAlerts, color = cs.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text(strings.adminBroadcastTitle) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = body, onValueChange = { body = it }, label = { Text(strings.adminBroadcastBody) }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text(strings.adminBroadcastTitle) }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("admin_notif_title_input"))
+                OutlinedTextField(value = body, onValueChange = { body = it }, label = { Text(strings.adminBroadcastBody) }, modifier = Modifier.fillMaxWidth().testTag("admin_notif_body_input"))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(listOf("ALL", "PREMIUM", "FREE", "SPECIFIC_USER")) { aud ->
+                    items(listOf("ALL", "PREMIUM", "FREE", "USER")) { aud ->
                         val active = audience == aud
                         Box(
                             modifier = Modifier
@@ -360,13 +380,116 @@ fun AdminNotificationsSection(businessViewModel: BeyondBusinessViewModel) {
                                 .background(if (active) cs.primary else cs.surface)
                                 .clickable { audience = aud }
                                 .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .testTag("admin_notif_audience_$aud")
                         ) {
                             Text(aud, color = if (active) cs.onPrimary else cs.onSurface, fontSize = 11.5.sp)
                         }
                     }
                 }
-                if (audience == "SPECIFIC_USER") {
+                if (audience == "USER") {
                     OutlinedTextField(value = targetUserId, onValueChange = { targetUserId = it }, label = { Text("UID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    item {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(cs.surface)
+                                .clickable {
+                                    val now = Calendar.getInstance()
+                                    DatePickerDialog(
+                                        context,
+                                        { _, year, month, dayOfMonth ->
+                                            val chosen = Calendar.getInstance().apply {
+                                                set(Calendar.YEAR, year)
+                                                set(Calendar.MONTH, month)
+                                                set(Calendar.DAY_OF_MONTH, dayOfMonth)
+                                            }
+                                            TimePickerDialog(
+                                                context,
+                                                { _, hourOfDay, minute ->
+                                                    chosen.set(Calendar.HOUR_OF_DAY, hourOfDay)
+                                                    chosen.set(Calendar.MINUTE, minute)
+                                                    chosen.set(Calendar.SECOND, 0)
+                                                    setScheduledCalendar(chosen)
+                                                },
+                                                now.get(Calendar.HOUR_OF_DAY),
+                                                now.get(Calendar.MINUTE),
+                                                true
+                                            ).show()
+                                        },
+                                        now.get(Calendar.YEAR),
+                                        now.get(Calendar.MONTH),
+                                        now.get(Calendar.DAY_OF_MONTH)
+                                    ).show()
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .testTag("admin_schedule_pick_datetime")
+                        ) {
+                            Text(strings.adminSchedulePickDateTimeAction, color = cs.primary, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    item {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(cs.surface)
+                                .clickable {
+                                    setScheduledCalendar(Calendar.getInstance().apply { add(Calendar.MINUTE, 15) })
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .testTag("admin_schedule_preset_15m")
+                        ) { Text(strings.adminScheduleIn15m, color = cs.onSurface, fontSize = 11.5.sp) }
+                    }
+                    item {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(cs.surface)
+                                .clickable {
+                                    setScheduledCalendar(Calendar.getInstance().apply { add(Calendar.HOUR_OF_DAY, 1) })
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .testTag("admin_schedule_preset_1h")
+                        ) { Text(strings.adminScheduleIn1h, color = cs.onSurface, fontSize = 11.5.sp) }
+                    }
+                    item {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(cs.surface)
+                                .clickable {
+                                    setScheduledCalendar(
+                                        Calendar.getInstance().apply {
+                                            add(Calendar.DAY_OF_YEAR, 1)
+                                            set(Calendar.HOUR_OF_DAY, 9)
+                                            set(Calendar.MINUTE, 0)
+                                            set(Calendar.SECOND, 0)
+                                        }
+                                    )
+                                }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .testTag("admin_schedule_preset_9am")
+                        ) { Text(strings.adminScheduleTomorrow9am, color = cs.onSurface, fontSize = 11.5.sp) }
+                    }
+                    if (scheduledForIso.isNotBlank()) {
+                        item {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(cs.surface)
+                                    .clickable {
+                                        scheduledForIso = ""
+                                        scheduledPreview = ""
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    .testTag("admin_schedule_clear_button")
+                            ) { Text(strings.adminScheduleClearAction, color = Color(0xFFF87171), fontSize = 11.5.sp) }
+                        }
+                    }
+                }
+                if (scheduledPreview.isNotBlank()) {
+                    Text(scheduledPreview, color = cs.primary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
@@ -382,16 +505,21 @@ fun AdminNotificationsSection(businessViewModel: BeyondBusinessViewModel) {
                             .weight(1f)
                             .testTag("admin_send_notification_button")
                     ) { Text(strings.adminSendNotificationAction) }
-                    OutlinedButton(
+                    Button(
                         enabled = title.isNotBlank() && body.isNotBlank() && scheduledForIso.isNotBlank(),
+                        colors = ButtonDefaults.buttonColors(containerColor = cs.secondaryContainer, contentColor = cs.onSecondaryContainer),
                         onClick = {
                             businessViewModel.adminCreateAndSendCampaign(
                                 title, body, audience, targetUserId.ifBlank { null }, deepLinkType, deepLinkId.ifBlank { null }, false, scheduledForIso.trim()
                             )
                             title = ""
                             body = ""
+                            scheduledForIso = ""
+                            scheduledPreview = ""
                         },
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("admin_schedule_notification_button")
                     ) { Text(strings.adminScheduleAction) }
                 }
             }
@@ -410,7 +538,14 @@ fun AdminNotificationsSection(businessViewModel: BeyondBusinessViewModel) {
                     Text(cfg.label, color = cs.onSurface, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
                     Text("${cfg.defaultLeadMinutes}m · ${cfg.maxPerDay}/d", color = cs.onSurfaceVariant, fontSize = 11.5.sp)
                 }
-                Switch(checked = cfg.isEnabled, onCheckedChange = { businessViewModel.adminUpdateNotifAutomation(cfg.copy(isEnabled = it)) })
+                Switch(
+                    checked = cfg.isEnabled,
+                    colors = SwitchDefaults.colors(
+                        checkedBorderColor = Color.Transparent,
+                        uncheckedBorderColor = Color.Transparent
+                    ),
+                    onCheckedChange = { businessViewModel.adminUpdateNotifAutomation(cfg.copy(isEnabled = it)) }
+                )
             }
         }
 

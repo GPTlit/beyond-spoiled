@@ -167,6 +167,30 @@ Deno.serve(async (req) => {
           { data: myReferrals },
           { data: myRewards },
           { data: myPayments },
+        const userCreatedAt = typeof userRow?.created_at === "string" && userRow.created_at.trim()
+          ? userRow.created_at.trim()
+          : null;
+
+        let notifHistoryQuery = supabase
+          .from("beyond_notification_history")
+          .select("*")
+          .eq("user_id", verified.userId);
+        if (userCreatedAt) {
+          notifHistoryQuery = notifHistoryQuery.gte("sent_at", userCreatedAt);
+        }
+
+        const [
+          entitlements,
+          { data: plans },
+          { data: regionalPricing },
+          { data: globalConfig },
+          { data: versionPolicy },
+          { data: featurePerms },
+          { data: announcements },
+          { data: referralConfig },
+          { data: myReferrals },
+          { data: myRewards },
+          { data: myPayments },
           { data: notifPrefs },
           { data: follows },
           { data: notifHistory },
@@ -185,7 +209,7 @@ Deno.serve(async (req) => {
           supabase.from("beyond_bankily_payments").select("*").eq("user_id", verified.userId).order("created_at", { ascending: false }).limit(15),
           supabase.from("beyond_notification_preferences").select("*").eq("user_id", verified.userId).maybeSingle(),
           supabase.from("beyond_user_follows").select("*").eq("user_id", verified.userId).order("created_at", { ascending: false }),
-          supabase.from("beyond_notification_history").select("*").eq("user_id", verified.userId).order("sent_at", { ascending: false }).limit(25),
+          notifHistoryQuery.order("sent_at", { ascending: false }).limit(25),
           supabase.from("beyond_card_payment_providers").select("provider_key,display_name,is_enabled,mode,supported_currencies").eq("is_enabled", true),
         ]);
 
@@ -251,25 +275,31 @@ Deno.serve(async (req) => {
       }
 
       case "get_pending_notifications": {
+        const userCreatedAt = typeof userRow?.created_at === "string" && userRow.created_at.trim()
+          ? userRow.created_at.trim()
+          : null;
+        let pendingNotifQuery = supabase
+          .from("beyond_notification_history")
+          .select("*")
+          .eq("user_id", verified.userId);
+        let pendingAnnQuery = supabase
+          .from("beyond_announcements")
+          .select("*")
+          .eq("is_active", true);
+        if (userCreatedAt) {
+          pendingNotifQuery = pendingNotifQuery.gte("sent_at", userCreatedAt);
+          pendingAnnQuery = pendingAnnQuery.gte("created_at", userCreatedAt);
+        }
         const [
           { data: notifHistory, error: histErr },
           { data: announcements },
         ] = await Promise.all([
-          supabase
-            .from("beyond_notification_history")
-            .select("*")
-            .eq("user_id", verified.userId)
-            .order("sent_at", { ascending: false })
-            .limit(40),
-          supabase
-            .from("beyond_announcements")
-            .select("*")
-            .eq("is_active", true)
-            .order("created_at", { ascending: false })
-            .limit(8),
+          pendingNotifQuery.order("sent_at", { ascending: false }).limit(40),
+          pendingAnnQuery.order("created_at", { ascending: false }).limit(8),
         ]);
         if (histErr) throw histErr;
         return jsonResponse({
+          userCreatedAt,
           notificationHistory: notifHistory ?? [],
           announcements: announcements ?? [],
         });
@@ -669,6 +699,13 @@ Deno.serve(async (req) => {
         return jsonResponse({ error: `Unknown action: ${action}` }, 400);
     }
   } catch (err) {
-    return jsonResponse({ error: String(err) }, 500);
+    const msg = typeof err === "string"
+      ? err
+      : err instanceof Error
+      ? err.message
+      : (err && typeof err === "object" && typeof (err as Record<string, unknown>).message === "string")
+      ? String((err as Record<string, unknown>).message)
+      : JSON.stringify(err);
+    return jsonResponse({ error: msg || "Unexpected client API error" }, 500);
   }
 });

@@ -317,11 +317,6 @@ fun SmartRemoteScreen(
                         .height(34.dp)
                         .clip(RoundedCornerShape(999.dp))
                         .background(if (isAudioToPhoneActive) Color.White else Color(0xFF161616))
-                        .border(
-                            width = 1.dp,
-                            color = if (isAudioToPhoneActive) Color.White else Color(0xFF323232),
-                            shape = RoundedCornerShape(999.dp)
-                        )
                         .clickable {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             BeyondRemoteCoordinator.toggleAudioToPhoneFromPhone(
@@ -409,7 +404,6 @@ fun SmartRemoteScreen(
                     .padding(horizontal = 14.dp, vertical = 2.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(Color(0xFF161616))
-                    .border(1.dp, Color(0xFF2F2F2F), RoundedCornerShape(10.dp))
                     .padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -445,7 +439,6 @@ fun SmartRemoteScreen(
                     .padding(horizontal = 14.dp, vertical = 2.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(Color(0xFF141414))
-                    .border(1.dp, Color(0xFF333333), RoundedCornerShape(10.dp))
                     .padding(horizontal = 12.dp, vertical = 6.dp)
                     .testTag("remote_audio_bridge_banner"),
                 verticalAlignment = Alignment.CenterVertically,
@@ -505,7 +498,6 @@ fun SmartRemoteScreen(
                 .height(48.dp)
                 .clip(RoundedCornerShape(14.dp))
                 .background(Color(0xFF141414))
-                .border(1.dp, Color(0xFF2B2B2B), RoundedCornerShape(14.dp))
                 .padding(start = 14.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -628,11 +620,6 @@ fun SmartRemoteScreen(
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
                         .background(if (option.isSelected) Color.White else Color(0xFF141414))
-                        .border(
-                            width = 1.dp,
-                            color = if (option.isSelected) Color.White else Color(0xFF2B2B2B),
-                            shape = RoundedCornerShape(999.dp)
-                        )
                         .clickable {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             sendCmd(
@@ -1045,7 +1032,6 @@ private fun VolumeEdgeRail(
         modifier = modifier
             .clip(RoundedCornerShape(16.dp))
             .background(Color(0xFF101010))
-            .border(1.dp, Color(0xFF242424), RoundedCornerShape(16.dp))
             .padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
