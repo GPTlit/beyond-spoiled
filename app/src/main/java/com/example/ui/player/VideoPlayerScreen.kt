@@ -62,6 +62,7 @@ import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -399,7 +400,7 @@ fun VideoPlayerScreen(
     var showUnlockButton by remember { mutableStateOf(false) }
     var activeMenu by remember { mutableStateOf(PlayerMenuType.NONE) }
 
-    var isPlaying by remember(resolvedStreamUri) { mutableStateOf(true) }
+    var isPlaying by remember(resolvedStreamUri) { mutableStateOf(false) }
     var isBuffering by remember(resolvedStreamUri) { mutableStateOf(resolvedStreamUri.isNotBlank()) }
     var hasReachedReady by remember(resolvedStreamUri) { mutableStateOf(false) }
     var hasRenderedFirstFrame by remember(resolvedStreamUri) { mutableStateOf(false) }
@@ -666,6 +667,21 @@ fun VideoPlayerScreen(
         }
     }
 
+    // Audio-only / unsupported video codec guard: failover to next source if audio plays with zero video size
+    LaunchedEffect(exoPlayer, resolvedStreamUri, hasReachedReady, hasRenderedFirstFrame, candidateIndex, hasMoreCandidates) {
+        if (resolvedStreamUri.isNotBlank() && hasReachedReady && !hasRenderedFirstFrame && hasMoreCandidates) {
+            delay(3_200L)
+            if (!isPlayerReleased && hasReachedReady && !hasRenderedFirstFrame && hasMoreCandidates) {
+                val videoW = runCatching { exoPlayer.videoSize.width }.getOrDefault(0)
+                val playingAudio = runCatching { exoPlayer.isPlaying }.getOrDefault(false)
+                if (videoW <= 0 && playingAudio) {
+                    torrentEngine.stop()
+                    candidateIndex++
+                }
+            }
+        }
+    }
+
     // Lifecycle awareness: release single ExoPlayer ONLY on exit while saving watch progress cleanly
     DisposableEffect(lifecycleOwner, exoPlayer) {
         fun releasePlayerSafely() {
@@ -708,7 +724,7 @@ fun VideoPlayerScreen(
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
-                if (playing && exoPlayer.playbackState != Player.STATE_BUFFERING) {
+                if (playing) {
                     isBuffering = false
                 }
             }
@@ -719,6 +735,15 @@ fun VideoPlayerScreen(
                 playerErrorMessage = null
             }
 
+            override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    hasRenderedFirstFrame = true
+                    if (exoPlayer.playbackState == Player.STATE_READY || exoPlayer.isPlaying) {
+                        isBuffering = false
+                    }
+                }
+            }
+
             override fun onPlaybackStateChanged(playbackState: Int) {
                 isBuffering = playbackState == Player.STATE_BUFFERING && !exoPlayer.isPlaying
                 if (playbackState == Player.STATE_READY) {
@@ -726,6 +751,10 @@ fun VideoPlayerScreen(
                     isBuffering = false
                     playerErrorMessage = null
                     transientRetryCount = 0
+                    val vs = runCatching { exoPlayer.videoSize }.getOrNull()
+                    if (vs != null && vs.width > 0 && vs.height > 0) {
+                        hasRenderedFirstFrame = true
+                    }
                     val dur = runCatching { exoPlayer.duration }.getOrDefault(C.TIME_UNSET)
                     if (dur != C.TIME_UNSET && dur > 0) {
                         durationMs = dur
@@ -1235,7 +1264,7 @@ fun VideoPlayerScreen(
                     keepScreenOn = true
                     resizeMode = aspectOption.mode
                     setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
-                    setShutterBackgroundColor(AndroidColor.TRANSPARENT)
+                    setShutterBackgroundColor(AndroidColor.BLACK)
                     layoutParams = FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT
@@ -1610,12 +1639,10 @@ fun VideoPlayerScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         if (isBuffering && !isPlaying && !showCenterBufferingOverlay) {
-                            BeyondWaveLoader(
-                                width = 46.dp,
-                                height = 12.dp,
-                                fontSizeSp = 9.5f,
-                                tint = Color.White,
-                                subtitleColor = Color.White.copy(alpha = 0.72f)
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(28.dp),
+                                color = Color.White,
+                                strokeWidth = 2.5.dp
                             )
                         } else {
                             Icon(
@@ -2010,4 +2037,22 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
+}
+
+internal fun computeIsPreparingStream(
+    resolvedStreamUri: String?,
+    displayError: String?
+): Boolean = resolvedStreamUri.isNullOrBlank() && displayError == null
+
+internal fun computeShowCenterBufferingOverlay(
+    isPreparingStream: Boolean,
+    displayError: String?,
+    isBuffering: Boolean,
+    isPlaying: Boolean,
+    controlsVisible: Boolean,
+    hasRenderedFirstFrame: Boolean
+): Boolean {
+    if (isPreparingStream || displayError != null) return false
+    if (controlsVisible || isPlaying) return false
+    return isBuffering
 }

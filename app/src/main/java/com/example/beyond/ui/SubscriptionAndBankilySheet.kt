@@ -737,7 +737,7 @@ fun SubscriptionAndBankilySheet(
                                                 BankLogoBadge(
                                                     logoUrl = method.logoUrl,
                                                     displayName = method.displayName,
-                                                    sizeDp = 24
+                                                    sizeDp = 36
                                                 )
                                                 Text(
                                                     text = method.displayName,
@@ -1702,14 +1702,14 @@ internal fun copyToClipboard(context: Context, label: String, text: String, copi
 internal fun BankLogoBadge(
     logoUrl: String,
     displayName: String,
-    sizeDp: Int = 26
+    sizeDp: Int = 34
 ) {
     val cs = MaterialTheme.colorScheme
     val trimmed = logoUrl.trim()
     val decodedBitmap: ImageBitmap? = remember(trimmed) {
         if (trimmed.startsWith("data:image", ignoreCase = true) && trimmed.contains(",")) {
             runCatching {
-                val b64 = trimmed.substringAfter(",")
+                val b64 = trimmed.substringAfter(",").trim()
                 val bytes = Base64.decode(b64, Base64.DEFAULT)
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
             }.getOrNull()
@@ -1729,8 +1729,9 @@ internal fun BankLogoBadge(
     Box(
         modifier = Modifier
             .size(sizeDp.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(Color.White),
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color.White)
+            .padding(3.dp),
         contentAlignment = Alignment.Center
     ) {
         when {
@@ -1738,7 +1739,7 @@ internal fun BankLogoBadge(
                 Image(
                     bitmap = decodedBitmap,
                     contentDescription = displayName,
-                    contentScale = ContentScale.Crop,
+                    contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -1746,7 +1747,7 @@ internal fun BankLogoBadge(
                 AsyncImage(
                     model = trimmed,
                     contentDescription = displayName,
-                    contentScale = ContentScale.Crop,
+                    contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -1754,7 +1755,7 @@ internal fun BankLogoBadge(
                 Image(
                     painter = painterResource(bundledDrawableRes),
                     contentDescription = displayName,
-                    contentScale = ContentScale.Crop,
+                    contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -1763,7 +1764,7 @@ internal fun BankLogoBadge(
                     imageVector = Icons.Rounded.AccountBalance,
                     contentDescription = displayName,
                     tint = cs.primary,
-                    modifier = Modifier.size((sizeDp * 0.6f).dp)
+                    modifier = Modifier.size((sizeDp * 0.62f).dp)
                 )
             }
         }

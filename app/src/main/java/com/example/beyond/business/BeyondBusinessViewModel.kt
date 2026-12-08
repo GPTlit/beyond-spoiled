@@ -37,6 +37,13 @@ class BeyondBusinessViewModel(application: Application) : AndroidViewModel(appli
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
+    fun postStatusMessage(message: String) {
+        val clean = message.trim()
+        if (clean.isNotBlank() && clean != "[object Object]") {
+            _statusMessage.value = clean
+        }
+    }
+
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 

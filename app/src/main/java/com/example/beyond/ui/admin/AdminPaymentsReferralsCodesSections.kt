@@ -297,24 +297,35 @@ fun AdminPaymentsAndBankilySection(businessViewModel: BeyondBusinessViewModel) {
         item {
             val coroutineScope = rememberCoroutineScope()
             var logoUploadIdx by remember { mutableStateOf<Int?>(null) }
+            val latestMethods by androidx.compose.runtime.rememberUpdatedState(localMethods)
+            val latestGlobalCfg by androidx.compose.runtime.rememberUpdatedState(globalCfg)
+            val latestCardEnabled by androidx.compose.runtime.rememberUpdatedState(cardEnabled)
+            val latestCardLink by androidx.compose.runtime.rememberUpdatedState(cardPaymentLink)
             val logoPickerLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.PickVisualMedia()
             ) { uri ->
                 val targetIdx = logoUploadIdx
                 logoUploadIdx = null
-                if (uri != null && targetIdx != null && targetIdx in localMethods.indices) {
+                val currentMethods = latestMethods
+                if (uri != null && targetIdx != null && targetIdx in currentMethods.indices) {
                     coroutineScope.launch {
                         businessViewModel.repository.encodeBankLogoUriToBase64(uri).onSuccess { encoded ->
-                            val updatedMethods = localMethods.toMutableList().apply {
-                                this[targetIdx] = this[targetIdx].copy(logoUrl = encoded)
+                            val updatedMethods = latestMethods.toMutableList().apply {
+                                if (targetIdx in indices) {
+                                    this[targetIdx] = this[targetIdx].copy(logoUrl = encoded)
+                                }
                             }
                             localMethods = updatedMethods
                             businessViewModel.adminSavePaymentSettings(
-                                bankilyEnabled = globalCfg.bankilyEnabled,
-                                cardPaymentsEnabled = cardEnabled,
-                                cardPaymentLink = cardPaymentLink,
-                                whatsappNumber = globalCfg.whatsappNumber,
+                                bankilyEnabled = latestGlobalCfg.bankilyEnabled,
+                                cardPaymentsEnabled = latestCardEnabled,
+                                cardPaymentLink = latestCardLink,
+                                whatsappNumber = latestGlobalCfg.whatsappNumber,
                                 paymentMethods = updatedMethods
+                            )
+                        }.onFailure { err ->
+                            businessViewModel.postStatusMessage(
+                                err.message ?: "Unable to read selected bank logo."
                             )
                         }
                     }
@@ -364,7 +375,7 @@ fun AdminPaymentsAndBankilySection(businessViewModel: BeyondBusinessViewModel) {
                                 BankLogoBadge(
                                     logoUrl = m.logoUrl,
                                     displayName = m.displayName,
-                                    sizeDp = 32
+                                    sizeDp = 42
                                 )
                                 Text(m.displayName, color = cs.onSurface, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
                             }

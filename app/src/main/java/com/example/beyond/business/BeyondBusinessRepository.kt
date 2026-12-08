@@ -253,7 +253,8 @@ class BeyondBusinessRepository(
                             .dispatchUnseenRemoteNotifications(
                                 context = context,
                                 entries = next.notificationHistory,
-                                minTimestampMs = minTs
+                                minTimestampMs = minTs,
+                                userId = next.userId
                             )
                     }
                 }
@@ -441,6 +442,9 @@ class BeyondBusinessRepository(
         if (accountCreatedAt != null) {
             prefs.edit().putString(KEY_ACCOUNT_CREATED_AT, accountCreatedAt).apply()
         }
+        val accountCreatedAtMs = com.example.beyond.notifications.BeyondRemoteNotificationDispatcher
+            .parseIsoMillis(accountCreatedAt)
+        val filteredAnnouncements = filterAnnouncementsForAccount(announcements, accountCreatedAtMs)
 
         return BeyondBootstrapState(
             isLoading = false,
@@ -463,7 +467,7 @@ class BeyondBusinessRepository(
             regionalPricing = regPricing,
             globalConfig = globalCfg,
             versionPolicy = versionPolicy,
-            announcements = announcements,
+            announcements = filteredAnnouncements,
             referralConfigs = refRules,
             referrals = referrals,
             referralRewards = rewards,
@@ -510,7 +514,8 @@ class BeyondBusinessRepository(
                     .dispatchUnseenRemoteNotifications(
                         context = context,
                         entries = history,
-                        minTimestampMs = minTs
+                        minTimestampMs = minTs,
+                        userId = _state.value.userId
                     )
             },
             onFailure = { 0 }
@@ -560,16 +565,22 @@ class BeyondBusinessRepository(
                 val scale = minOf(maxDim.toFloat() / original.width, maxDim.toFloat() / original.height, 1f)
                 val targetW = (original.width * scale).toInt().coerceAtLeast(1)
                 val targetH = (original.height * scale).toInt().coerceAtLeast(1)
-                val resized = if (scale < 1f) Bitmap.createScaledBitmap(original, targetW, targetH, true) else original
+                val scaled = if (scale < 1f) Bitmap.createScaledBitmap(original, targetW, targetH, true) else original
+                val flattened = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888).also { canvasBmp ->
+                    val canvas = android.graphics.Canvas(canvasBmp)
+                    canvas.drawColor(android.graphics.Color.WHITE)
+                    canvas.drawBitmap(scaled, 0f, 0f, null)
+                }
                 var currentQuality = quality
                 var bytes: ByteArray
                 do {
                     val out = ByteArrayOutputStream()
-                    resized.compress(Bitmap.CompressFormat.JPEG, currentQuality, out)
+                    flattened.compress(Bitmap.CompressFormat.JPEG, currentQuality, out)
                     bytes = out.toByteArray()
                     currentQuality -= 10
                 } while (bytes.size > maxBytes && currentQuality >= 40)
-                if (resized !== original) resized.recycle()
+                if (flattened !== scaled && flattened !== original) flattened.recycle()
+                if (scaled !== original) scaled.recycle()
                 original.recycle()
                 if (bytes.size > maxBytes && maxBytes > 500_000) {
                     throw IllegalStateException("Receipt image is too large even after compression.")
@@ -1673,6 +1684,17 @@ class BeyondBusinessRepository(
                 skipped > 0 ->
                     "No eligible user accounts found ($skipped skipped)."
                 else -> "Broadcast saved & queued."
+            }
+        }
+
+        internal fun filterAnnouncementsForAccount(
+            announcements: List<AppAnnouncement>,
+            accountCreatedAtMs: Long?
+        ): List<AppAnnouncement> {
+            if (accountCreatedAtMs == null || accountCreatedAtMs <= 0L) return announcements
+            return announcements.filter { ann ->
+                val annMs = com.example.beyond.notifications.BeyondRemoteNotificationDispatcher.parseIsoMillis(ann.createdAt)
+                annMs == null || annMs >= accountCreatedAtMs
             }
         }
     }

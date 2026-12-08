@@ -15,6 +15,28 @@ import {
   processQualifyingPurchaseReferral,
 } from "../_shared/beyondBusiness.ts";
 
+function extractErrorMessage(err: unknown): string {
+  if (typeof err === "string") {
+    const clean = err.trim();
+    return clean && clean !== "[object Object]" ? clean : "Request failed";
+  }
+  if (err instanceof Error) return err.message || "Request failed";
+  if (err && typeof err === "object") {
+    const rec = err as Record<string, unknown>;
+    const msg = rec.message ?? rec.error ?? rec.details ?? rec.hint;
+    if (typeof msg === "string" && msg.trim() && msg.trim() !== "[object Object]") {
+      return msg.trim();
+    }
+    try {
+      const json = JSON.stringify(err);
+      if (json && json !== "{}") return json;
+    } catch {
+      // ignore
+    }
+  }
+  return "Unexpected client API error";
+}
+
 function decodeValidatedImageBase64(dataUrlOrB64: string): { bytes: Uint8Array; ext: string; mime: string } | null {
   let clean = dataUrlOrB64.trim();
   let declaredMime = "";
@@ -155,18 +177,6 @@ Deno.serve(async (req) => {
 
     switch (action) {
       case "get_bootstrap": {
-        const [
-          entitlements,
-          { data: plans },
-          { data: regionalPricing },
-          { data: globalConfig },
-          { data: versionPolicy },
-          { data: featurePerms },
-          { data: announcements },
-          { data: referralConfig },
-          { data: myReferrals },
-          { data: myRewards },
-          { data: myPayments },
         const userCreatedAt = typeof userRow?.created_at === "string" && userRow.created_at.trim()
           ? userRow.created_at.trim()
           : null;
@@ -175,8 +185,13 @@ Deno.serve(async (req) => {
           .from("beyond_notification_history")
           .select("*")
           .eq("user_id", verified.userId);
+        let announcementsQuery = supabase
+          .from("beyond_announcements")
+          .select("*")
+          .eq("is_active", true);
         if (userCreatedAt) {
           notifHistoryQuery = notifHistoryQuery.gte("sent_at", userCreatedAt);
+          announcementsQuery = announcementsQuery.gte("created_at", userCreatedAt);
         }
 
         const [
@@ -202,7 +217,7 @@ Deno.serve(async (req) => {
           supabase.from("beyond_global_config").select("*").eq("id", "default").maybeSingle(),
           supabase.from("beyond_app_version_policies").select("*").eq("platform", "android").maybeSingle(),
           supabase.from("beyond_feature_permissions").select("*"),
-          supabase.from("beyond_announcements").select("*").eq("is_active", true).order("created_at", { ascending: false }).limit(8),
+          announcementsQuery.order("created_at", { ascending: false }).limit(8),
           supabase.from("beyond_referral_config").select("*").eq("is_active", true),
           supabase.from("beyond_referrals").select("*").eq("inviter_user_id", verified.userId).order("created_at", { ascending: false }),
           supabase.from("beyond_referral_rewards").select("*").eq("user_id", verified.userId).order("created_at", { ascending: false }),
@@ -215,10 +230,15 @@ Deno.serve(async (req) => {
 
         const tierFilter = entitlements.isPremium ? "PREMIUM" : "FREE";
         const nowMs = Date.now();
+        const userCreatedMs = userCreatedAt ? Date.parse(userCreatedAt) : NaN;
         const activeAnnouncements = (announcements ?? []).filter((a: any) => {
           if (a.target_tier !== "ALL" && a.target_tier !== tierFilter) return false;
           if (a.starts_at && Date.parse(a.starts_at) > nowMs) return false;
           if (a.ends_at && Date.parse(a.ends_at) <= nowMs) return false;
+          if (Number.isFinite(userCreatedMs) && a.created_at) {
+            const annMs = Date.parse(a.created_at);
+            if (Number.isFinite(annMs) && annMs < userCreatedMs) return false;
+          }
           return true;
         });
 
@@ -699,13 +719,6 @@ Deno.serve(async (req) => {
         return jsonResponse({ error: `Unknown action: ${action}` }, 400);
     }
   } catch (err) {
-    const msg = typeof err === "string"
-      ? err
-      : err instanceof Error
-      ? err.message
-      : (err && typeof err === "object" && typeof (err as Record<string, unknown>).message === "string")
-      ? String((err as Record<string, unknown>).message)
-      : JSON.stringify(err);
-    return jsonResponse({ error: msg || "Unexpected client API error" }, 500);
+    return jsonResponse({ error: extractErrorMessage(err) }, 500);
   }
 });

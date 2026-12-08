@@ -123,7 +123,10 @@ fun AdminGlobalConfigSection(businessViewModel: BeyondBusinessViewModel) {
                         businessViewModel.adminSaveGlobalConfig(
                             cfg.copy(
                                 freeContentConfig = state.globalConfig.freeContentConfig,
-                                addonsConfig = state.globalConfig.addonsConfig
+                                addonsConfig = state.globalConfig.addonsConfig,
+                                appIconUrl = state.globalConfig.appIconUrl,
+                                storeLinksConfig = state.globalConfig.storeLinksConfig,
+                                channelsPatchConfig = state.globalConfig.channelsPatchConfig
                             )
                         )
                     },

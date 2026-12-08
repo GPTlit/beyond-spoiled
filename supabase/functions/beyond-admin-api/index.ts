@@ -18,7 +18,10 @@ import {
 } from "../_shared/beyondBusiness.ts";
 
 function extractErrorMessage(err: unknown): string {
-  if (typeof err === "string") return err;
+  if (typeof err === "string") {
+    const clean = err.trim();
+    return clean && clean !== "[object Object]" ? clean : "Request failed";
+  }
   if (err instanceof Error && err.message) return err.message;
   if (err && typeof err === "object") {
     const anyErr = err as Record<string, unknown>;

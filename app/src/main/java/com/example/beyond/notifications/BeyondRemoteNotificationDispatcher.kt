@@ -18,12 +18,14 @@ object BeyondRemoteNotificationDispatcher {
         context: Context,
         entries: List<NotificationHistoryEntry>,
         nowMs: Long = System.currentTimeMillis(),
-        minTimestampMs: Long? = null
+        minTimestampMs: Long? = null,
+        userId: String? = null
     ): Int {
         if (entries.isEmpty()) return 0
         val appCtx = context.applicationContext
         val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val seenIds = (prefs.getStringSet(KEY_SEEN_IDS, emptySet()) ?: emptySet()).toMutableSet()
+        val seenKey = seenKeyForUser(userId)
+        val seenIds = (prefs.getStringSet(seenKey, emptySet()) ?: emptySet()).toMutableSet()
         val recentFingerprints = parseRecentFingerprints(
             prefs.getStringSet(KEY_RECENT_FINGERPRINTS, emptySet()) ?: emptySet(),
             nowMs
@@ -36,7 +38,7 @@ object BeyondRemoteNotificationDispatcher {
             if (id.isBlank() || seenIds.contains(id)) continue
 
             val sentAtMs = parseIsoMillis(entry.sentAt)
-            if (minTimestampMs != null && minTimestampMs > 0L && sentAtMs != null && sentAtMs < minTimestampMs) {
+            if (minTimestampMs != null && minTimestampMs > 0L && (sentAtMs == null || sentAtMs < minTimestampMs)) {
                 seenIds.add(id)
                 continue
             }
@@ -70,7 +72,7 @@ object BeyondRemoteNotificationDispatcher {
             seenIds.add(id)
         }
 
-        persistState(prefs, seenIds, recentFingerprints)
+        persistState(prefs, seenKey, seenIds, recentFingerprints)
         return dispatched
     }
 
@@ -90,13 +92,13 @@ object BeyondRemoteNotificationDispatcher {
         val dlId = deepLinkId.orEmpty()
 
         val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val seenIds = (prefs.getStringSet(KEY_SEEN_IDS, emptySet()) ?: emptySet()).toMutableSet()
         val recentFingerprints = parseRecentFingerprints(
             prefs.getStringSet(KEY_RECENT_FINGERPRINTS, emptySet()) ?: emptySet(),
             nowMs
         )
         recentFingerprints[buildFingerprint(cleanTitle, cleanBody, dlType)] = nowMs
-        persistState(prefs, seenIds, recentFingerprints)
+        val fpSet = recentFingerprints.entries.map { "${it.key}:${it.value}" }.toSet()
+        prefs.edit().putStringSet(KEY_RECENT_FINGERPRINTS, fpSet).apply()
 
         BeyondFirebaseMessagingService.showNotification(
             context = appCtx,
@@ -109,16 +111,27 @@ object BeyondRemoteNotificationDispatcher {
         )
     }
 
+    private fun seenKeyForUser(userId: String?): String {
+        val cleanUid = userId?.trim()?.takeIf { it.isNotBlank() && it != "null" }
+        return if (cleanUid != null) "${KEY_SEEN_IDS}_$cleanUid" else KEY_SEEN_IDS
+    }
+
     private fun buildFingerprint(title: String, body: String, deepLinkType: String): String {
         return "${title.trim()}|${body.trim()}|${deepLinkType.trim()}".hashCode().toString()
     }
 
     internal fun parseIsoMillis(iso: String?): Long? {
         if (iso.isNullOrBlank()) return null
-        val trimmed = iso.trim()
-        return runCatching { Instant.parse(trimmed).toEpochMilli() }
+        var normalized = iso.trim()
+        if (normalized.length > 10 && normalized[10] == ' ') {
+            normalized = normalized.substring(0, 10) + "T" + normalized.substring(11)
+        }
+        if (Regex(".*[+-]\\d{2}$").matches(normalized)) {
+            normalized += ":00"
+        }
+        return runCatching { Instant.parse(normalized).toEpochMilli() }
             .getOrElse {
-                runCatching { OffsetDateTime.parse(trimmed).toInstant().toEpochMilli() }.getOrNull()
+                runCatching { OffsetDateTime.parse(normalized).toInstant().toEpochMilli() }.getOrNull()
             }
     }
 
@@ -138,6 +151,7 @@ object BeyondRemoteNotificationDispatcher {
 
     private fun persistState(
         prefs: android.content.SharedPreferences,
+        seenKey: String,
         seenIds: Set<String>,
         recentFingerprints: Map<String, Long>
     ) {
@@ -148,7 +162,7 @@ object BeyondRemoteNotificationDispatcher {
         }
         val fpSet = recentFingerprints.entries.map { "${it.key}:${it.value}" }.toSet()
         prefs.edit()
-            .putStringSet(KEY_SEEN_IDS, trimmedSeen)
+            .putStringSet(seenKey, trimmedSeen)
             .putStringSet(KEY_RECENT_FINGERPRINTS, fpSet)
             .apply()
     }

@@ -85,7 +85,7 @@ class SupabaseBusinessClient(
                 val raw = resp.body?.string().orEmpty()
                 val obj = runCatching { JSONObject(raw) }.getOrElse { JSONObject() }
                 if (!resp.isSuccessful) {
-                    val errMsg = obj.optString("error").ifBlank { "Request failed (${resp.code})" }
+                    val errMsg = extractJsonErrorMessage(obj, resp.code)
                     throw IllegalStateException(errMsg)
                 }
                 obj
@@ -94,9 +94,48 @@ class SupabaseBusinessClient(
     }
 
     companion object {
+        internal fun extractJsonErrorMessage(obj: JSONObject, statusCode: Int): String {
+            fun unwrap(value: Any?): String? {
+                return when (value) {
+                    null, JSONObject.NULL -> null
+                    is JSONObject -> {
+                        val candidates = listOf(
+                            value.opt("message"),
+                            value.opt("error"),
+                            value.opt("error_description"),
+                            value.opt("details"),
+                            value.opt("hint")
+                        )
+                        candidates.firstNotNullOfOrNull { unwrap(it) }
+                    }
+                    is String -> {
+                        val clean = value.trim()
+                        if (clean.isNotBlank() && clean != "null" && clean != "[object Object]") clean else null
+                    }
+                    else -> {
+                        val clean = value.toString().trim()
+                        if (clean.isNotBlank() && clean != "null" && clean != "[object Object]") clean else null
+                    }
+                }
+            }
+            return unwrap(obj.opt("error"))
+                ?: unwrap(obj.opt("message"))
+                ?: unwrap(obj.opt("details"))
+                ?: "Request failed ($statusCode)"
+        }
+
         fun parseIsoEpochMs(raw: String?): Long {
             val clean = raw?.trim().orEmpty()
             if (clean.isBlank()) return 0L
+            var normalized = clean
+            if (normalized.length > 10 && normalized[10] == ' ') {
+                normalized = normalized.substring(0, 10) + "T" + normalized.substring(11)
+            }
+            if (Regex(".*[+-]\\d{2}$").matches(normalized)) {
+                normalized += ":00"
+            }
+            runCatching { return java.time.Instant.parse(normalized).toEpochMilli() }
+            runCatching { return java.time.OffsetDateTime.parse(normalized).toInstant().toEpochMilli() }
             val patterns = listOf(
                 "yyyy-MM-dd'T'HH:mm:ss.SSSSSSXXX",
                 "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
@@ -109,7 +148,7 @@ class SupabaseBusinessClient(
                     val fmt = SimpleDateFormat(p, Locale.US).apply {
                         timeZone = TimeZone.getTimeZone("UTC")
                     }
-                    val d = fmt.parse(clean)
+                    val d = fmt.parse(normalized)
                     if (d != null) return d.time
                 }
             }
