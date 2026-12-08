@@ -69,7 +69,9 @@ private val AllAdminSections = listOf(
     AdminSectionMeta(9, "global_config") { it.adminTabConfig },
     AdminSectionMeta(10, "app_versions") { it.adminTabVersions },
     AdminSectionMeta(11, "roles") { it.adminTabRoles },
-    AdminSectionMeta(12, "audit_logs") { it.adminTabLogs }
+    AdminSectionMeta(12, "audit_logs") { it.adminTabLogs },
+    AdminSectionMeta(13, "ai_assistant") { "AI Assistant" },
+    AdminSectionMeta(14, "channels_cms") { "Channels CMS" }
 )
 
 @Composable
@@ -79,6 +81,7 @@ fun AdminDashboardScreen(
     isBackendConfigured: Boolean = businessViewModel.repository.isBackendConfigured,
     signedInOwnerEmail: String? = null,
     addonManager: com.example.data.stremio.AddonManager? = null,
+    aiViewModelOverride: com.example.beyond.ai.BeyondAiViewModel? = null,
     onOpenFullAddons: () -> Unit = {},
     onRetryConnection: () -> Unit = { businessViewModel.refreshNow(true) },
     onBack: () -> Unit
@@ -217,6 +220,15 @@ fun AdminDashboardScreen(
         return
     }
 
+    val aiViewModel: com.example.beyond.ai.BeyondAiViewModel =
+        aiViewModelOverride ?: androidx.lifecycle.viewmodel.compose.viewModel()
+
+    LaunchedEffect(aiViewModel) {
+        aiViewModel.onCmsChangedCallback = {
+            businessViewModel.refreshNow(true)
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -260,7 +272,12 @@ fun AdminDashboardScreen(
                 Spacer(modifier = Modifier.width(8.dp))
             }
             IconButton(
-                onClick = { businessViewModel.loadAdminSection(selectedIndex) },
+                onClick = {
+                    when (selectedIndex) {
+                        13, 14 -> aiViewModel.loadWorkspace(force = true)
+                        else -> businessViewModel.loadAdminSection(selectedIndex)
+                    }
+                },
                 modifier = Modifier.minimumInteractiveComponentSize()
             ) {
                 Icon(Icons.Rounded.Refresh, contentDescription = strings.adminRefreshAction, tint = cs.onBackground)
@@ -317,6 +334,8 @@ fun AdminDashboardScreen(
                 10 -> AdminAppVersionsSection(businessViewModel = businessViewModel)
                 11 -> AdminRolesSection(businessViewModel = businessViewModel)
                 12 -> AdminAuditLogsSection(businessViewModel = businessViewModel)
+                13 -> com.example.beyond.ui.admin.ai.AdminAiAssistantScreen(aiViewModel = aiViewModel)
+                14 -> com.example.beyond.ui.admin.ai.AdminChannelsCmsSection(aiViewModel = aiViewModel)
             }
         }
     }

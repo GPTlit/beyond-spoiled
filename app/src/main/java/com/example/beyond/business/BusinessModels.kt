@@ -553,6 +553,50 @@ data class AuditLogEntry(
     val createdAt: String
 )
 
+data class CmsCategoryConfig(
+    val id: String,
+    val name: String,
+    val slug: String,
+    val iconName: String = "tv",
+    val displayOrder: Int = 0,
+    val isEnabled: Boolean = true
+)
+
+data class CmsChannelSourceConfig(
+    val id: String,
+    val channelId: String,
+    val label: String,
+    val streamUrl: String,
+    val streamType: String = "HLS",
+    val qualityLabel: String = "HD",
+    val referer: String? = null,
+    val userAgent: String? = null,
+    val headers: Map<String, String> = emptyMap(),
+    val priorityOrder: Int = 0,
+    val healthStatus: String = "UNVERIFIED"
+)
+
+data class CmsPublishedChannelConfig(
+    val id: String,
+    val categoryId: String? = null,
+    val categoryName: String = "Live",
+    val name: String,
+    val slug: String = "",
+    val logoUrl: String? = null,
+    val countryCode: String? = null,
+    val language: String = "Arabic",
+    val sortOrder: Int = 0,
+    val healthStatus: String = "UNVERIFIED",
+    val sources: List<CmsChannelSourceConfig> = emptyList()
+)
+
+data class CmsLiveChannelsState(
+    val channelsMasterEnabled: Boolean = true,
+    val channelsCmsVersion: Int = 1,
+    val categories: List<CmsCategoryConfig> = emptyList(),
+    val publishedChannels: List<CmsPublishedChannelConfig> = emptyList()
+)
+
 data class BeyondBootstrapState(
     val isLoading: Boolean = false,
     val isLoadedFromServer: Boolean = false,
@@ -581,6 +625,7 @@ data class BeyondBootstrapState(
     val notificationHistory: List<NotificationHistoryEntry> = emptyList(),
     val cardProviders: List<CardProviderConfig> = emptyList(),
     val featurePermissions: List<FeaturePermissionRule> = emptyList(),
+    val cmsChannelsState: CmsLiveChannelsState = CmsLiveChannelsState(),
     val lastError: String? = null
 ) {
     fun effectiveCountryCode(): String {

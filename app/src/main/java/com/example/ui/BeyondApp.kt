@@ -364,6 +364,10 @@ fun BeyondApp(
         }
     }
 
+    LaunchedEffect(businessState.cmsChannelsState) {
+        liveViewModel.applyCmsChannelsState(businessState.cmsChannelsState)
+    }
+
     LaunchedEffect(isProfileOpen, currentUser?.uid) {
         if (isProfileOpen && currentUser != null) {
             val isOwnerEmail = com.example.beyond.business.BeyondBusinessOwnerRegistry.isOwnerEmail(currentUser?.email)
@@ -431,6 +435,17 @@ fun BeyondApp(
                     com.example.beyond.business.BeyondBusinessOwnerRegistry.isOwnerEmail(currentUser?.email)
                 ) {
                     adminInitialSection = 4
+                    isAdminDashboardOpen = true
+                }
+            }
+            "ADMIN_PANEL" -> {
+                if (businessState.adminAccess.isAdmin ||
+                    com.example.beyond.business.BeyondBusinessOwnerRegistry.isOwnerEmail(currentUser?.email)
+                ) {
+                    adminInitialSection = when (dl.targetId.trim().lowercase(java.util.Locale.US)) {
+                        "channels_cms" -> 14
+                        else -> 13
+                    }
                     isAdminDashboardOpen = true
                 }
             }

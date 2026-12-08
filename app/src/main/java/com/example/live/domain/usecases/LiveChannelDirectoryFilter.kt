@@ -28,7 +28,12 @@ object LiveChannelDirectoryFilter {
             selectedCategory.equals("Recent", ignoreCase = true) -> channel.lastWatchedAtMs > 0L
             ArabicSportsCatalog.COUNTRY_REGION_FILTERS.any { it.equals(selectedCategory, ignoreCase = true) } ->
                 matchesRegion(channel, selectedCategory)
-            else -> channel.category.equals(selectedCategory, ignoreCase = true)
+            channel.category.equals(selectedCategory, ignoreCase = true) -> true
+            channel.providerId != "prov_beyond_cms" && selectedCategory.equals("beIN SPORTS", ignoreCase = true) ->
+                channel.name.contains("bein", ignoreCase = true) || channel.category.contains("bein", ignoreCase = true)
+            channel.providerId != "prov_beyond_cms" && selectedCategory.equals("MBC", ignoreCase = true) ->
+                channel.name.contains("mbc", ignoreCase = true) || channel.category.contains("mbc", ignoreCase = true)
+            else -> false
         }
     }
 

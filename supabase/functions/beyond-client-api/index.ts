@@ -92,6 +92,80 @@ async function trySendWhatsAppOwnerNotification(text: string): Promise<boolean> 
   }
 }
 
+async function fetchPublishedChannelsBundle(supabase: any, globalConfig: any) {
+  try {
+    const [{ data: categories, error: catErr }, { data: channels, error: chErr }, { data: sources, error: srcErr }] = await Promise.all([
+      supabase
+        .from("beyond_channel_categories")
+        .select("id,name,slug,icon_name,display_order,is_enabled")
+        .eq("is_enabled", true)
+        .order("display_order")
+        .order("name"),
+      supabase
+        .from("beyond_managed_channels")
+        .select("id,channel_key,category_id,name,logo_url,country_code,language,sort_order,health_status")
+        .eq("is_enabled", true)
+        .eq("is_published", true)
+        .order("sort_order")
+        .order("name"),
+      supabase
+        .from("beyond_managed_channel_sources")
+        .select("id,channel_id,label,stream_url,stream_type,referer,user_agent,headers_json,audio_url,priority_order,health_status")
+        .eq("is_enabled", true)
+        .order("priority_order")
+        .order("created_at"),
+    ]);
+
+    if (catErr || chErr || srcErr) {
+      throw catErr || chErr || srcErr;
+    }
+
+    const enabledCategoryIds = new Set((categories ?? []).map((c: any) => String(c.id)));
+    const categoryNameMap = new Map<string, string>();
+    for (const c of categories ?? []) {
+      categoryNameMap.set(String(c.id), String(c.name ?? "Live"));
+    }
+
+    const sourcesByChannel = new Map<string, any[]>();
+    for (const s of sources ?? []) {
+      const chId = String(s.channel_id ?? "");
+      if (!chId) continue;
+      const list = sourcesByChannel.get(chId) ?? [];
+      list.push(s);
+      sourcesByChannel.set(chId, list);
+    }
+
+    const publishedChannels = (channels ?? [])
+      .filter((ch: any) => {
+        if (ch.category_id && !enabledCategoryIds.has(String(ch.category_id))) return false;
+        const chSources = sourcesByChannel.get(String(ch.id)) ?? [];
+        return chSources.length > 0;
+      })
+      .map((ch: any) => ({
+        ...ch,
+        slug: String(ch.channel_key ?? ""),
+        category_name:
+          (ch.category_id ? categoryNameMap.get(String(ch.category_id)) : null) ??
+          "Live",
+        sources: sourcesByChannel.get(String(ch.id)) ?? [],
+      }));
+
+    return {
+      channelsMasterEnabled: globalConfig?.channels_master_enabled !== false,
+      channelsCmsVersion: Number(globalConfig?.channels_cms_version ?? 1) || 1,
+      channelCategories: categories ?? [],
+      publishedChannels,
+    };
+  } catch {
+    return {
+      channelsMasterEnabled: globalConfig?.channels_master_enabled !== false,
+      channelsCmsVersion: Number(globalConfig?.channels_cms_version ?? 1) || 1,
+      channelCategories: [],
+      publishedChannels: [],
+    };
+  }
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
 
@@ -139,6 +213,8 @@ Deno.serve(async (req) => {
       supabase.from("beyond_card_payment_providers").select("provider_key,display_name,is_enabled,mode,supported_currencies").eq("is_enabled", true),
     ]);
 
+    const cmsChannels = await fetchPublishedChannelsBundle(supabase, globalConfig);
+
     return jsonResponse({
       detectedCountryCode: validDetectedCountry,
       plans: plans ?? [],
@@ -149,6 +225,7 @@ Deno.serve(async (req) => {
       announcements: announcements ?? [],
       referralConfig: referralConfig ?? [],
       cardProviders: cardProviders ?? [],
+      ...cmsChannels,
     });
   }
 
@@ -255,6 +332,8 @@ Deno.serve(async (req) => {
           })
         );
 
+        const cmsChannels = await fetchPublishedChannelsBundle(supabase, globalConfig);
+
         return jsonResponse({
           detectedCountryCode: validDetectedCountry,
           user: userRow,
@@ -274,6 +353,7 @@ Deno.serve(async (req) => {
           follows: follows ?? [],
           notificationHistory: notifHistory ?? [],
           cardProviders: cardProviders ?? [],
+          ...cmsChannels,
         });
       }
 

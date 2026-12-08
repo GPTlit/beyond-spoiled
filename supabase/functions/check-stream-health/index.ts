@@ -1,6 +1,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { corsHeaders, isAuthorizedWorkerRequest, jsonResponse } from "../_shared/auth.ts";
 import { isSafePublicHttpUrl } from "../_shared/broadcaster_priority.ts";
+import { runChannelMonitoring } from "../_shared/aiToolsAndCms.ts";
 
 interface HealthProbeCandidate {
   id: string;
@@ -162,12 +163,32 @@ Deno.serve(async (req) => {
       }
     }
 
+    let managedMonitor: any = null;
+    try {
+      const { data: managedCountRows } = await supabase
+        .from("beyond_managed_channel_sources")
+        .select("id")
+        .eq("is_enabled", true)
+        .limit(1);
+      if ((managedCountRows ?? []).length > 0) {
+        const { data: owners } = await supabase
+          .from("beyond_users")
+          .select("id")
+          .eq("role", "OWNER");
+        const adminIds = (owners ?? []).map((o: any) => String(o.id)).filter(Boolean);
+        managedMonitor = await runChannelMonitoring(supabase, "SCHEDULED", true, adminIds);
+      }
+    } catch {
+      managedMonitor = null;
+    }
+
     return jsonResponse({
       status: "ok",
       checked: rows.length,
       working,
       unavailable,
       unsupported,
+      managedMonitor,
     });
   } catch (err) {
     return jsonResponse({ error: String(err) }, 500);

@@ -83,6 +83,8 @@ class IptvRepository(
     )
 ) {
     companion object {
+        const val CMS_PROVIDER_ID = "prov_beyond_cms"
+        const val CMS_SOURCE_REPO = "Beyond CMS"
         private const val DEPRECATED_GIST_PROVIDER_ID = "prov_featured_bein_gist"
         private const val MAX_LOCAL_PRIORITY_CHANNELS = 450
         private const val LOCAL_CATALOG_VERSION = 2
@@ -1196,6 +1198,109 @@ class IptvRepository(
             newSources.chunked(500).forEach { chunk ->
                 channelSourceDao.upsertSources(chunk)
             }
+        }
+    }
+
+    suspend fun syncCmsChannels(cmsState: com.example.beyond.business.CmsLiveChannelsState) = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        val existingCms = channelDao.getChannelsForProvider(CMS_PROVIDER_ID).associateBy { it.id }
+        val existingFavs = channelDao.getFavoriteChannelsSnapshot().associateBy { it.id }
+        val existingHistory = channelDao.getWatchedHistorySnapshot().associateBy { it.id }
+
+        val published = cmsState.publishedChannels.filter { it.sources.isNotEmpty() }
+        providerDao.upsertProvider(
+            LiveProviderEntity(
+                id = CMS_PROVIDER_ID,
+                name = CMS_SOURCE_REPO,
+                type = ProviderType.PUBLIC_API.name,
+                url = "supabase://beyond_managed_channels",
+                isEnabled = true,
+                channelCount = published.size,
+                lastRefreshedMs = now
+            )
+        )
+
+        val entities = published.map { ch ->
+            val primarySource = ch.sources.first()
+            val roomId = "cms_${ch.id}"
+            val prev = existingCms[roomId]
+            val fav = prev?.isFavorite ?: (existingFavs[roomId]?.isFavorite == true)
+            val watched = maxOf(prev?.lastWatchedAtMs ?: 0L, existingHistory[roomId]?.lastWatchedAtMs ?: 0L)
+            val catLower = ch.categoryName.lowercase(Locale.US)
+            val nameLower = ch.name.lowercase(Locale.US)
+            val isSports = catLower.contains("sport") || catLower.contains("bein") || catLower.contains("football") ||
+                nameLower.contains("sport") || nameLower.contains("bein") || nameLower.contains("ssc") || nameLower.contains("alkass")
+            val isFootball = catLower.contains("football") || catLower.contains("bein") || nameLower.contains("bein")
+            val isArabic = ch.language.equals("Arabic", ignoreCase = true) ||
+                ch.countryCode?.uppercase(Locale.US) in setOf("QA", "SA", "AE", "EG", "MA", "MR", "TN", "DZ", "KW", "BH", "OM", "JO", "LB", "IQ", "SY", "LY", "SD", "YE", "PS")
+            val headersJsonStr = if (primarySource.headers.isEmpty()) null else JSONObject().apply {
+                primarySource.headers.forEach { (k, v) -> put(k, v) }
+            }.toString()
+
+            LiveChannelEntity(
+                id = roomId,
+                providerId = CMS_PROVIDER_ID,
+                name = ch.name,
+                originalName = ch.name,
+                logoUrl = ch.logoUrl,
+                streamUrl = primarySource.streamUrl,
+                audioStreamUrl = null,
+                category = ch.categoryName,
+                countryCode = ch.countryCode,
+                countryName = null,
+                languageCode = if (isArabic) "ara" else null,
+                languageName = ch.language,
+                streamFormat = primarySource.streamType.ifBlank { "HLS" },
+                sourceRepo = CMS_SOURCE_REPO,
+                playbackStatus = when (primarySource.healthStatus.uppercase(Locale.US)) {
+                    "WORKING" -> ArabicSportsCatalog.STATUS_WORKING
+                    "UNSTABLE" -> ArabicSportsCatalog.STATUS_WORKING
+                    "UNAVAILABLE", "HTML_PAGE" -> ArabicSportsCatalog.STATUS_UNAVAILABLE
+                    else -> ArabicSportsCatalog.STATUS_UNVERIFIED
+                },
+                lastHealthCheckMs = now,
+                latencyMs = 0L,
+                isArabic = isArabic,
+                tvgId = ch.slug.ifBlank { ch.id },
+                isSports = isSports,
+                isFootball = isFootball,
+                isFavorite = fav,
+                userAgent = primarySource.userAgent,
+                referer = primarySource.referer,
+                headersJson = headersJsonStr,
+                lastWatchedAtMs = watched
+            )
+        }
+
+        channelDao.replaceProviderChannels(CMS_PROVIDER_ID, entities)
+        channelSourceDao.deleteSourcesByRepo(CMS_SOURCE_REPO)
+
+        val cmsSources = published.flatMap { ch ->
+            val canonical = ArabicSportsCatalog.normalizeChannelKey(ch.name, ch.slug.ifBlank { ch.id })
+            ch.sources.mapIndexed { idx, src ->
+                ChannelSourceEntity(
+                    sourceId = "cms_src_${src.id.ifBlank { "${ch.id}_$idx" }}",
+                    canonicalChannelId = canonical,
+                    channelName = ch.name,
+                    streamUrl = src.streamUrl,
+                    audioStreamUrl = null,
+                    sourceRepo = CMS_SOURCE_REPO,
+                    sourceType = src.streamType.ifBlank { "HLS" },
+                    userAgent = src.userAgent,
+                    referer = src.referer,
+                    validationStatus = when (src.healthStatus.uppercase(Locale.US)) {
+                        "WORKING" -> ArabicSportsCatalog.STATUS_WORKING
+                        "UNSTABLE" -> ArabicSportsCatalog.STATUS_WORKING
+                        "UNAVAILABLE", "HTML_PAGE" -> ArabicSportsCatalog.STATUS_UNAVAILABLE
+                        else -> ArabicSportsCatalog.STATUS_UNVERIFIED
+                    },
+                    latencyMs = idx.toLong(),
+                    lastValidatedMs = now
+                )
+            }
+        }
+        if (cmsSources.isNotEmpty()) {
+            channelSourceDao.upsertSources(cmsSources)
         }
     }
 

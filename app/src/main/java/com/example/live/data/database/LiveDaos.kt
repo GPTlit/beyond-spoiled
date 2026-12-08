@@ -70,10 +70,11 @@ interface LiveChannelDao {
         WHERE p.isEnabled = 1
         ORDER BY
             CASE c.providerId
-                WHEN 'prov_beyond_priority_imported' THEN 0
-                WHEN 'prov_beyond_live_sports_pack' THEN 1
-                WHEN 'prov_supabase_priority_iptv' THEN 2
-                ELSE 3
+                WHEN 'prov_beyond_cms' THEN 0
+                WHEN 'prov_beyond_priority_imported' THEN 1
+                WHEN 'prov_beyond_live_sports_pack' THEN 2
+                WHEN 'prov_supabase_priority_iptv' THEN 3
+                ELSE 4
             END ASC,
             c.isFavorite DESC,
             CASE WHEN c.lastWatchedAtMs > 0 THEN 0 ELSE 1 END ASC,

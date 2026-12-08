@@ -624,5 +624,175 @@ class SupabaseBusinessClient(
                 }
             }
         }
+
+        fun parseCmsLiveChannelsState(root: JSONObject?): CmsLiveChannelsState {
+            if (root == null) return CmsLiveChannelsState()
+            val masterEnabled = if (root.has("channelsMasterEnabled")) {
+                root.optBoolean("channelsMasterEnabled", true)
+            } else {
+                root.optJSONObject("globalConfig")?.optBoolean("channels_master_enabled", true) ?: true
+            }
+            val cmsVersion = if (root.has("channelsCmsVersion")) {
+                root.optInt("channelsCmsVersion", 1)
+            } else {
+                root.optJSONObject("globalConfig")?.optInt("channels_cms_version", 1) ?: 1
+            }
+
+            val catArr = root.optJSONArray("channelCategories")
+            val categories = buildList {
+                if (catArr != null) {
+                    for (i in 0 until catArr.length()) {
+                        val o = catArr.optJSONObject(i) ?: continue
+                        val name = o.optString("name").trim()
+                        if (name.isBlank()) continue
+                        add(
+                            CmsCategoryConfig(
+                                id = o.optString("id"),
+                                name = name,
+                                slug = o.optString("slug"),
+                                iconName = o.optString("icon_name", "tv").ifBlank { "tv" },
+                                displayOrder = o.optInt("display_order", i),
+                                isEnabled = o.optBoolean("is_enabled", true)
+                            )
+                        )
+                    }
+                }
+            }.sortedBy { it.displayOrder }
+
+            val chArr = root.optJSONArray("publishedChannels")
+            val channels = buildList {
+                if (chArr != null) {
+                    for (i in 0 until chArr.length()) {
+                        val o = chArr.optJSONObject(i) ?: continue
+                        val id = o.optString("id").trim()
+                        val name = o.optString("name").trim()
+                        if (id.isBlank() || name.isBlank()) continue
+                        val srcArr = o.optJSONArray("sources")
+                        val sources = buildList {
+                            if (srcArr != null) {
+                                for (j in 0 until srcArr.length()) {
+                                    val s = srcArr.optJSONObject(j) ?: continue
+                                    val streamUrl = s.optString("stream_url").trim()
+                                    if (streamUrl.isBlank()) continue
+                                    val headersObj = s.optJSONObject("headers_json")
+                                    val hdrs = buildMap {
+                                        if (headersObj != null) {
+                                            val keys = headersObj.keys()
+                                            while (keys.hasNext()) {
+                                                val k = keys.next()
+                                                val v = headersObj.optString(k)
+                                                if (v.isNotBlank() && v != "null") put(k, v)
+                                            }
+                                        }
+                                    }
+                                    add(
+                                        CmsChannelSourceConfig(
+                                            id = s.optString("id"),
+                                            channelId = s.optString("channel_id", id).ifBlank { id },
+                                            label = s.optString("label", "Source ${j + 1}").ifBlank { "Source ${j + 1}" },
+                                            streamUrl = streamUrl,
+                                            streamType = s.optString("stream_type", "HLS").ifBlank { "HLS" },
+                                            qualityLabel = s.optString("quality_label", "HD").ifBlank { "HD" },
+                                            referer = s.optString("referer").takeIf { it.isNotBlank() && it != "null" },
+                                            userAgent = s.optString("user_agent").takeIf { it.isNotBlank() && it != "null" },
+                                            headers = hdrs,
+                                            priorityOrder = s.optInt("priority_order", j),
+                                            healthStatus = s.optString("health_status", "UNVERIFIED").ifBlank { "UNVERIFIED" }
+                                        )
+                                    )
+                                }
+                            }
+                        }.sortedBy { it.priorityOrder }
+
+                        if (sources.isEmpty()) continue
+                        add(
+                            CmsPublishedChannelConfig(
+                                id = id,
+                                categoryId = o.optString("category_id").takeIf { it.isNotBlank() && it != "null" },
+                                categoryName = o.optString("category_name", "Live").ifBlank { "Live" },
+                                name = name,
+                                slug = o.optString("slug"),
+                                logoUrl = o.optString("logo_url").takeIf { it.isNotBlank() && it != "null" },
+                                countryCode = o.optString("country_code").takeIf { it.isNotBlank() && it != "null" },
+                                language = o.optString("language", "Arabic").ifBlank { "Arabic" },
+                                sortOrder = o.optInt("sort_order", i),
+                                healthStatus = o.optString("health_status", "UNVERIFIED").ifBlank { "UNVERIFIED" },
+                                sources = sources
+                            )
+                        )
+                    }
+                }
+            }.sortedBy { it.sortOrder }
+
+            return CmsLiveChannelsState(
+                channelsMasterEnabled = masterEnabled,
+                channelsCmsVersion = cmsVersion,
+                categories = categories,
+                publishedChannels = channels
+            )
+        }
+
+        fun serializeCmsLiveChannelsState(state: CmsLiveChannelsState): JSONObject {
+            val catArr = JSONArray().apply {
+                state.categories.forEach { c ->
+                    put(
+                        JSONObject().apply {
+                            put("id", c.id)
+                            put("name", c.name)
+                            put("slug", c.slug)
+                            put("icon_name", c.iconName)
+                            put("display_order", c.displayOrder)
+                            put("is_enabled", c.isEnabled)
+                        }
+                    )
+                }
+            }
+            val chArr = JSONArray().apply {
+                state.publishedChannels.forEach { ch ->
+                    put(
+                        JSONObject().apply {
+                            put("id", ch.id)
+                            put("category_id", ch.categoryId ?: "")
+                            put("category_name", ch.categoryName)
+                            put("name", ch.name)
+                            put("slug", ch.slug)
+                            put("logo_url", ch.logoUrl ?: "")
+                            put("country_code", ch.countryCode ?: "")
+                            put("language", ch.language)
+                            put("sort_order", ch.sortOrder)
+                            put("health_status", ch.healthStatus)
+                            put(
+                                "sources",
+                                JSONArray().apply {
+                                    ch.sources.forEach { s ->
+                                        put(
+                                            JSONObject().apply {
+                                                put("id", s.id)
+                                                put("channel_id", s.channelId)
+                                                put("label", s.label)
+                                                put("stream_url", s.streamUrl)
+                                                put("stream_type", s.streamType)
+                                                put("quality_label", s.qualityLabel)
+                                                put("referer", s.referer ?: "")
+                                                put("user_agent", s.userAgent ?: "")
+                                                put("headers_json", JSONObject(s.headers))
+                                                put("priority_order", s.priorityOrder)
+                                                put("health_status", s.healthStatus)
+                                            }
+                                        )
+                                    }
+                                }
+                            )
+                        }
+                    )
+                }
+            }
+            return JSONObject().apply {
+                put("channelsMasterEnabled", state.channelsMasterEnabled)
+                put("channelsCmsVersion", state.channelsCmsVersion)
+                put("channelCategories", catArr)
+                put("publishedChannels", chArr)
+            }
+        }
     }
 }

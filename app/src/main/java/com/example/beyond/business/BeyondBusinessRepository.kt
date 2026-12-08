@@ -56,6 +56,7 @@ class BeyondBusinessRepository(
         val cachedAppIconUrl = prefs.getString(KEY_APP_ICON_URL, "").orEmpty()
         val cachedStoreLinks = readCachedStoreLinks(prefs)
         val cachedPatch = readCachedChannelsPatch(prefs)
+        val cachedCmsChannels = readCachedCmsChannelsState(prefs)
         return BeyondBootstrapState(
             globalConfig = GlobalAppConfig(
                 paymentMethods = mergeCachedBankLogos(LocalBankMethodConfig.defaultMauritanianMethods()),
@@ -66,7 +67,8 @@ class BeyondBusinessRepository(
                 channelsPatchConfig = cachedPatch
             ),
             notificationPreferences = cachedNotificationPreferences(context),
-            follows = cachedFollows(context)
+            follows = cachedFollows(context),
+            cmsChannelsState = cachedCmsChannels
         )
     }
 
@@ -210,7 +212,8 @@ class BeyondBusinessRepository(
             regionalPricing = _state.value.regionalPricing,
             globalConfig = _state.value.globalConfig,
             versionPolicy = _state.value.versionPolicy,
-            featurePermissions = _state.value.featurePermissions
+            featurePermissions = _state.value.featurePermissions,
+            cmsChannelsState = _state.value.cmsChannelsState
         )
     }
 
@@ -394,6 +397,17 @@ class BeyondBusinessRepository(
 
         val refRules = parseReferralConfigs(json.optJSONArray("referralConfig"))
         val cardProviders = parseCardProviders(json.optJSONArray("cardProviders"))
+        val cmsChannelsState = if (
+            json.has("channelsMasterEnabled") ||
+            json.has("channelCategories") ||
+            json.has("publishedChannels")
+        ) {
+            SupabaseBusinessClient.parseCmsLiveChannelsState(json).also {
+                persistCmsChannelsSnapshot(prefs, it)
+            }
+        } else {
+            readCachedCmsChannelsState(prefs)
+        }
 
         if (!isSignedIn) {
             return _state.value.copy(
@@ -413,6 +427,7 @@ class BeyondBusinessRepository(
                 referralConfigs = refRules,
                 cardProviders = cardProviders,
                 featurePermissions = featurePermissions,
+                cmsChannelsState = cmsChannelsState,
                 lastError = null
             )
         }
@@ -477,6 +492,7 @@ class BeyondBusinessRepository(
             notificationHistory = notifHist,
             cardProviders = cardProviders,
             featurePermissions = featurePermissions,
+            cmsChannelsState = cmsChannelsState,
             lastError = null
         )
     }
@@ -1495,6 +1511,25 @@ class BeyondBusinessRepository(
         private const val KEY_CHANNELS_PATCH_JSON = "cached_channels_patch_json"
         private const val KEY_INSTALLED_PATCH_VERSION = "installed_patch_version"
         private const val KEY_ACCOUNT_CREATED_AT = "cached_account_created_at"
+        private const val KEY_CMS_CHANNELS_JSON = "cached_cms_channels_json"
+
+        internal fun persistCmsChannelsSnapshot(
+            prefs: android.content.SharedPreferences,
+            state: CmsLiveChannelsState
+        ) {
+            prefs.edit()
+                .putString(KEY_CMS_CHANNELS_JSON, SupabaseBusinessClient.serializeCmsLiveChannelsState(state).toString())
+                .apply()
+        }
+
+        internal fun readCachedCmsChannelsState(
+            prefs: android.content.SharedPreferences
+        ): CmsLiveChannelsState {
+            val raw = prefs.getString(KEY_CMS_CHANNELS_JSON, null)
+            if (raw.isNullOrBlank()) return CmsLiveChannelsState()
+            return runCatching { SupabaseBusinessClient.parseCmsLiveChannelsState(JSONObject(raw)) }
+                .getOrDefault(CmsLiveChannelsState())
+        }
 
         internal fun persistStoreLinksSnapshot(
             prefs: android.content.SharedPreferences,

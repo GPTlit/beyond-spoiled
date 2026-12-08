@@ -258,8 +258,29 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
         initialValue = emptyList()
     )
 
+    private val _cmsChannelsState = MutableStateFlow(com.example.beyond.business.CmsLiveChannelsState())
+    val cmsChannelsState: StateFlow<com.example.beyond.business.CmsLiveChannelsState> = _cmsChannelsState.asStateFlow()
+    private var lastSyncedCmsSignature: String = ""
+
+    fun applyCmsChannelsState(cmsState: com.example.beyond.business.CmsLiveChannelsState) {
+        val signature = "${cmsState.channelsMasterEnabled}|${cmsState.channelsCmsVersion}|${cmsState.publishedChannels.size}|${cmsState.categories.size}"
+        _cmsChannelsState.value = cmsState
+        if (signature == lastSyncedCmsSignature) return
+        lastSyncedCmsSignature = signature
+        viewModelScope.launch(safeCoroutineHandler) {
+            iptvRepository.syncCmsChannels(cmsState)
+            refreshDirectoryPage(reset = true)
+        }
+    }
+
     // Bounded to priority/sports/favorites/recent channels (~800 rows max) so RAM & CPU stay cool even with 31k channels in SQLite
-    val allChannels: StateFlow<List<LiveChannel>> = iptvRepository.priorityBroadcastChannels.stateIn(
+    val allChannels: StateFlow<List<LiveChannel>> = combine(
+        iptvRepository.priorityBroadcastChannels,
+        _cmsChannelsState
+    ) { channels, cms ->
+        if (cms.channelsMasterEnabled) channels
+        else channels.filter { it.providerId == IptvRepository.CMS_PROVIDER_ID }
+    }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = emptyList()
@@ -352,7 +373,8 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
         _selectedChannelCategory,
         _selectedCountryRegion,
         _selectedLanguageFilter,
-        _searchQuery
+        _searchQuery,
+        _cmsChannelsState
     ) { args ->
         val priorityCache = args[0] as List<LiveChannel>
         val localPaged = args[1] as PagedChannelSlice
@@ -361,9 +383,10 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
         val region = args[4] as String
         val lang = args[5] as String
         val query = args[6] as String
+        val cms = args[7] as com.example.beyond.business.CmsLiveChannelsState
 
         val signature = "${query.trim()}|$category|$region|$lang"
-        val localFiltered = if (localPaged.signature == signature) {
+        val rawLocalFiltered = if (localPaged.signature == signature) {
             localPaged.channels
         } else {
             LiveChannelDirectoryFilter.selectDisplayedChannels(
@@ -375,7 +398,13 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
                 featuredLimit = 60
             )
         }
-        if (remoteChannels.isEmpty() ||
+        val localFiltered = if (cms.channelsMasterEnabled) {
+            rawLocalFiltered
+        } else {
+            rawLocalFiltered.filter { it.providerId == IptvRepository.CMS_PROVIDER_ID }
+        }
+        if (!cms.channelsMasterEnabled ||
+            remoteChannels.isEmpty() ||
             category.equals("Favorites", ignoreCase = true) ||
             category.equals("Recent", ignoreCase = true)
         ) {
@@ -454,8 +483,25 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
 
     val channelCategories: StateFlow<List<String>> = combine(
         iptvRepository.distinctCategoriesFlow,
-        allChannels
-    ) { dbCategories, priority ->
+        allChannels,
+        _cmsChannelsState
+    ) { dbCategories, priority, cms ->
+        val cmsCats = cms.categories
+            .filter { it.isEnabled && it.name.isNotBlank() }
+            .sortedBy { it.displayOrder }
+            .map { it.name.trim() }
+
+        if (!cms.channelsMasterEnabled) {
+            val activeCmsChannelCats = priority.map { it.category.trim() }.filter { it.isNotBlank() }.distinct()
+            return@combine buildList {
+                add("All")
+                cmsCats.forEach { if (it !in this) add(it) }
+                activeCmsChannelCats.forEach { if (it !in this) add(it) }
+                add("Favorites")
+                add("Recent")
+            }.distinct()
+        }
+
         val hasArabicSports = priority.any { it.isArabic && (it.isSports || it.isFootball) }
         val hasIntlSports = priority.any { !it.isArabic && (it.isSports || it.isFootball) }
         val hasWorking = priority.any { it.playbackStatus == com.example.live.data.api.ArabicSportsCatalog.STATUS_WORKING }
@@ -473,10 +519,11 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
         }
         buildList {
             add("All")
-            if (hasArabicSports) add("Arabic Sports")
-            if (hasIntlSports) add("International Sports")
+            cmsCats.forEach { cat -> if (none { it.equals(cat, ignoreCase = true) }) add(cat) }
+            if (hasArabicSports && none { it.equals("Arabic Sports", ignoreCase = true) }) add("Arabic Sports")
+            if (hasIntlSports && none { it.equals("International Sports", ignoreCase = true) }) add("International Sports")
             if (hasWorking) add("Working")
-            addAll(orderedKnown)
+            orderedKnown.forEach { okCat -> if (none { it.equals(okCat, ignoreCase = true) }) add(okCat) }
             add("Favorites")
             add("Recent")
             if (hasUnavailable) add("Unavailable")
@@ -877,6 +924,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
             _isLoadingMoreChannels.value = true
             try {
                 // 1. Paginate local SQLite catalog (handles 31k+ channels smoothly in ~2-5ms per page)
+                val masterEnabled = _cmsChannelsState.value.channelsMasterEnabled
                 val shouldFetchLocal = reset || _hasMoreLocalChannels.value
                 if (shouldFetchLocal) {
                     val localPage = iptvRepository.queryLocalDirectoryPage(
@@ -888,18 +936,24 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
                         offset = requestLocalOffset
                     )
                     if (activeDirectoryFilterSignature != signature) return@launch
-                    val mergedLocal = if (reset) {
-                        localPage.channels.distinctBy { it.id }
+                    val filteredSlice = if (masterEnabled) {
+                        localPage.channels
                     } else {
-                        (_localPagedState.value.channels + localPage.channels).distinctBy { it.id }
+                        localPage.channels.filter { it.providerId == IptvRepository.CMS_PROVIDER_ID }
+                    }
+                    val mergedLocal = if (reset) {
+                        filteredSlice.distinctBy { it.id }
+                    } else {
+                        (_localPagedState.value.channels + filteredSlice).distinctBy { it.id }
                     }
                     _localPagedState.value = PagedChannelSlice(signature = signature, channels = mergedLocal)
                     localDirectoryOffset = requestLocalOffset + localPage.channels.size
-                    _hasMoreLocalChannels.value = localPage.hasMore
+                    _hasMoreLocalChannels.value = masterEnabled && localPage.hasMore
                 }
 
-                // 2. Also paginate remote Supabase directory ONLY if configured AND actually populated
-                val skipRemote = category.equals("Favorites", ignoreCase = true) ||
+                // 2. Also paginate remote Supabase directory ONLY if master switch enabled AND populated
+                val skipRemote = !masterEnabled ||
+                    category.equals("Favorites", ignoreCase = true) ||
                     category.equals("Recent", ignoreCase = true) ||
                     !iptvRepository.isSupabaseHybridActive() ||
                     !iptvRepository.isSupabaseRemoteDirectoryPopulated()
@@ -1506,12 +1560,15 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
     suspend fun searchLiveChannels(query: String, limit: Int = 40): List<LiveChannel> {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return emptyList()
+        val masterEnabled = _cmsChannelsState.value.channelsMasterEnabled
         val localMatches = iptvRepository.queryLocalDirectoryPage(
             query = trimmed,
             limit = limit,
             offset = 0
-        ).channels
-        if (!iptvRepository.isSupabaseHybridActive() || !iptvRepository.isSupabaseRemoteDirectoryPopulated()) {
+        ).channels.let { list ->
+            if (masterEnabled) list else list.filter { it.providerId == IptvRepository.CMS_PROVIDER_ID }
+        }
+        if (!masterEnabled || !iptvRepository.isSupabaseHybridActive() || !iptvRepository.isSupabaseRemoteDirectoryPopulated()) {
             return localMatches
         }
         val remoteMatches = iptvRepository.fetchRemoteDirectoryPage(

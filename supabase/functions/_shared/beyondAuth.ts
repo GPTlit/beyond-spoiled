@@ -42,6 +42,8 @@ const ALL_PERMISSION_KEYS = [
   "app_versions",
   "roles",
   "audit_logs",
+  "ai_assistant",
+  "channels_cms",
 ] as const;
 
 export function createServiceSupabase(): SupabaseClient {
