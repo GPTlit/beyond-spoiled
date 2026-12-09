@@ -7,11 +7,13 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import com.example.beyond.ai.AiAssistantClient
 import com.example.beyond.ai.AiChangeProposal
 import com.example.beyond.ai.AiChatMessage
 import com.example.beyond.ai.AiCitation
+import com.example.beyond.ai.AiProviderAutoDetector
 import com.example.beyond.ai.AiProviderConfig
 import com.example.beyond.ai.AiToolCallBadge
 import com.example.beyond.ai.AiWorkspaceState
@@ -107,6 +109,49 @@ class BeyondAiAssistantAndChannelCmsTest {
         assertFalse(llm.isCustomApiTool)
         assertTrue(customTool.isCustomApiTool)
         assertEquals("ABCD", customTool.keyLast4)
+    }
+
+    @Test
+    fun `auto detector builds unified all-in-one config directly from pasted key`() {
+        val gemini = AiProviderAutoDetector.buildUnifiedProviderDraft("AIzaSyDummyKey123456")
+        assertEquals("gemini", gemini.vendor)
+        assertEquals("gemini-3.5-flash-lite", gemini.modelId)
+        assertEquals("AI_LLM", gemini.providerKind)
+        assertTrue(gemini.isDefault)
+        assertTrue(gemini.capabilities.containsAll(listOf("text", "vision", "tools", "image_gen", "audio", "video")))
+
+        val quotedGemini = AiProviderAutoDetector.detectFromKey("  \"AIzaSyQuotedKey\"  ")
+        assertEquals("gemini", quotedGemini.vendor)
+        assertTrue(quotedGemini.isConfident)
+
+        val envPrefixedGemini = AiProviderAutoDetector.detectFromKey("GEMINI_API_KEY=\"AIzaSyEnvPrefixed\"")
+        assertEquals("gemini", envPrefixedGemini.vendor)
+        assertTrue(envPrefixedGemini.isConfident)
+        assertEquals("AIzaSyEnvPrefixed", AiProviderAutoDetector.normalizeApiKey("GEMINI_API_KEY=\"AIzaSyEnvPrefixed\""))
+
+        val lowercaseGemini = AiProviderAutoDetector.detectFromKey("aizaSyLowercaseKey")
+        assertEquals("gemini", lowercaseGemini.vendor)
+        assertTrue(lowercaseGemini.isConfident)
+
+        val unknownPrefix = AiProviderAutoDetector.detectFromKey("random-unrecognized-token-123")
+        assertFalse(unknownPrefix.isConfident)
+        assertFalse(unknownPrefix.vendor == "openai")
+
+        val claude = AiProviderAutoDetector.detectFromKey("sk-ant-api03-test")
+        assertEquals("anthropic", claude.vendor)
+        assertTrue(claude.isConfident)
+
+        val openai = AiProviderAutoDetector.detectFromKey("sk-proj-testkey")
+        assertEquals("openai", openai.vendor)
+        assertTrue(openai.isConfident)
+
+        val groq = AiProviderAutoDetector.detectFromKey("gsk_testkey")
+        assertEquals("openai_compatible", groq.vendor)
+        assertTrue(groq.isConfident)
+
+        val openRouter = AiProviderAutoDetector.detectFromKey("sk-or-v1-test")
+        assertEquals("openai_compatible", openRouter.vendor)
+        assertTrue(openRouter.isConfident)
     }
 
     @Test
@@ -232,7 +277,7 @@ class BeyondAiAssistantAndChannelCmsTest {
                         name = "Gemini",
                         providerKind = "AI_LLM",
                         vendor = "gemini",
-                        modelId = "gemini-2.5-flash",
+                        modelId = "gemini-3.5-flash-lite",
                         hasApiKey = true,
                         keyLast4 = "1234",
                         isDefault = true
@@ -245,7 +290,7 @@ class BeyondAiAssistantAndChannelCmsTest {
                         conversationId = "c1",
                         role = "assistant",
                         content = "## Stream Check Complete\nReady to publish **beIN SPORTS 1 HD**.",
-                        modelUsed = "gemini-2.5-flash",
+                        modelUsed = "gemini-3.5-flash-lite",
                         providerName = "Gemini",
                         toolCalls = listOf(AiToolCallBadge("t1", "inspect_stream_url", "HLS 200 OK")),
                         citations = listOf(AiCitation("UEFA Official", "https://www.uefa.com")),
@@ -272,9 +317,32 @@ class BeyondAiAssistantAndChannelCmsTest {
         composeRule.onNodeWithTag("ai_proposal_card_prop_1").assertIsDisplayed()
         composeRule.onNodeWithTag("ai_proposal_approve_prop_1").assertIsDisplayed()
 
-        // Tap Add API opens providers modal
+        // Tap Add API opens providers modal without AI_IMAGE/AI_VIDEO modality split
         composeRule.onNodeWithTag("add_api_button").performClick()
         composeRule.onNodeWithText("AI & Custom APIs").assertIsDisplayed()
+        composeRule.onNodeWithTag("provider_modal_add_new").performClick()
+        composeRule.onNodeWithTag("provider_apikey_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("provider_save_button").assertIsDisplayed()
+        composeRule.onNodeWithText("AI IMAGE").assertDoesNotExist()
+        composeRule.onNodeWithText("AI VIDEO").assertDoesNotExist()
+    }
+
+    @Test
+    fun `empty AI workspace shows single-step paste API key card`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val aiVm = BeyondAiViewModel(app)
+        aiVm.repository.updateWorkspace { AiWorkspaceState() }
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalAppStrings provides stringsFor(AppLanguage.EN)) {
+                BeyondSpoiledTheme {
+                    AdminAiAssistantScreen(aiViewModel = aiVm)
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("ai_quick_key_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("ai_quick_save_button").assertIsDisplayed()
     }
 
     @Test
@@ -324,10 +392,232 @@ class BeyondAiAssistantAndChannelCmsTest {
 
         composeRule.onNodeWithTag("admin_channels_cms_section").assertIsDisplayed()
         composeRule.onNodeWithTag("channels_cms_master_switch").assertIsDisplayed()
+        composeRule.onNodeWithTag("cms_open_categorizer_button").assertIsDisplayed()
         composeRule.onNodeWithTag("cms_category_chip_bein-sports").assertIsDisplayed()
         composeRule.onNodeWithTag("cms_category_chip_mbc").assertIsDisplayed()
         composeRule.onNodeWithTag("cms_channel_card_ch1").assertIsDisplayed()
         composeRule.onNodeWithText("Sources (1/1)").performClick()
         composeRule.onNodeWithTag("cms_source_switch_src1").assertIsDisplayed()
+    }
+
+    @Test
+    fun `cms state round-trips category image_url and suppressed channels`() {
+        val json = JSONObject(
+            """
+            {
+              "channelsMasterEnabled": true,
+              "channelsCmsVersion": 12,
+              "channelCategories": [
+                {
+                  "id": "cat_bein",
+                  "name": "beIN SPORTS",
+                  "slug": "bein-sports",
+                  "display_order": 1,
+                  "is_enabled": true,
+                  "image_url": "https://cdn.example.com/categories/bein.png"
+                }
+              ],
+              "publishedChannels": [],
+              "suppressedChannelKeys": ["legacy_bein_1", "legacy_ssc_2"],
+              "suppressedChannelNames": ["Legacy Channel"]
+            }
+            """.trimIndent()
+        )
+
+        val parsed = SupabaseBusinessClient.parseCmsLiveChannelsState(json)
+        assertEquals("https://cdn.example.com/categories/bein.png", parsed.categories.first().imageUrl)
+        assertEquals(listOf("legacy_bein_1", "legacy_ssc_2"), parsed.suppressedChannelKeys)
+        assertEquals(listOf("Legacy Channel"), parsed.suppressedChannelNames)
+
+        val roundTripped = SupabaseBusinessClient.parseCmsLiveChannelsState(
+            SupabaseBusinessClient.serializeCmsLiveChannelsState(parsed)
+        )
+        assertEquals(parsed, roundTripped)
+    }
+
+    @Test
+    fun `channel category grouper strictly isolates categories respects display order and hides suppressed channels`() {
+        assertEquals("beIN SPORTS", com.example.live.domain.usecases.ChannelCategoryGrouper.inferSimilarityCategory("beIN SPORTS 1 HD"))
+        assertEquals("MBC", com.example.live.domain.usecases.ChannelCategoryGrouper.inferSimilarityCategory("MBC 2 HD"))
+        assertEquals("SSC", com.example.live.domain.usecases.ChannelCategoryGrouper.inferSimilarityCategory("SSC Sports 1"))
+
+        val cmsState = CmsLiveChannelsState(
+            channelsMasterEnabled = true,
+            channelsCmsVersion = 4,
+            categories = listOf(
+                com.example.beyond.business.CmsCategoryConfig(
+                    id = "cat_bein",
+                    name = "beIN SPORTS",
+                    slug = "bein-sports",
+                    displayOrder = 1,
+                    isEnabled = true,
+                    imageUrl = "https://cdn.example.com/bein.png"
+                ),
+                com.example.beyond.business.CmsCategoryConfig(
+                    id = "cat_mbc",
+                    name = "MBC",
+                    slug = "mbc",
+                    displayOrder = 2,
+                    isEnabled = true
+                )
+            ),
+            publishedChannels = listOf(
+                com.example.beyond.business.CmsPublishedChannelConfig(
+                    id = "ch_bein_2",
+                    categoryId = "cat_bein",
+                    categoryName = "beIN SPORTS",
+                    name = "beIN SPORTS 2 HD",
+                    slug = "bein_2",
+                    sortOrder = 1,
+                    sources = listOf(
+                        com.example.beyond.business.CmsChannelSourceConfig(
+                            id = "s2",
+                            channelId = "ch_bein_2",
+                            label = "Primary",
+                            streamUrl = "https://cdn.example.com/bein2.m3u8"
+                        )
+                    )
+                ),
+                com.example.beyond.business.CmsPublishedChannelConfig(
+                    id = "ch_bein_1",
+                    categoryId = "cat_bein",
+                    categoryName = "beIN SPORTS",
+                    name = "beIN SPORTS 1 HD",
+                    slug = "bein_1",
+                    sortOrder = 2,
+                    sources = listOf(
+                        com.example.beyond.business.CmsChannelSourceConfig(
+                            id = "s1",
+                            channelId = "ch_bein_1",
+                            label = "Primary",
+                            streamUrl = "https://cdn.example.com/bein1.m3u8"
+                        )
+                    )
+                ),
+                com.example.beyond.business.CmsPublishedChannelConfig(
+                    id = "ch_uncat",
+                    categoryId = null,
+                    categoryName = "Uncategorized",
+                    name = "Removed Outside Channel",
+                    slug = "removed_outside",
+                    sortOrder = 1,
+                    sources = listOf(
+                        com.example.beyond.business.CmsChannelSourceConfig(
+                            id = "s3",
+                            channelId = "ch_uncat",
+                            label = "Primary",
+                            streamUrl = "https://cdn.example.com/outside.m3u8"
+                        )
+                    )
+                )
+            ),
+            suppressedChannelKeys = listOf("suppressed_key"),
+            suppressedChannelNames = listOf("Suppressed Channel")
+        )
+
+        val rawChannels = listOf(
+            LiveChannel(
+                id = "cms_ch_bein_2",
+                providerId = com.example.live.domain.usecases.ChannelCategoryGrouper.CMS_PROVIDER_ID,
+                name = "beIN SPORTS 2 HD",
+                streamUrl = "https://cdn.example.com/bein2.m3u8",
+                category = "beIN SPORTS"
+            ),
+            LiveChannel(
+                id = "cms_ch_bein_1",
+                providerId = com.example.live.domain.usecases.ChannelCategoryGrouper.CMS_PROVIDER_ID,
+                name = "beIN SPORTS 1 HD",
+                streamUrl = "https://cdn.example.com/bein1.m3u8",
+                category = "beIN SPORTS"
+            ),
+            LiveChannel(
+                id = "cms_ch_uncat",
+                providerId = com.example.live.domain.usecases.ChannelCategoryGrouper.CMS_PROVIDER_ID,
+                name = "Removed Outside Channel",
+                streamUrl = "https://cdn.example.com/outside.m3u8",
+                category = "Uncategorized"
+            ),
+            LiveChannel(
+                id = "dir_suppressed",
+                providerId = "prov_public_iptv_org",
+                name = "Suppressed Channel",
+                tvgId = "suppressed_key",
+                streamUrl = "https://cdn.example.com/suppressed.m3u8",
+                category = "General"
+            ),
+            LiveChannel(
+                id = "dir_mbc1",
+                providerId = "prov_public_iptv_org",
+                name = "MBC 1",
+                streamUrl = "https://cdn.example.com/mbc1.m3u8",
+                category = "General"
+            )
+        )
+
+        val visible = com.example.live.domain.usecases.ChannelCategoryGrouper.filterVisibleChannels(rawChannels, cmsState)
+        assertFalse(visible.any { it.id == "dir_suppressed" })
+
+        val directory = com.example.live.domain.usecases.ChannelCategoryGrouper.buildLiveDirectoryFolders(visible, cmsState)
+        assertEquals(2, directory.folders.size)
+        val beinFolder = directory.folders.first()
+        assertEquals("beIN SPORTS", beinFolder.name)
+        assertEquals("https://cdn.example.com/bein.png", beinFolder.imageUrl)
+        // Sorted by sortOrder (beIN 2 at slot 1, beIN 1 at slot 2)
+        assertEquals(listOf("cms_ch_bein_2", "cms_ch_bein_1"), beinFolder.channels.map { it.id })
+        // Strict isolation: categorized channels must NOT leak outside into uncategorizedChannels
+        assertTrue(directory.uncategorizedChannels.none { it.id in directory.categorizedChannelIds })
+        assertFalse(directory.uncategorizedChannels.any { it.id == "cms_ch_bein_1" || it.id == "dir_mbc1" })
+        // Explicitly removed CMS channel (categoryId == null) remains outside categories
+        assertEquals(listOf("cms_ch_uncat"), directory.uncategorizedChannels.map { it.id })
+
+        // When master switch is OFF, only CMS-activated channels stay visible
+        val masterOffVisible = com.example.live.domain.usecases.ChannelCategoryGrouper.filterVisibleChannels(
+            rawChannels,
+            cmsState.copy(channelsMasterEnabled = false)
+        )
+        assertTrue(masterOffVisible.all { it.providerId == com.example.live.domain.usecases.ChannelCategoryGrouper.CMS_PROVIDER_ID })
+        assertFalse(masterOffVisible.any { it.id == "dir_mbc1" })
+    }
+
+    @Test
+    fun `clicking categorize channels opens full page editor with picture upload search and save`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val aiVm = BeyondAiViewModel(app)
+        aiVm.repository.updateWorkspace {
+            AiWorkspaceState(
+                cmsBoard = CmsBoardSnapshot(
+                    channelsMasterEnabled = true,
+                    categories = listOf(
+                        CmsCategoryItem(id = "cat1", slug = "bein-sports", name = "beIN SPORTS", displayOrder = 1, isEnabled = true)
+                    ),
+                    channels = listOf(
+                        CmsChannelItem(
+                            id = "ch1",
+                            channelKey = "bein_1",
+                            categoryId = "cat1",
+                            name = "beIN SPORTS 1 HD",
+                            isPublished = true
+                        )
+                    )
+                )
+            )
+        }
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalAppStrings provides stringsFor(AppLanguage.EN)) {
+                BeyondSpoiledTheme {
+                    AdminChannelsCmsSection(aiViewModel = aiVm)
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("cms_open_categorizer_button").performClick()
+        composeRule.onNodeWithTag("cms_categorize_channels_page").assertIsDisplayed()
+        composeRule.onNodeWithTag("categorizer_upload_picture_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("categorizer_name_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("categorizer_save_category_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("cms_categorize_channels_page")
+            .performScrollToNode(androidx.compose.ui.test.hasTestTag("categorizer_search_input"))
+        composeRule.onNodeWithTag("categorizer_search_input").assertIsDisplayed()
     }
 }

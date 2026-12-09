@@ -308,7 +308,8 @@ class AiAssistantClient(
                                 name = c.optString("name"),
                                 displayOrder = c.optInt("display_order", i),
                                 isEnabled = c.optBoolean("is_enabled", true),
-                                iconName = c.optString("icon_name", "tv")
+                                iconName = c.optString("icon_name", "tv"),
+                                imageUrl = c.optString("image_url").takeIf { it.isNotBlank() && it != "null" }.orEmpty()
                             )
                         )
                     }

@@ -1,5 +1,6 @@
 package com.example.live.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -12,7 +13,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,9 +38,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
@@ -74,21 +76,26 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.example.live.data.api.ArabicSportsCatalog
 import com.example.live.data.models.LiveChannel
 import com.example.live.domain.models.LiveSectionTab
+import com.example.live.domain.usecases.LiveCategoryFolder
 import com.example.live.ui.LiveViewModel
 import com.example.live.ui.components.ChannelDetailsSheetDialog
 import com.example.live.ui.components.LiveChannelGridButton
@@ -129,6 +136,7 @@ fun LiveHubScreen(
     val favoriteCompetitions by viewModel.favoriteCompetitions.collectAsState()
 
     val displayedChannels by viewModel.displayedLiveChannels.collectAsState()
+    val categorizedDirectory by viewModel.categorizedLiveDirectory.collectAsState()
     val totalChannelCount by viewModel.totalChannelCount.collectAsState()
     val channelCategories by viewModel.channelCategories.collectAsState()
     val inspectedChannel by viewModel.inspectedChannel.collectAsState()
@@ -144,6 +152,7 @@ fun LiveHubScreen(
     val hasMoreOlderFixtures by viewModel.hasMoreOlderFixtures.collectAsState()
 
     var showFilterSheet by remember { mutableStateOf(false) }
+    var openedCategoryFolderId by rememberSaveable { mutableStateOf<String?>(null) }
 
     val activeFilterCount = remember(
         selectedChannelCategory,
@@ -159,11 +168,31 @@ fun LiveHubScreen(
         count
     }
 
+    val isTopLevelCategoriesMode = selectedTab == LiveSectionTab.ALL_CHANNELS &&
+        searchQuery.isBlank() &&
+        activeFilterCount == 0
+
+    val openedFolder = remember(openedCategoryFolderId, categorizedDirectory.folders, isTopLevelCategoriesMode) {
+        if (!isTopLevelCategoriesMode || openedCategoryFolderId.isNullOrBlank()) null
+        else categorizedDirectory.folders.firstOrNull {
+            it.id == openedCategoryFolderId || it.name.equals(openedCategoryFolderId, ignoreCase = true)
+        }
+    }
+
+    BackHandler(enabled = selectedTab == LiveSectionTab.ALL_CHANNELS && openedFolder != null) {
+        openedCategoryFolderId = null
+    }
+
     LaunchedEffect(Unit) {
         viewModel.onLiveHubOpened()
     }
 
     val channelRows = remember(displayedChannels) { displayedChannels.chunked(2) }
+    val folderRows = remember(categorizedDirectory.folders) { categorizedDirectory.folders.chunked(2) }
+    val uncategorizedRows = remember(categorizedDirectory.uncategorizedChannels) {
+        categorizedDirectory.uncategorizedChannels.chunked(2)
+    }
+    val openedFolderRows = remember(openedFolder) { openedFolder?.channels.orEmpty().chunked(2) }
     val listState = rememberLazyListState()
 
     LaunchedEffect(listState, selectedTab, channelRows.size, hasMoreRemoteChannels, isLoadingMoreChannels) {
@@ -515,6 +544,166 @@ fun LiveHubScreen(
                     items(
                         items = channelRows,
                         key = { pair -> "fixture_search_ch_${pair.joinToString("_") { it.id }}" }
+                    ) { pair ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = sidePadding),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            LiveChannelGridButton(
+                                channel = pair[0],
+                                onClick = { onWatchChannel(pair[0]) },
+                                onToggleFavorite = { viewModel.toggleFavorite(pair[0]) },
+                                onLongClick = { viewModel.inspectChannel(pair[0]) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (pair.size > 1) {
+                                LiveChannelGridButton(
+                                    channel = pair[1],
+                                    onClick = { onWatchChannel(pair[1]) },
+                                    onToggleFavorite = { viewModel.toggleFavorite(pair[1]) },
+                                    onLongClick = { viewModel.inspectChannel(pair[1]) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            } else {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            } else if (isTopLevelCategoriesMode && openedFolder != null) {
+                item(key = "opened_category_header") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = sidePadding, vertical = 6.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainer)
+                            .padding(horizontal = 10.dp, vertical = 10.dp)
+                            .testTag("live_opened_category_header"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        IconButton(
+                            onClick = { openedCategoryFolderId = null },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.backLabel)
+                        }
+                        if (openedFolder.imageUrl.isNotBlank()) {
+                            AsyncImage(
+                                model = openedFolder.imageUrl,
+                                contentDescription = openedFolder.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = openedFolder.name,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            Text(
+                                text = "${openedFolder.channels.size} channels",
+                                color = MaterialTheme.colorScheme.primary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+
+                items(
+                    items = openedFolderRows,
+                    key = { pair -> "cat_ch_${pair.joinToString("_") { it.id }}" },
+                    contentType = { "channel_row" }
+                ) { pair ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = sidePadding),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        LiveChannelGridButton(
+                            channel = pair[0],
+                            onClick = { onWatchChannel(pair[0]) },
+                            onToggleFavorite = { viewModel.toggleFavorite(pair[0]) },
+                            onLongClick = { viewModel.inspectChannel(pair[0]) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (pair.size > 1) {
+                            LiveChannelGridButton(
+                                channel = pair[1],
+                                onClick = { onWatchChannel(pair[1]) },
+                                onToggleFavorite = { viewModel.toggleFavorite(pair[1]) },
+                                onLongClick = { viewModel.inspectChannel(pair[1]) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        } else {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            } else if (isTopLevelCategoriesMode && (folderRows.isNotEmpty() || uncategorizedRows.isNotEmpty())) {
+                if (folderRows.isNotEmpty()) {
+                    item(key = "live_categories_section_title") {
+                        Text(
+                            text = "Categories (${categorizedDirectory.folders.size})",
+                            color = MaterialTheme.colorScheme.onBackground,
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.padding(horizontal = sidePadding, vertical = 4.dp)
+                        )
+                    }
+                    items(
+                        items = folderRows,
+                        key = { pair -> "folder_row_${pair.joinToString("_") { it.id }}" },
+                        contentType = { "folder_row" }
+                    ) { pair ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = sidePadding),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            LiveCategoryFolderCard(
+                                folder = pair[0],
+                                onClick = { openedCategoryFolderId = pair[0].id },
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (pair.size > 1) {
+                                LiveCategoryFolderCard(
+                                    folder = pair[1],
+                                    onClick = { openedCategoryFolderId = pair[1].id },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            } else {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+
+                // Strictly isolated: only uncategorized channels appear outside categories!
+                if (uncategorizedRows.isNotEmpty()) {
+                    item(key = "live_uncategorized_section_title") {
+                        Text(
+                            text = "Channels (${categorizedDirectory.uncategorizedChannels.size})",
+                            color = MaterialTheme.colorScheme.onBackground,
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.padding(horizontal = sidePadding, vertical = 4.dp)
+                        )
+                    }
+                    items(
+                        items = uncategorizedRows,
+                        key = { pair -> "uncat_row_${pair.joinToString("_") { it.id }}" },
+                        contentType = { "channel_row" }
                     ) { pair ->
                         Row(
                             modifier = Modifier
@@ -1200,3 +1389,79 @@ private fun FilterGroupSection(
         }
     }
 }
+
+@Composable
+private fun LiveCategoryFolderCard(
+    folder: LiveCategoryFolder,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val cs = MaterialTheme.colorScheme
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = cs.surfaceContainer,
+        tonalElevation = 1.dp,
+        modifier = modifier
+            .height(124.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .tvFocusable(shape = RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .testTag("live_category_folder_${folder.slug}")
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            if (folder.imageUrl.isNotBlank()) {
+                AsyncImage(
+                    model = folder.imageUrl,
+                    contentDescription = folder.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))
+                            )
+                        )
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(12.dp)
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(cs.primary.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.LiveTv, contentDescription = null, tint = cs.primary, modifier = Modifier.size(20.dp))
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = folder.name,
+                    color = if (folder.imageUrl.isNotBlank()) Color.White else cs.onSurface,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${folder.channels.size} channels",
+                    color = if (folder.imageUrl.isNotBlank()) Color(0xFFE2E8F0) else cs.primary,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+    }
+}
+

@@ -78,11 +78,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.beyond.ai.AiChatMessage
+import com.example.beyond.ai.AiProviderAutoDetector
 import com.example.beyond.ai.BeyondAiViewModel
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -325,21 +327,28 @@ fun AdminAiAssistantScreen(
         }
 
         if (!workspace.statusMessage.isNullOrBlank() || !voiceError.isNullOrBlank()) {
+            val isErr = !voiceError.isNullOrBlank() || workspace.isStatusError
             val banner = voiceError ?: workspace.statusMessage.orEmpty()
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 4.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(cs.surfaceContainerHighest)
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                    .background(if (isErr) cs.errorContainer else Color(0xFF14532D).copy(alpha = 0.85f))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(banner, color = cs.onSurface, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                Text(
+                    text = banner,
+                    color = if (isErr) cs.onErrorContainer else Color(0xFFDCFCE7),
+                    fontSize = 12.sp,
+                    modifier = Modifier.weight(1f)
+                )
                 Icon(
                     Icons.Rounded.Close,
                     contentDescription = "Dismiss status",
+                    tint = if (isErr) cs.onErrorContainer else Color(0xFFDCFCE7),
                     modifier = Modifier.size(16.dp).clickable {
                         aiViewModel.clearStatusMessage()
                         aiViewModel.clearVoiceError()
@@ -357,6 +366,10 @@ fun AdminAiAssistantScreen(
         ) {
             if (workspace.messages.isEmpty() && !workspace.isLoading) {
                 item {
+                    var quickKey by remember { mutableStateOf("") }
+                    val quickDetected = remember(quickKey) {
+                        if (quickKey.isNotBlank()) AiProviderAutoDetector.detectFromKey(quickKey) else null
+                    }
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -373,14 +386,53 @@ fun AdminAiAssistantScreen(
                         )
                         Text(
                             text = if (aiModels.isEmpty()) {
-                                "Connect an AI API via 'Add API' (Gemini, OpenAI, Anthropic, or OpenAI-compatible) to start general conversations, research, image tasks, and live Beyond administration."
+                                "Paste any AI API key below to start right away. One connection handles chat, coding, vision, images, live streams, and Beyond operations."
                             } else {
-                                "Ask anything — general questions, football, coding, web research, or inspecting & managing Beyond channels, subscriptions, and alerts."
+                                "Ask anything in one place — chat, web research, vision, image generation, stream inspection, and managing Beyond channels & config."
                             },
                             color = cs.onSurfaceVariant,
                             fontSize = 13.sp,
                             lineHeight = 19.sp
                         )
+
+                        if (aiModels.isEmpty()) {
+                            OutlinedTextField(
+                                value = quickKey,
+                                onValueChange = { quickKey = it },
+                                label = { Text("Paste API Key (Gemini, OpenAI, Claude, Groq)") },
+                                placeholder = { Text("AIza... / sk-... / sk-ant-...") },
+                                visualTransformation = PasswordVisualTransformation(),
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth().testTag("ai_quick_key_input")
+                            )
+                            if (quickDetected != null) {
+                                Text(
+                                    text = "Auto-detected: ${quickDetected.name} (${quickDetected.modelId})",
+                                    color = cs.primary,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = {
+                                        val k = quickKey
+                                        aiViewModel.saveQuickApiKey(k) { quickKey = "" }
+                                    },
+                                    enabled = !workspace.isBusy && quickKey.trim().isNotBlank(),
+                                    modifier = Modifier.weight(1f).testTag("ai_quick_save_button")
+                                ) {
+                                    Text(if (workspace.isBusy) "Connecting..." else "Save & Connect")
+                                }
+                                OutlinedButton(onClick = { showProvidersDialog = true }) {
+                                    Text("Custom Endpoint")
+                                }
+                            }
+                        }
+
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -388,7 +440,7 @@ fun AdminAiAssistantScreen(
                             listOf(
                                 "Who won the last Champions League?",
                                 "Check all managed channels and report any offline streams",
-                                "Inspect football system & highlight sources",
+                                "Generate a futuristic Beyond Sports stadium banner image",
                                 "Show recent subscriptions & revenue summary"
                             ).forEach { prompt ->
                                 FilterChip(
@@ -567,7 +619,7 @@ fun AdminAiAssistantScreen(
         AdminAiProvidersDialog(
             providers = workspace.providers,
             isBusy = workspace.isBusy,
-            onSaveProvider = { draft, key, done -> aiViewModel.saveProvider(draft, key, done) },
+            onSaveProvider = { draft, key, done -> aiViewModel.saveProvider(draft, key, onSaved = done) },
             onTestProvider = { aiViewModel.testProvider(it) },
             onToggleProvider = { id, en -> aiViewModel.toggleProvider(id, en) },
             onDeleteProvider = { aiViewModel.deleteProvider(it) },
@@ -677,11 +729,6 @@ private fun ChatMessageBubble(
                 .widthIn(max = 560.dp)
                 .clip(RoundedCornerShape(16.dp))
                 .background(if (isUser) cs.primaryContainer else cs.surfaceContainer)
-                .border(
-                    1.dp,
-                    if (isUser) cs.primary.copy(alpha = 0.25f) else cs.outlineVariant.copy(alpha = 0.3f),
-                    RoundedCornerShape(16.dp)
-                )
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {

@@ -1715,22 +1715,11 @@ internal fun BankLogoBadge(
             }.getOrNull()
         } else null
     }
-    val bundledDrawableRes: Int? = remember(displayName, trimmed) {
-        val hint = "$displayName $trimmed".lowercase(Locale.US)
-        when {
-            "bankily" in hint -> R.drawable.img_bank_bankily_1796722678094
-            "sedad" in hint -> R.drawable.img_bank_sedad_1796722678721
-            "masrivi" in hint -> R.drawable.img_bank_masrivi_1796722680587
-            "bimbank" in hint || "bim" in hint -> R.drawable.img_bank_bimbank_1796722679533
-            else -> null
-        }
-    }
-
     Box(
         modifier = Modifier
             .size(sizeDp.dp)
             .clip(RoundedCornerShape(10.dp))
-            .background(Color.White)
+            .background(if (decodedBitmap != null || trimmed.startsWith("http", ignoreCase = true)) Color.White else cs.primaryContainer)
             .padding(3.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -1751,20 +1740,12 @@ internal fun BankLogoBadge(
                     modifier = Modifier.fillMaxSize()
                 )
             }
-            bundledDrawableRes != null -> {
-                Image(
-                    painter = painterResource(bundledDrawableRes),
-                    contentDescription = displayName,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
             else -> {
                 Icon(
                     imageVector = Icons.Rounded.AccountBalance,
                     contentDescription = displayName,
-                    tint = cs.primary,
-                    modifier = Modifier.size((sizeDp * 0.62f).dp)
+                    tint = cs.onPrimaryContainer,
+                    modifier = Modifier.size((sizeDp * 0.58f).dp)
                 )
             }
         }

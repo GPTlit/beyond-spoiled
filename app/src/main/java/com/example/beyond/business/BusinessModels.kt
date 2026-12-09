@@ -559,7 +559,8 @@ data class CmsCategoryConfig(
     val slug: String,
     val iconName: String = "tv",
     val displayOrder: Int = 0,
-    val isEnabled: Boolean = true
+    val isEnabled: Boolean = true,
+    val imageUrl: String = ""
 )
 
 data class CmsChannelSourceConfig(
@@ -594,7 +595,9 @@ data class CmsLiveChannelsState(
     val channelsMasterEnabled: Boolean = true,
     val channelsCmsVersion: Int = 1,
     val categories: List<CmsCategoryConfig> = emptyList(),
-    val publishedChannels: List<CmsPublishedChannelConfig> = emptyList()
+    val publishedChannels: List<CmsPublishedChannelConfig> = emptyList(),
+    val suppressedChannelKeys: List<String> = emptyList(),
+    val suppressedChannelNames: List<String> = emptyList()
 )
 
 data class BeyondBootstrapState(

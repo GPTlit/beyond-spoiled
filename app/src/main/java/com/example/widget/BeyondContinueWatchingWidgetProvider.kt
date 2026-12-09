@@ -27,7 +27,7 @@ class BeyondContinueWatchingWidgetProvider : BaseBeyondWidgetProvider() {
             if (bmp != null) {
                 views.setImageViewBitmap(R.id.widget_cw_poster, bmp)
             } else {
-                views.setImageViewResource(R.id.widget_cw_poster, R.drawable.brothers_poster)
+                views.setImageViewResource(R.id.widget_cw_poster, R.drawable.beyond_logo_icon)
             }
 
             val pi = BeyondWidgetHelpers.watchMoviePendingIntent(
@@ -46,7 +46,12 @@ class BeyondContinueWatchingWidgetProvider : BaseBeyondWidgetProvider() {
             views.setTextViewText(R.id.widget_cw_title, fallback.title)
             views.setTextViewText(R.id.widget_cw_sub, "${fallback.year} · Tap to watch")
             views.setProgressBar(R.id.widget_cw_progress, 100, 0, false)
-            views.setImageViewResource(R.id.widget_cw_poster, R.drawable.brothers_poster)
+            val bmp = BeyondWidgetHelpers.loadBitmap(context, fallback.posterUrl, 200, 300)
+            if (bmp != null) {
+                views.setImageViewBitmap(R.id.widget_cw_poster, bmp)
+            } else {
+                views.setImageViewResource(R.id.widget_cw_poster, R.drawable.beyond_logo_icon)
+            }
             val pi = BeyondWidgetHelpers.watchMoviePendingIntent(
                 context = context,
                 id = fallback.id,

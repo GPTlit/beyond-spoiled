@@ -33,6 +33,13 @@ object LiveChannelDirectoryFilter {
                 channel.name.contains("bein", ignoreCase = true) || channel.category.contains("bein", ignoreCase = true)
             channel.providerId != "prov_beyond_cms" && selectedCategory.equals("MBC", ignoreCase = true) ->
                 channel.name.contains("mbc", ignoreCase = true) || channel.category.contains("mbc", ignoreCase = true)
+            channel.providerId != "prov_beyond_cms" && ChannelCategoryGrouper.inferSimilarityCategory(
+                channelName = channel.name,
+                rawCategory = channel.category,
+                isArabic = channel.isArabic,
+                isSports = channel.isSports,
+                isFootball = channel.isFootball
+            ).equals(selectedCategory, ignoreCase = true) -> true
             else -> false
         }
     }

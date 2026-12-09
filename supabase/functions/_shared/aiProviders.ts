@@ -1,5 +1,114 @@
 import { decryptProviderSecret, safePublicFetch, validatePublicHttpUrl } from "./aiSecurity.ts";
 
+export const UNIFIED_AI_CAPABILITIES = ["text", "vision", "tools", "image_gen", "audio", "video"];
+export const UNIFIED_AI_TASK_ROLES = ["general", "reasoning", "coding", "image_gen", "vision", "audio", "video"];
+
+export const DEFAULT_GEMINI_CHAT_MODEL = "gemini-3.5-flash-lite";
+export const GEMINI_CHAT_FALLBACK_MODELS = [
+  "gemini-3.5-flash-lite",
+  "gemini-3.8-flash",
+  "gemini-3.6-flash",
+  "gemini-2.5-flash-lite",
+] as const;
+export const GEMINI_IMAGE_FALLBACK_MODELS = [
+  "gemini-3.1-flash-image",
+  "gemini-3.1-flash-lite-image",
+  "gemini-3-pro-image",
+] as const;
+
+export function normalizeRawApiKey(rawKey: string): string {
+  let k = String(rawKey ?? "").trim();
+  // Strip accidental surrounding quotes from copy-paste
+  if ((k.startsWith('"') && k.endsWith('"')) || (k.startsWith("'") && k.endsWith("'"))) {
+    k = k.slice(1, -1).trim();
+  }
+  // Strip accidental env var prefix like GEMINI_API_KEY=AIza... or Bearer sk-...
+  const envMatch = k.match(/^(?:GEMINI_API_KEY|OPENAI_API_KEY|ANTHROPIC_API_KEY|API_KEY)\s*=\s*(.+)$/i);
+  if (envMatch?.[1]) {
+    k = envMatch[1].trim().replace(/^["']|["']$/g, "");
+  }
+  if (/^Bearer\s+/i.test(k)) {
+    k = k.replace(/^Bearer\s+/i, "").trim();
+  }
+  return k;
+}
+
+export function detectAiProviderFromKey(rawKey: string): {
+  confident: boolean;
+  name: string;
+  vendor: string;
+  baseUrl: string;
+  modelId: string;
+  authType: string;
+  authHeaderName: string;
+} {
+  const k = normalizeRawApiKey(rawKey);
+  if (/^AIza/i.test(k)) {
+    return {
+      confident: true,
+      name: "Google Gemini",
+      vendor: "gemini",
+      baseUrl: "https://generativelanguage.googleapis.com",
+      modelId: DEFAULT_GEMINI_CHAT_MODEL,
+      authType: "api_key",
+      authHeaderName: "x-goog-api-key",
+    };
+  }
+  if (k.startsWith("sk-ant-")) {
+    return {
+      confident: true,
+      name: "Anthropic Claude",
+      vendor: "anthropic",
+      baseUrl: "https://api.anthropic.com",
+      modelId: "claude-sonnet-4-20250514",
+      authType: "api_key",
+      authHeaderName: "x-api-key",
+    };
+  }
+  if (k.startsWith("gsk_")) {
+    return {
+      confident: true,
+      name: "Groq AI",
+      vendor: "openai_compatible",
+      baseUrl: "https://api.groq.com/openai/v1",
+      modelId: "llama-3.3-70b-versatile",
+      authType: "bearer",
+      authHeaderName: "Authorization",
+    };
+  }
+  if (k.startsWith("sk-or-")) {
+    return {
+      confident: true,
+      name: "OpenRouter AI",
+      vendor: "openai_compatible",
+      baseUrl: "https://openrouter.ai/api/v1",
+      modelId: "openai/gpt-4o-mini",
+      authType: "bearer",
+      authHeaderName: "Authorization",
+    };
+  }
+  if (k.startsWith("sk-")) {
+    return {
+      confident: true,
+      name: "OpenAI",
+      vendor: "openai",
+      baseUrl: "https://api.openai.com/v1",
+      modelId: "gpt-4o",
+      authType: "bearer",
+      authHeaderName: "Authorization",
+    };
+  }
+  return {
+    confident: false,
+    name: "Google Gemini",
+    vendor: "gemini",
+    baseUrl: "https://generativelanguage.googleapis.com",
+    modelId: DEFAULT_GEMINI_CHAT_MODEL,
+    authType: "api_key",
+    authHeaderName: "x-goog-api-key",
+  };
+}
+
 export interface ProviderRecord {
   id: string;
   name: string;
@@ -34,12 +143,12 @@ export interface ChatTurnMessage {
   images?: Array<{ mimeType: string; base64Data: string }>;
   toolCallId?: string;
   toolName?: string;
-  rawToolCalls?: Array<{ id: string; name: string; args: Record<string, unknown> }>;
+  rawToolCalls?: Array<{ id: string; name: string; args: Record<string, unknown>; thoughtSignature?: string }>;
 }
 
 export interface UnifiedModelResponse {
   text: string;
-  toolCalls: Array<{ id: string; name: string; args: Record<string, unknown> }>;
+  toolCalls: Array<{ id: string; name: string; args: Record<string, unknown>; thoughtSignature?: string }>;
   modelUsed: string;
   providerName: string;
 }
@@ -138,12 +247,151 @@ function buildAuthHeaders(
   return headers;
 }
 
+function normalizeBaseUrlForVendor(vendor: string, rawBaseUrl: string): string {
+  let clean = (rawBaseUrl || defaultBaseUrlForVendor(vendor)).trim().replace(/\/+$/, "");
+  if (vendor === "gemini") {
+    if (!clean || !clean.includes("googleapis.com")) {
+      clean = "https://generativelanguage.googleapis.com";
+    }
+    clean = clean.replace(/\/v1(?:beta)?$/i, "");
+  }
+  return clean;
+}
+
+export function isDeprecatedGeminiModel(modelId: string): boolean {
+  const m = modelId.trim().toLowerCase().replace(/^models\//, "");
+  return (
+    m === "gemini-2.5-flash" ||
+    m === "gemini-2.5-flash-preview" ||
+    m === "gemini-2.0-flash" ||
+    m === "gemini-2.0-flash-exp" ||
+    m === "gemini-3.5-flash" ||
+    /^gemini-1\./.test(m)
+  );
+}
+
+function isModelMismatchedForVendor(vendor: string, modelId: string): boolean {
+  const m = modelId.trim().toLowerCase();
+  if (!m) return true;
+  if (vendor === "gemini") {
+    return /^(gpt-|o1|o3|o4|claude-|llama-|dall-e|chatgpt)/.test(m) || isDeprecatedGeminiModel(m);
+  }
+  if (vendor === "openai") return /^(gemini-|claude-|imagen-)/.test(m);
+  if (vendor === "anthropic") return /^(gemini-|gpt-|o1|o3|o4|dall-e|imagen-)/.test(m);
+  return false;
+}
+
+function isBaseUrlMismatchedForVendor(vendor: string, baseUrl: string): boolean {
+  const u = baseUrl.trim().toLowerCase();
+  if (!u) return true;
+  if (vendor === "gemini") return !u.includes("googleapis.com") || /\/v1(?:beta)?$/i.test(u);
+  if (vendor === "openai") return u.includes("googleapis.com") || u.includes("anthropic.com");
+  if (vendor === "anthropic") return !u.includes("anthropic.com");
+  return false;
+}
+
+async function readJsonSafely(response: Response): Promise<{ json: any; rawText: string }> {
+  const rawText = await response.text();
+  if (!rawText || !rawText.trim()) {
+    return { json: null, rawText: "" };
+  }
+  try {
+    return { json: JSON.parse(rawText), rawText };
+  } catch {
+    return { json: null, rawText };
+  }
+}
+
+export function resolveEffectiveAiConnection(provider: ProviderRecord, rawSecret: string): {
+  secret: string;
+  vendor: string;
+  baseUrl: string;
+  modelId: string;
+  authType: string;
+  authHeaderName: string;
+  healedFromDetected: boolean;
+  detectedName: string;
+} {
+  const secret = normalizeRawApiKey(rawSecret);
+  let vendor = (provider.vendor || "gemini").toLowerCase();
+  let baseUrl = (provider.base_url || defaultBaseUrlForVendor(vendor)).trim().replace(/\/+$/, "");
+  let modelId = (provider.model_id || "").trim();
+  let authType = (provider.auth_type || "bearer").toLowerCase();
+  let authHeaderName = (provider.auth_header_name || "Authorization").trim();
+  let healedFromDetected = false;
+  let detectedName = provider.name;
+
+  if (provider.provider_kind !== "CUSTOM_API_TOOL" && secret) {
+    const detected = detectAiProviderFromKey(secret);
+    if (detected.confident) {
+      if (detected.vendor !== vendor) {
+        vendor = detected.vendor;
+        baseUrl = detected.baseUrl;
+        modelId = detected.modelId;
+        authType = detected.authType;
+        authHeaderName = detected.authHeaderName;
+        detectedName = detected.name;
+        healedFromDetected = true;
+      } else {
+        if (isBaseUrlMismatchedForVendor(vendor, baseUrl)) {
+          baseUrl = normalizeBaseUrlForVendor(vendor, detected.baseUrl);
+          healedFromDetected = true;
+        }
+        if (isModelMismatchedForVendor(vendor, modelId)) {
+          modelId = detected.modelId;
+          healedFromDetected = true;
+        }
+        if (authType !== detected.authType || authHeaderName !== detected.authHeaderName) {
+          authType = detected.authType;
+          authHeaderName = detected.authHeaderName;
+          healedFromDetected = true;
+        }
+      }
+    }
+  }
+
+  if (provider.provider_kind !== "CUSTOM_API_TOOL") {
+    const normalizedBase = normalizeBaseUrlForVendor(vendor, baseUrl);
+    if (normalizedBase !== baseUrl) {
+      baseUrl = normalizedBase;
+      healedFromDetected = true;
+    }
+    if (isModelMismatchedForVendor(vendor, modelId)) {
+      modelId = vendor === "gemini"
+        ? DEFAULT_GEMINI_CHAT_MODEL
+        : vendor === "anthropic"
+        ? "claude-sonnet-4-20250514"
+        : "gpt-4o";
+      healedFromDetected = true;
+    }
+  }
+
+  return { secret, vendor, baseUrl, modelId, authType, authHeaderName, healedFromDetected, detectedName };
+}
+
+function extractSuggestedGeminiModel(errText: string): string | null {
+  const match = errText.match(/models\/([a-z0-9][a-z0-9._-]+)/i);
+  return match?.[1] ? match[1].trim() : null;
+}
+
+function isGeminiModelUnavailableError(status: number, errMessage: string): boolean {
+  if (status === 404 || status === 410) return true;
+  const lower = errMessage.toLowerCase();
+  return (
+    (status === 400 || status === 403 || status === 429) &&
+    (lower.includes("no longer available") ||
+      lower.includes("not found") ||
+      lower.includes("deprecated") ||
+      lower.includes("please update your code") ||
+      lower.includes("not supported for generatecontent"))
+  );
+}
+
 export async function testProviderConnection(
   provider: ProviderRecord
-): Promise<{ ok: boolean; status: string; message: string }> {
-  const vendor = (provider.vendor || "openai_compatible").toLowerCase();
-  const baseUrl = (provider.base_url || defaultBaseUrlForVendor(vendor)).replace(/\/+$/, "");
-  const secret = await decryptProviderSecret(provider.encrypted_api_key);
+): Promise<{ ok: boolean; status: string; message: string; resolvedModelId?: string }> {
+  const rawSecret = await decryptProviderSecret(provider.encrypted_api_key);
+  const { secret, vendor, baseUrl, modelId } = resolveEffectiveAiConnection(provider, rawSecret);
 
   if (!baseUrl) {
     return { ok: false, status: "FAILED", message: "Endpoint / base URL is required" };
@@ -156,14 +404,98 @@ export async function testProviderConnection(
   try {
     if (vendor === "gemini") {
       if (!secret) return { ok: false, status: "FAILED", message: "Gemini API key is required" };
-      const model = (provider.model_id || "gemini-2.5-flash").trim().replace(/^models\//, "");
-      const testUrl = `${baseUrl}/v1beta/models/${encodeURIComponent(model)}?key=${encodeURIComponent(secret)}`;
-      const { response } = await safePublicFetch(testUrl, { method: "GET" }, 10_000);
-      const raw = await response.text();
-      if (!response.ok) {
-        return { ok: false, status: "FAILED", message: `HTTP ${response.status}: ${raw.slice(0, 220)}` };
+      const initialModel = (modelId || DEFAULT_GEMINI_CHAT_MODEL).trim().replace(/^models\//, "");
+      const tryProbeGemini = async (targetModel: string) => {
+        const probeUrl = `${baseUrl}/v1beta/models/${encodeURIComponent(targetModel)}:generateContent?key=${encodeURIComponent(secret)}`;
+        const { response } = await safePublicFetch(
+          probeUrl,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json", ...(provider.custom_headers_json ?? {}) },
+            body: JSON.stringify({
+              contents: [{ role: "user", parts: [{ text: "OK" }] }],
+              generationConfig: { maxOutputTokens: 4 },
+            }),
+          },
+          10_000
+        );
+        const { json, rawText } = await readJsonSafely(response);
+        const errMsg = String(json?.error?.message || rawText.slice(0, 260) || "");
+        return { response, errMsg, targetModel };
+      };
+
+      const tried = new Set<string>();
+      let firstFailure = { status: 0, errMsg: "" };
+      const queue = [initialModel, ...GEMINI_CHAT_FALLBACK_MODELS];
+
+      while (queue.length > 0) {
+        const candidate = queue.shift()!;
+        if (!candidate || tried.has(candidate)) continue;
+        tried.add(candidate);
+
+        const res = await tryProbeGemini(candidate);
+        if (res.response.ok) {
+          return {
+            ok: true,
+            status: "OK",
+            message: `Connected to Gemini (${candidate})`,
+            resolvedModelId: candidate,
+          };
+        }
+        if (!firstFailure.status) {
+          firstFailure = { status: res.response.status, errMsg: res.errMsg };
+        }
+        const suggested = extractSuggestedGeminiModel(res.errMsg);
+        if (suggested && !tried.has(suggested)) {
+          queue.unshift(suggested);
+        }
+        if (!isGeminiModelUnavailableError(res.response.status, res.errMsg)) {
+          return {
+            ok: false,
+            status: "FAILED",
+            message: `HTTP ${res.response.status}: ${res.errMsg || "Gemini request failed"}`,
+          };
+        }
       }
-      return { ok: true, status: "OK", message: `Connected to Gemini (${model})` };
+
+      // Final fallback: list available models and probe first supported generateContent flash model
+      const listUrl = `${baseUrl}/v1beta/models?key=${encodeURIComponent(secret)}`;
+      const { response: listResp } = await safePublicFetch(listUrl, { method: "GET" }, 10_000);
+      const { json: listJson, rawText: listRaw } = await readJsonSafely(listResp);
+      if (listResp.ok) {
+        const modelsList: any[] = Array.isArray(listJson?.models) ? listJson.models : [];
+        const supported = modelsList
+          .filter((m) =>
+            Array.isArray(m?.supportedGenerationMethods) &&
+            m.supportedGenerationMethods.includes("generateContent")
+          )
+          .map((m) => String(m?.name ?? "").replace(/^models\//, ""))
+          .filter((n) => n && !tried.has(n));
+        const candidateList = [
+          ...supported.filter((n) => n.includes("flash-lite") || n.includes("flash")),
+          ...supported.filter((n) => !n.includes("flash")),
+        ].slice(0, 4);
+        for (const candidate of candidateList) {
+          const res = await tryProbeGemini(candidate);
+          if (res.response.ok) {
+            return {
+              ok: true,
+              status: "OK",
+              message: `Connected to Gemini (${candidate})`,
+              resolvedModelId: candidate,
+            };
+          }
+        }
+      } else {
+        const listErrMsg = listJson?.error?.message || listRaw.slice(0, 220) || "Empty response";
+        return { ok: false, status: "FAILED", message: `HTTP ${listResp.status}: ${listErrMsg}` };
+      }
+
+      return {
+        ok: false,
+        status: "FAILED",
+        message: `HTTP ${firstFailure.status || 404}: ${firstFailure.errMsg || "No compatible Gemini model responded"}`,
+      };
     }
 
     if (vendor === "anthropic") {
@@ -231,13 +563,24 @@ export async function runProviderChatTurn(params: {
   tools: ToolDefinition[];
 }): Promise<UnifiedModelResponse> {
   const { provider, systemPrompt, messages, tools } = params;
-  const vendor = (provider.vendor || "openai_compatible").toLowerCase();
-  const baseUrl = (provider.base_url || defaultBaseUrlForVendor(vendor)).replace(/\/+$/, "");
-  const secret = await decryptProviderSecret(provider.encrypted_api_key);
-  const modelId = (provider.model_id || (vendor === "gemini" ? "gemini-2.5-flash" : vendor === "anthropic" ? "claude-sonnet-4-20250514" : "gpt-4o-mini")).trim();
+  const rawSecret = await decryptProviderSecret(provider.encrypted_api_key);
+  const effective = resolveEffectiveAiConnection(provider, rawSecret);
+  const vendor = effective.vendor;
+  const baseUrl = effective.baseUrl;
+  const secret = effective.secret;
+  const effectiveProvider: ProviderRecord = effective.healedFromDetected
+    ? {
+        ...provider,
+        vendor: effective.vendor,
+        base_url: effective.baseUrl,
+        model_id: effective.modelId,
+        auth_type: effective.authType,
+        auth_header_name: effective.authHeaderName,
+      }
+    : provider;
+  const modelId = (effective.modelId || (vendor === "gemini" ? DEFAULT_GEMINI_CHAT_MODEL : vendor === "anthropic" ? "claude-sonnet-4-20250514" : "gpt-4o-mini")).trim();
 
   if (vendor === "gemini") {
-    const url = `${baseUrl}/v1beta/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(secret)}`;
     const contents: any[] = [];
     for (const m of messages) {
       if (m.role === "user") {
@@ -253,7 +596,11 @@ export async function runProviderChatTurn(params: {
         const parts: any[] = [];
         if (m.content) parts.push({ text: m.content });
         for (const tc of m.rawToolCalls ?? []) {
-          parts.push({ functionCall: { name: tc.name, args: tc.args } });
+          const partObj: Record<string, unknown> = { functionCall: { name: tc.name, args: tc.args } };
+          if (tc.thoughtSignature) {
+            partObj.thoughtSignature = tc.thoughtSignature;
+          }
+          parts.push(partObj);
         }
         if (parts.length > 0) contents.push({ role: "model", parts });
       } else if (m.role === "tool") {
@@ -294,25 +641,58 @@ export async function runProviderChatTurn(params: {
       ];
     }
 
-    const { response } = await safePublicFetch(
-      url,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...(provider.custom_headers_json ?? {}) },
-        body: JSON.stringify(payload),
-      },
-      45_000
-    );
-    const json = await response.json();
-    if (!response.ok) {
-      throw new Error(json?.error?.message || `Gemini HTTP ${response.status}`);
+    const cleanModelId = modelId.replace(/^models\//, "");
+    const invokeGeminiChat = async (targetModel: string) => {
+      const url = `${baseUrl}/v1beta/models/${encodeURIComponent(targetModel)}:generateContent?key=${encodeURIComponent(secret)}`;
+      const { response } = await safePublicFetch(
+        url,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...(provider.custom_headers_json ?? {}) },
+          body: JSON.stringify(payload),
+        },
+        45_000
+      );
+      const { json, rawText } = await readJsonSafely(response);
+      return { response, json, rawText, targetModel };
+    };
+
+    const triedModels = new Set<string>();
+    const modelQueue = [cleanModelId, ...GEMINI_CHAT_FALLBACK_MODELS];
+    let res = await invokeGeminiChat(modelQueue.shift()!);
+    triedModels.add(res.targetModel);
+
+    while (!res.response.ok) {
+      const errMsg = String(res.json?.error?.message || res.rawText || "");
+      const suggested = extractSuggestedGeminiModel(errMsg);
+      if (suggested && !triedModels.has(suggested)) {
+        modelQueue.unshift(suggested);
+      }
+      if (!isGeminiModelUnavailableError(res.response.status, errMsg)) {
+        break;
+      }
+      const nextModel = modelQueue.find((m) => m && !triedModels.has(m));
+      if (!nextModel) break;
+      triedModels.add(nextModel);
+      res = await invokeGeminiChat(nextModel);
     }
+
+    if (!res.response.ok) {
+      throw new Error(
+        res.json?.error?.message ||
+          (res.rawText ? `Gemini HTTP ${res.response.status}: ${res.rawText.slice(0, 220)}` : `Gemini HTTP ${res.response.status}`)
+      );
+    }
+    if (!res.json) {
+      throw new Error(`Gemini returned a non-JSON response (HTTP ${res.response.status})`);
+    }
+    const json = res.json;
     const candidateParts = json?.candidates?.[0]?.content?.parts ?? [];
     const textChunks: string[] = [];
-    const toolCalls: Array<{ id: string; name: string; args: Record<string, unknown> }> = [];
+    const toolCalls: Array<{ id: string; name: string; args: Record<string, unknown>; thoughtSignature?: string }> = [];
     for (let i = 0; i < candidateParts.length; i++) {
       const part = candidateParts[i];
-      if (typeof part?.text === "string" && part.text) {
+      if (typeof part?.text === "string" && part.text && !part?.thought) {
         textChunks.push(part.text);
       }
       if (part?.functionCall?.name) {
@@ -320,13 +700,14 @@ export async function runProviderChatTurn(params: {
           id: `gem_${Date.now()}_${i}`,
           name: String(part.functionCall.name),
           args: (part.functionCall.args ?? {}) as Record<string, unknown>,
+          thoughtSignature: typeof part?.thoughtSignature === "string" ? part.thoughtSignature : undefined,
         });
       }
     }
     return {
       text: textChunks.join("\n").trim(),
       toolCalls,
-      modelUsed: modelId,
+      modelUsed: res.targetModel,
       providerName: provider.name,
     };
   }
@@ -387,9 +768,12 @@ export async function runProviderChatTurn(params: {
       },
       45_000
     );
-    const json = await response.json();
+    const { json, rawText } = await readJsonSafely(response);
     if (!response.ok) {
-      throw new Error(json?.error?.message || `Anthropic HTTP ${response.status}`);
+      throw new Error(json?.error?.message || (rawText ? `Anthropic HTTP ${response.status}: ${rawText.slice(0, 220)}` : `Anthropic HTTP ${response.status}`));
+    }
+    if (!json) {
+      throw new Error(`Anthropic returned a non-JSON response (HTTP ${response.status})`);
     }
     const blocks = Array.isArray(json?.content) ? json.content : [];
     const textChunks: string[] = [];
@@ -450,7 +834,7 @@ export async function runProviderChatTurn(params: {
   const chatUrl = baseUrl.endsWith("/chat/completions") ? baseUrl : `${baseUrl}/chat/completions`;
   const headers = {
     "Content-Type": "application/json",
-    ...buildAuthHeaders(provider, secret),
+    ...buildAuthHeaders(effectiveProvider, secret),
   };
   const payload: Record<string, unknown> = {
     model: modelId,
@@ -470,9 +854,12 @@ export async function runProviderChatTurn(params: {
     { method: "POST", headers, body: JSON.stringify(payload) },
     45_000
   );
-  const json = await response.json();
+  const { json, rawText } = await readJsonSafely(response);
   if (!response.ok) {
-    throw new Error(json?.error?.message || `Provider HTTP ${response.status}`);
+    throw new Error(json?.error?.message || (rawText ? `Provider HTTP ${response.status}: ${rawText.slice(0, 220)}` : `Provider HTTP ${response.status}`));
+  }
+  if (!json) {
+    throw new Error(`Provider returned a non-JSON response (HTTP ${response.status})`);
   }
   const choiceMsg = json?.choices?.[0]?.message ?? {};
   const rawCalls = Array.isArray(choiceMsg?.tool_calls) ? choiceMsg.tool_calls : [];
@@ -500,15 +887,44 @@ export async function runProviderChatTurn(params: {
   };
 }
 
+function resolveImageModelForVendor(vendor: string, configuredModelId: string): string {
+  const clean = configuredModelId.trim();
+  if (vendor === "gemini") {
+    if (clean.includes("imagen") || (clean.includes("-image") && !clean.includes("2.0-flash-exp"))) {
+      return clean;
+    }
+    return GEMINI_IMAGE_FALLBACK_MODELS[0];
+  }
+  if (clean.includes("image") || clean.includes("dall-e") || clean.includes("flux")) {
+    return clean;
+  }
+  return "gpt-image-1";
+}
+
 export async function runImageGeneration(params: {
   provider: ProviderRecord;
   prompt: string;
 }): Promise<{ dataUrl?: string; remoteUrl?: string; caption: string; modelUsed: string; providerName: string }> {
   const { provider, prompt } = params;
-  const vendor = (provider.vendor || "openai").toLowerCase();
-  const baseUrl = (provider.base_url || defaultBaseUrlForVendor(vendor)).replace(/\/+$/, "");
-  const secret = await decryptProviderSecret(provider.encrypted_api_key);
-  const modelId = (provider.model_id || (vendor === "gemini" ? "gemini-2.0-flash-exp-image-generation" : "gpt-image-1")).trim();
+  const rawSecret = await decryptProviderSecret(provider.encrypted_api_key);
+  const effective = resolveEffectiveAiConnection(provider, rawSecret);
+  const vendor = effective.vendor;
+  if (vendor === "anthropic") {
+    throw new Error("Anthropic Claude does not offer an image generation endpoint. Add a Gemini or OpenAI API key to generate images alongside Claude.");
+  }
+  const baseUrl = effective.baseUrl;
+  const secret = effective.secret;
+  const effectiveProvider: ProviderRecord = effective.healedFromDetected
+    ? {
+        ...provider,
+        vendor: effective.vendor,
+        base_url: effective.baseUrl,
+        model_id: effective.modelId,
+        auth_type: effective.authType,
+        auth_header_name: effective.authHeaderName,
+      }
+    : provider;
+  const modelId = resolveImageModelForVendor(vendor, effective.modelId || "");
 
   if (vendor === "gemini") {
     if (modelId.includes("imagen")) {
@@ -525,8 +941,8 @@ export async function runImageGeneration(params: {
         },
         45_000
       );
-      const json = await response.json();
-      if (!response.ok) throw new Error(json?.error?.message || `Imagen HTTP ${response.status}`);
+      const { json, rawText } = await readJsonSafely(response);
+      if (!response.ok) throw new Error(json?.error?.message || (rawText ? `Imagen HTTP ${response.status}: ${rawText.slice(0, 220)}` : `Imagen HTTP ${response.status}`));
       const b64 = json?.predictions?.[0]?.bytesBase64Encoded;
       if (!b64) throw new Error("No image returned from Imagen");
       return {
@@ -536,22 +952,47 @@ export async function runImageGeneration(params: {
         providerName: provider.name,
       };
     } else {
-      const url = `${baseUrl}/v1beta/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(secret)}`;
-      const { response } = await safePublicFetch(
-        url,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: { responseModalities: ["TEXT", "IMAGE"] },
-          }),
-        },
-        45_000
-      );
-      const json = await response.json();
-      if (!response.ok) throw new Error(json?.error?.message || `Gemini Image HTTP ${response.status}`);
-      const parts = json?.candidates?.[0]?.content?.parts ?? [];
+      const invokeGeminiImage = async (targetModel: string) => {
+        const url = `${baseUrl}/v1beta/models/${encodeURIComponent(targetModel)}:generateContent?key=${encodeURIComponent(secret)}`;
+        const { response } = await safePublicFetch(
+          url,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: prompt }] }],
+              generationConfig: { responseModalities: ["TEXT", "IMAGE"] },
+            }),
+          },
+          45_000
+        );
+        const { json, rawText } = await readJsonSafely(response);
+        return { response, json, rawText, targetModel };
+      };
+
+      const tried = new Set<string>();
+      const queue = [modelId, ...GEMINI_IMAGE_FALLBACK_MODELS];
+      let attempt = await invokeGeminiImage(queue.shift()!);
+      tried.add(attempt.targetModel);
+
+      while (!attempt.response.ok) {
+        const errMsg = String(attempt.json?.error?.message || attempt.rawText || "");
+        const suggested = extractSuggestedGeminiModel(errMsg);
+        if (suggested && !tried.has(suggested)) queue.unshift(suggested);
+        if (!isGeminiModelUnavailableError(attempt.response.status, errMsg)) break;
+        const nextModel = queue.find((m) => m && !tried.has(m));
+        if (!nextModel) break;
+        tried.add(nextModel);
+        attempt = await invokeGeminiImage(nextModel);
+      }
+
+      if (!attempt.response.ok) {
+        throw new Error(
+          attempt.json?.error?.message ||
+            (attempt.rawText ? `Gemini Image HTTP ${attempt.response.status}: ${attempt.rawText.slice(0, 220)}` : `Gemini Image HTTP ${attempt.response.status}`)
+        );
+      }
+      const parts = attempt.json?.candidates?.[0]?.content?.parts ?? [];
       let dataUrl: string | undefined;
       let text = "";
       for (const part of parts) {
@@ -565,32 +1006,45 @@ export async function runImageGeneration(params: {
       return {
         dataUrl,
         caption: text || prompt,
-        modelUsed: modelId,
+        modelUsed: attempt.targetModel,
         providerName: provider.name,
       };
     }
   }
 
-  // OpenAI / compatible images API
+  // OpenAI / compatible images API (automatically fallback from gpt-image-1 to dall-e-3 if org unverified)
   const imgUrl = baseUrl.endsWith("/images/generations") ? baseUrl : `${baseUrl}/images/generations`;
-  const headers = { "Content-Type": "application/json", ...buildAuthHeaders(provider, secret) };
-  const { response } = await safePublicFetch(
-    imgUrl,
-    {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        model: modelId,
-        prompt,
-        n: 1,
-        size: "1024x1024",
-      }),
-    },
-    45_000
-  );
-  const json = await response.json();
-  if (!response.ok) throw new Error(json?.error?.message || `Image API HTTP ${response.status}`);
-  const item = json?.data?.[0];
+  const headers = { "Content-Type": "application/json", ...buildAuthHeaders(effectiveProvider, secret) };
+  const attemptGenerate = async (targetModel: string) => {
+    const { response } = await safePublicFetch(
+      imgUrl,
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          model: targetModel,
+          prompt,
+          n: 1,
+          size: "1024x1024",
+        }),
+      },
+      45_000
+    );
+    const { json, rawText } = await readJsonSafely(response);
+    return { response, json, rawText, targetModel };
+  };
+
+  let attempt = await attemptGenerate(modelId);
+  if (!attempt.response.ok && modelId === "gpt-image-1") {
+    attempt = await attemptGenerate("dall-e-3");
+  }
+  if (!attempt.response.ok) {
+    throw new Error(
+      attempt.json?.error?.message ||
+        (attempt.rawText ? `Image API HTTP ${attempt.response.status}: ${attempt.rawText.slice(0, 220)}` : `Image API HTTP ${attempt.response.status}`)
+    );
+  }
+  const item = attempt.json?.data?.[0];
   const b64 = item?.b64_json;
   const remote = item?.url;
   if (!b64 && !remote) throw new Error("No image payload returned");
@@ -598,7 +1052,7 @@ export async function runImageGeneration(params: {
     dataUrl: b64 ? `data:image/png;base64,${b64}` : undefined,
     remoteUrl: remote ? String(remote) : undefined,
     caption: String(item?.revised_prompt ?? prompt),
-    modelUsed: modelId,
+    modelUsed: attempt.targetModel,
     providerName: provider.name,
   };
 }

@@ -97,15 +97,12 @@ async function fetchPublishedChannelsBundle(supabase: any, globalConfig: any) {
     const [{ data: categories, error: catErr }, { data: channels, error: chErr }, { data: sources, error: srcErr }] = await Promise.all([
       supabase
         .from("beyond_channel_categories")
-        .select("id,name,slug,icon_name,display_order,is_enabled")
-        .eq("is_enabled", true)
+        .select("id,name,slug,icon_name,image_url,display_order,is_enabled")
         .order("display_order")
         .order("name"),
       supabase
         .from("beyond_managed_channels")
-        .select("id,channel_key,category_id,name,logo_url,country_code,language,sort_order,health_status")
-        .eq("is_enabled", true)
-        .eq("is_published", true)
+        .select("id,channel_key,category_id,name,logo_url,country_code,language,sort_order,health_status,is_enabled,is_published")
         .order("sort_order")
         .order("name"),
       supabase
@@ -120,9 +117,10 @@ async function fetchPublishedChannelsBundle(supabase: any, globalConfig: any) {
       throw catErr || chErr || srcErr;
     }
 
-    const enabledCategoryIds = new Set((categories ?? []).map((c: any) => String(c.id)));
+    const enabledCategories = (categories ?? []).filter((c: any) => c.is_enabled !== false);
+    const enabledCategoryIds = new Set(enabledCategories.map((c: any) => String(c.id)));
     const categoryNameMap = new Map<string, string>();
-    for (const c of categories ?? []) {
+    for (const c of enabledCategories) {
       categoryNameMap.set(String(c.id), String(c.name ?? "Live"));
     }
 
@@ -135,11 +133,21 @@ async function fetchPublishedChannelsBundle(supabase: any, globalConfig: any) {
       sourcesByChannel.set(chId, list);
     }
 
+    const suppressedChannelKeys: string[] = [];
+    const suppressedChannelNames: string[] = [];
+
     const publishedChannels = (channels ?? [])
       .filter((ch: any) => {
-        if (ch.category_id && !enabledCategoryIds.has(String(ch.category_id))) return false;
         const chSources = sourcesByChannel.get(String(ch.id)) ?? [];
-        return chSources.length > 0;
+        const categoryBlocked = Boolean(ch.category_id && !enabledCategoryIds.has(String(ch.category_id)));
+        const isAllowed = ch.is_enabled !== false && ch.is_published === true && !categoryBlocked && chSources.length > 0;
+        if (!isAllowed) {
+          const ck = String(ch.channel_key ?? "").trim();
+          const nm = String(ch.name ?? "").trim();
+          if (ck) suppressedChannelKeys.push(ck);
+          if (nm) suppressedChannelNames.push(nm);
+        }
+        return isAllowed;
       })
       .map((ch: any) => ({
         ...ch,
@@ -153,8 +161,10 @@ async function fetchPublishedChannelsBundle(supabase: any, globalConfig: any) {
     return {
       channelsMasterEnabled: globalConfig?.channels_master_enabled !== false,
       channelsCmsVersion: Number(globalConfig?.channels_cms_version ?? 1) || 1,
-      channelCategories: categories ?? [],
+      channelCategories: enabledCategories,
       publishedChannels,
+      suppressedChannelKeys,
+      suppressedChannelNames,
     };
   } catch {
     return {
@@ -162,6 +172,8 @@ async function fetchPublishedChannelsBundle(supabase: any, globalConfig: any) {
       channelsCmsVersion: Number(globalConfig?.channels_cms_version ?? 1) || 1,
       channelCategories: [],
       publishedChannels: [],
+      suppressedChannelKeys: [],
+      suppressedChannelNames: [],
     };
   }
 }

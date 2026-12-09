@@ -22,7 +22,8 @@ data class AiWorkspaceState(
     val healthReports: List<ChannelHealthReport> = emptyList(),
     val cmsBoard: CmsBoardSnapshot = CmsBoardSnapshot(),
     val lastInspection: CmsStreamInspection? = null,
-    val statusMessage: String? = null
+    val statusMessage: String? = null,
+    val isStatusError: Boolean = false
 )
 
 class BeyondAiRepository(
@@ -38,7 +39,7 @@ class BeyondAiRepository(
     }
 
     fun clearStatus() {
-        _workspace.value = _workspace.value.copy(statusMessage = null)
+        _workspace.value = _workspace.value.copy(statusMessage = null, isStatusError = false)
     }
 
     suspend fun bootstrapAi(conversationId: String? = null): Result<AiWorkspaceState> {
@@ -81,7 +82,11 @@ class BeyondAiRepository(
             _workspace.value = next
             next
         }.onFailure { err ->
-            _workspace.value = _workspace.value.copy(isLoading = false, statusMessage = err.message)
+            _workspace.value = _workspace.value.copy(
+                isLoading = false,
+                statusMessage = err.message ?: "Failed to load AI workspace.",
+                isStatusError = true
+            )
         }
     }
 
@@ -94,12 +99,16 @@ class BeyondAiRepository(
             val msgs = parseArray(json.optJSONArray("messages"), AiAssistantClient::parseMessage)
             _workspace.value = _workspace.value.copy(isLoading = false, messages = msgs)
         }.onFailure { err ->
-            _workspace.value = _workspace.value.copy(isLoading = false, statusMessage = err.message)
+            _workspace.value = _workspace.value.copy(
+                isLoading = false,
+                statusMessage = err.message ?: "Failed to open conversation.",
+                isStatusError = true
+            )
         }
     }
 
     suspend fun createConversation(title: String = "New Chat"): Result<AiConversation> {
-        _workspace.value = _workspace.value.copy(isBusy = true)
+        _workspace.value = _workspace.value.copy(isBusy = true, isStatusError = false)
         return client.invokeAiApi(
             "create_conversation",
             JSONObject().apply {
@@ -112,11 +121,16 @@ class BeyondAiRepository(
                 isBusy = false,
                 conversations = listOf(conv) + _workspace.value.conversations.filterNot { it.id == conv.id },
                 activeConversationId = conv.id,
-                messages = emptyList()
+                messages = emptyList(),
+                isStatusError = false
             )
             conv
         }.onFailure { err ->
-            _workspace.value = _workspace.value.copy(isBusy = false, statusMessage = err.message)
+            _workspace.value = _workspace.value.copy(
+                isBusy = false,
+                statusMessage = err.message ?: "Failed to create conversation.",
+                isStatusError = true
+            )
         }
     }
 
@@ -130,11 +144,17 @@ class BeyondAiRepository(
             _workspace.value = _workspace.value.copy(
                 conversations = remaining,
                 activeConversationId = nextId,
-                messages = if (nextId == null) emptyList() else _workspace.value.messages
+                messages = if (nextId == null) emptyList() else _workspace.value.messages,
+                isStatusError = false
             )
             if (nextId != null && nextId != conversationId) {
                 loadConversation(nextId)
             }
+        }.onFailure { err ->
+            _workspace.value = _workspace.value.copy(
+                statusMessage = err.message ?: "Failed to delete conversation.",
+                isStatusError = true
+            )
         }
     }
 
@@ -142,20 +162,47 @@ class BeyondAiRepository(
         draft: AiProviderConfig,
         rawApiKey: String
     ): Result<AiProviderConfig> {
-        _workspace.value = _workspace.value.copy(isBusy = true)
+        _workspace.value = _workspace.value.copy(isBusy = true, isStatusError = false)
+        val isCustomTool = draft.isCustomApiTool
+        val normalizedApiKey = AiProviderAutoDetector.normalizeApiKey(rawApiKey)
+        val detected = if (!isCustomTool && normalizedApiKey.isNotBlank()) {
+            AiProviderAutoDetector.detectFromKey(normalizedApiKey)
+        } else {
+            null
+        }
+        val forceAlignDetected = detected != null && detected.isConfident
+        val effectiveVendor = if (forceAlignDetected) detected!!.vendor else draft.vendor
+        val effectiveBaseUrl = if (forceAlignDetected) detected!!.baseUrl else draft.baseUrl
+        val effectiveModelId = if (forceAlignDetected) detected!!.modelId else draft.modelId
+        val effectiveAuthType = if (forceAlignDetected) detected!!.authType else draft.authType
+        val effectiveAuthHeaderName = if (forceAlignDetected) detected!!.authHeaderName else draft.authHeaderName
+        val effectiveName = if (forceAlignDetected && (
+                draft.name.isBlank() ||
+                    (draft.name.equals("OpenAI", ignoreCase = true) && detected!!.vendor != "openai") ||
+                    (draft.name.equals("Google Gemini", ignoreCase = true) && detected!!.vendor != "gemini") ||
+                    (draft.name.equals("Anthropic Claude", ignoreCase = true) && detected!!.vendor != "anthropic")
+                )
+        ) {
+            detected!!.name
+        } else {
+            draft.name
+        }
+
+        val resolvedCapabilities = if (isCustomTool) emptyList() else AiProviderAutoDetector.UNIFIED_CAPABILITIES
+        val resolvedTaskRoles = if (isCustomTool) emptyList() else AiProviderAutoDetector.UNIFIED_TASK_ROLES
         val payload = JSONObject().apply {
             if (draft.id.isNotBlank()) put("id", draft.id)
-            put("name", draft.name.trim())
-            put("providerKind", draft.providerKind)
-            put("vendor", draft.vendor)
-            put("baseUrl", draft.baseUrl.trim())
-            put("modelId", draft.modelId.trim())
-            put("authType", draft.authType)
-            put("authHeaderName", draft.authHeaderName.trim().ifBlank { "Authorization" })
-            if (rawApiKey.isNotBlank()) put("apiKey", rawApiKey.trim())
+            if (effectiveName.isNotBlank()) put("name", effectiveName.trim())
+            put("providerKind", if (isCustomTool) "CUSTOM_API_TOOL" else "AI_LLM")
+            if (effectiveVendor.isNotBlank()) put("vendor", effectiveVendor)
+            if (effectiveBaseUrl.isNotBlank()) put("baseUrl", effectiveBaseUrl.trim())
+            if (effectiveModelId.isNotBlank()) put("modelId", effectiveModelId.trim())
+            if (effectiveAuthType.isNotBlank()) put("authType", effectiveAuthType)
+            if (effectiveAuthHeaderName.isNotBlank()) put("authHeaderName", effectiveAuthHeaderName.trim())
+            if (normalizedApiKey.isNotBlank()) put("apiKey", normalizedApiKey)
             put("customHeaders", JSONObject(draft.customHeaders))
-            put("capabilities", JSONArray(draft.capabilities))
-            put("taskRoles", JSONArray(draft.taskRoles))
+            put("capabilities", JSONArray(resolvedCapabilities))
+            put("taskRoles", JSONArray(resolvedTaskRoles))
             put("isEnabled", draft.isEnabled)
             put("isDefault", draft.isDefault)
             put("isFallback", draft.isFallback)
@@ -164,23 +211,36 @@ class BeyondAiRepository(
             val saved = AiAssistantClient.parseProvider(json.getJSONObject("provider"))
             val updatedList = (_workspace.value.providers.filterNot { it.id == saved.id } + saved)
                 .map { p ->
-                    if (saved.isDefault && p.id != saved.id && p.providerKind == saved.providerKind) p.copy(isDefault = false)
-                    else p
+                    if (saved.isDefault && !saved.isCustomApiTool && p.id != saved.id && !p.isCustomApiTool) {
+                        p.copy(isDefault = false)
+                    } else {
+                        p
+                    }
                 }
+            val nextSelectedId = if (!saved.isCustomApiTool && saved.isEnabled && (saved.isDefault || _workspace.value.selectedProviderId == null)) {
+                saved.id
+            } else {
+                _workspace.value.selectedProviderId
+            }
             _workspace.value = _workspace.value.copy(
                 isBusy = false,
                 providers = updatedList,
-                selectedProviderId = if (!saved.isCustomApiTool && saved.isEnabled && _workspace.value.selectedProviderId == null) saved.id else _workspace.value.selectedProviderId,
-                statusMessage = "Saved API '${saved.name}'."
+                selectedProviderId = nextSelectedId,
+                statusMessage = "Saved API '${saved.name}'.",
+                isStatusError = false
             )
             saved
         }.onFailure { err ->
-            _workspace.value = _workspace.value.copy(isBusy = false, statusMessage = err.message)
+            _workspace.value = _workspace.value.copy(
+                isBusy = false,
+                statusMessage = err.message ?: "Failed to save API.",
+                isStatusError = true
+            )
         }
     }
 
     suspend fun testProvider(providerId: String): Result<AiProviderConfig> {
-        _workspace.value = _workspace.value.copy(isBusy = true)
+        _workspace.value = _workspace.value.copy(isBusy = true, isStatusError = false)
         return client.invokeAiApi("test_provider", JSONObject().put("id", providerId)).map { json ->
             val updated = AiAssistantClient.parseProvider(json.getJSONObject("provider"))
             val ok = json.optBoolean("ok", false)
@@ -188,11 +248,16 @@ class BeyondAiRepository(
             _workspace.value = _workspace.value.copy(
                 isBusy = false,
                 providers = _workspace.value.providers.map { if (it.id == updated.id) updated else it },
-                statusMessage = msg
+                statusMessage = msg,
+                isStatusError = !ok
             )
             updated
         }.onFailure { err ->
-            _workspace.value = _workspace.value.copy(isBusy = false, statusMessage = err.message)
+            _workspace.value = _workspace.value.copy(
+                isBusy = false,
+                statusMessage = err.message ?: "API test failed.",
+                isStatusError = true
+            )
         }
     }
 
@@ -203,7 +268,13 @@ class BeyondAiRepository(
         ).map { json ->
             val updated = AiAssistantClient.parseProvider(json.getJSONObject("provider"))
             _workspace.value = _workspace.value.copy(
-                providers = _workspace.value.providers.map { if (it.id == updated.id) updated else it }
+                providers = _workspace.value.providers.map { if (it.id == updated.id) updated else it },
+                isStatusError = false
+            )
+        }.onFailure { err ->
+            _workspace.value = _workspace.value.copy(
+                statusMessage = err.message ?: "Failed to toggle API.",
+                isStatusError = true
             )
         }
     }
@@ -219,7 +290,13 @@ class BeyondAiRepository(
             _workspace.value = _workspace.value.copy(
                 providers = next,
                 selectedProviderId = nextSel,
-                statusMessage = "API removed."
+                statusMessage = "API removed.",
+                isStatusError = false
+            )
+        }.onFailure { err ->
+            _workspace.value = _workspace.value.copy(
+                statusMessage = err.message ?: "Failed to remove API.",
+                isStatusError = true
             )
         }
     }
@@ -239,6 +316,7 @@ class BeyondAiRepository(
         )
         _workspace.value = _workspace.value.copy(
             isSending = true,
+            isStatusError = false,
             messages = _workspace.value.messages + optimisticUserMsg
         )
 
@@ -281,7 +359,8 @@ class BeyondAiRepository(
                 activeConversationId = resolvedConvId,
                 conversations = nextConvs,
                 messages = withoutOptimistic + savedUser + assistantMsg,
-                proposals = (createdProps + _workspace.value.proposals).distinctBy { it.id }
+                proposals = (createdProps + _workspace.value.proposals).distinctBy { it.id },
+                isStatusError = false
             )
             assistantMsg
         }.onFailure { err ->
@@ -289,7 +368,8 @@ class BeyondAiRepository(
             _workspace.value = _workspace.value.copy(
                 isSending = false,
                 messages = cleaned,
-                statusMessage = err.message
+                statusMessage = err.message ?: "AI message failed.",
+                isStatusError = true
             )
         }
     }
@@ -297,7 +377,7 @@ class BeyondAiRepository(
     suspend fun generateImage(prompt: String): Result<AiChatMessage?> {
         val convId = _workspace.value.activeConversationId
             ?: createConversation(prompt.take(40)).getOrNull()?.id
-        _workspace.value = _workspace.value.copy(isSending = true)
+        _workspace.value = _workspace.value.copy(isSending = true, isStatusError = false)
         return client.invokeAiApi(
             "generate_image",
             JSONObject().apply {
@@ -310,11 +390,16 @@ class BeyondAiRepository(
             _workspace.value = _workspace.value.copy(
                 isSending = false,
                 activeConversationId = convId ?: _workspace.value.activeConversationId,
-                messages = if (msg != null) _workspace.value.messages + msg else _workspace.value.messages
+                messages = if (msg != null) _workspace.value.messages + msg else _workspace.value.messages,
+                isStatusError = false
             )
             msg
         }.onFailure { err ->
-            _workspace.value = _workspace.value.copy(isSending = false, statusMessage = err.message)
+            _workspace.value = _workspace.value.copy(
+                isSending = false,
+                statusMessage = err.message ?: "Image generation failed.",
+                isStatusError = true
+            )
         }
     }
 
@@ -328,7 +413,7 @@ class BeyondAiRepository(
         val afterObj = runCatching { JSONObject(afterConfigJsonText) }.getOrElse {
             return Result.failure(IllegalArgumentException("After config must be valid JSON"))
         }
-        _workspace.value = _workspace.value.copy(isBusy = true)
+        _workspace.value = _workspace.value.copy(isBusy = true, isStatusError = false)
         return client.invokeAiApi(
             "edit_proposal",
             JSONObject().apply {
@@ -343,16 +428,21 @@ class BeyondAiRepository(
             _workspace.value = _workspace.value.copy(
                 isBusy = false,
                 proposals = _workspace.value.proposals.map { if (it.id == updated.id) updated else it },
-                statusMessage = "Proposal updated (review & approve to apply)."
+                statusMessage = "Proposal updated (review & approve to apply).",
+                isStatusError = false
             )
             updated
         }.onFailure { err ->
-            _workspace.value = _workspace.value.copy(isBusy = false, statusMessage = err.message)
+            _workspace.value = _workspace.value.copy(
+                isBusy = false,
+                statusMessage = err.message ?: "Failed to update proposal.",
+                isStatusError = true
+            )
         }
     }
 
     suspend fun approveProposal(proposal: AiChangeProposal): Result<AiChangeProposal> {
-        _workspace.value = _workspace.value.copy(isBusy = true)
+        _workspace.value = _workspace.value.copy(isBusy = true, isStatusError = false)
         return client.invokeAiApi(
             "approve_proposal",
             JSONObject().put("proposalId", proposal.id).put("proposalHash", proposal.proposalHash)
@@ -361,28 +451,38 @@ class BeyondAiRepository(
             _workspace.value = _workspace.value.copy(
                 isBusy = false,
                 proposals = _workspace.value.proposals.map { if (it.id == updated.id) updated else it },
-                statusMessage = "Executed '${updated.title}'."
+                statusMessage = "Executed '${updated.title}'.",
+                isStatusError = false
             )
             // Reload CMS board after approved change
             refreshCmsOnly()
             updated
         }.onFailure { err ->
-            _workspace.value = _workspace.value.copy(isBusy = false, statusMessage = err.message)
+            _workspace.value = _workspace.value.copy(
+                isBusy = false,
+                statusMessage = err.message ?: "Failed to execute proposal.",
+                isStatusError = true
+            )
         }
     }
 
     suspend fun rejectProposal(proposalId: String): Result<AiChangeProposal> {
-        _workspace.value = _workspace.value.copy(isBusy = true)
+        _workspace.value = _workspace.value.copy(isBusy = true, isStatusError = false)
         return client.invokeAiApi("reject_proposal", JSONObject().put("proposalId", proposalId)).map { json ->
             val updated = AiAssistantClient.parseProposal(json.getJSONObject("proposal"))
             _workspace.value = _workspace.value.copy(
                 isBusy = false,
                 proposals = _workspace.value.proposals.map { if (it.id == updated.id) updated else it },
-                statusMessage = "Proposal rejected."
+                statusMessage = "Proposal rejected.",
+                isStatusError = false
             )
             updated
         }.onFailure { err ->
-            _workspace.value = _workspace.value.copy(isBusy = false, statusMessage = err.message)
+            _workspace.value = _workspace.value.copy(
+                isBusy = false,
+                statusMessage = err.message ?: "Failed to reject proposal.",
+                isStatusError = true
+            )
         }
     }
 
@@ -394,7 +494,13 @@ class BeyondAiRepository(
             val saved = AiAssistantClient.parseMemory(json.getJSONObject("memory"))
             _workspace.value = _workspace.value.copy(
                 memories = (listOf(saved) + _workspace.value.memories.filterNot { it.id == saved.id || it.memoryKey == saved.memoryKey }),
-                statusMessage = "Memory saved."
+                statusMessage = "Memory saved.",
+                isStatusError = false
+            )
+        }.onFailure { err ->
+            _workspace.value = _workspace.value.copy(
+                statusMessage = err.message ?: "Failed to save memory.",
+                isStatusError = true
             )
         }
     }
@@ -402,7 +508,13 @@ class BeyondAiRepository(
     suspend fun deleteMemory(id: String): Result<Unit> {
         return client.invokeAiApi("delete_memory", JSONObject().put("id", id)).map {
             _workspace.value = _workspace.value.copy(
-                memories = _workspace.value.memories.filterNot { it.id == id }
+                memories = _workspace.value.memories.filterNot { it.id == id },
+                isStatusError = false
+            )
+        }.onFailure { err ->
+            _workspace.value = _workspace.value.copy(
+                statusMessage = err.message ?: "Failed to delete memory.",
+                isStatusError = true
             )
         }
     }
@@ -422,13 +534,19 @@ class BeyondAiRepository(
             val saved = AiAssistantClient.parseSchedule(json.getJSONObject("schedule"))
             _workspace.value = _workspace.value.copy(
                 schedules = _workspace.value.schedules.map { if (it.taskKey == saved.taskKey) saved else it },
-                statusMessage = "Schedule updated."
+                statusMessage = "Schedule updated.",
+                isStatusError = false
+            )
+        }.onFailure { err ->
+            _workspace.value = _workspace.value.copy(
+                statusMessage = err.message ?: "Failed to update schedule.",
+                isStatusError = true
             )
         }
     }
 
     suspend fun runChannelMonitor(notifyAdmin: Boolean): Result<ChannelHealthReport?> {
-        _workspace.value = _workspace.value.copy(isBusy = true)
+        _workspace.value = _workspace.value.copy(isBusy = true, isStatusError = false)
         return client.invokeAiApi(
             "run_channel_monitor",
             JSONObject().put("notifyAdmin", notifyAdmin)
@@ -440,11 +558,16 @@ class BeyondAiRepository(
                 isBusy = false,
                 healthReports = reports,
                 cmsBoard = cmsBoard,
-                statusMessage = rep?.summaryText ?: "Channel check completed."
+                statusMessage = rep?.summaryText ?: "Channel check completed.",
+                isStatusError = false
             )
             rep
         }.onFailure { err ->
-            _workspace.value = _workspace.value.copy(isBusy = false, statusMessage = err.message)
+            _workspace.value = _workspace.value.copy(
+                isBusy = false,
+                statusMessage = err.message ?: "Channel monitor failed.",
+                isStatusError = true
+            )
         }
     }
 
@@ -453,22 +576,76 @@ class BeyondAiRepository(
             val board = AiAssistantClient.parseCmsBoard(json.optJSONObject("cms"))
             _workspace.value = _workspace.value.copy(cmsBoard = board)
             board
+        }.onFailure { err ->
+            _workspace.value = _workspace.value.copy(
+                statusMessage = err.message ?: "Failed to refresh channels.",
+                isStatusError = true
+            )
+        }
+    }
+
+    suspend fun uploadCmsImage(
+        context: android.content.Context,
+        uri: android.net.Uri,
+        folder: String = "categories",
+        nameHint: String = folder
+    ): Result<String> {
+        _workspace.value = _workspace.value.copy(isBusy = true, isStatusError = false)
+        val compressed = AiAssistantClient.readAndCompressImageAttachment(context, uri)
+            ?: return Result.failure<String>(IllegalStateException("Unable to read selected image."))
+                .also {
+                    _workspace.value = _workspace.value.copy(
+                        isBusy = false,
+                        statusMessage = "Unable to read selected image.",
+                        isStatusError = true
+                    )
+                }
+        val b64 = compressed.base64Data
+            ?: return Result.failure<String>(IllegalStateException("Image encoding failed."))
+                .also { _workspace.value = _workspace.value.copy(isBusy = false, isStatusError = true) }
+
+        val payload = JSONObject()
+            .put("folder", folder)
+            .put("nameHint", nameHint)
+            .put("mimeType", compressed.mimeType)
+            .put("base64Data", b64)
+
+        return client.invokeAiApi("cms_upload_image", payload).map { json ->
+            val url = json.optString("imageUrl").trim()
+            if (url.isBlank()) throw IllegalStateException("Upload returned empty URL.")
+            _workspace.value = _workspace.value.copy(
+                isBusy = false,
+                statusMessage = "Picture uploaded.",
+                isStatusError = false
+            )
+            url
+        }.onFailure { err ->
+            _workspace.value = _workspace.value.copy(
+                isBusy = false,
+                statusMessage = err.message ?: "Picture upload failed.",
+                isStatusError = true
+            )
         }
     }
 
     suspend fun invokeCmsAction(action: String, payload: JSONObject): Result<JSONObject> {
-        _workspace.value = _workspace.value.copy(isBusy = true)
+        _workspace.value = _workspace.value.copy(isBusy = true, isStatusError = false)
         return client.invokeAiApi(action, payload).map { json ->
             val board = json.optJSONObject("cms")?.let(AiAssistantClient::parseCmsBoard) ?: _workspace.value.cmsBoard
             val insp = json.optJSONObject("inspection")?.let(AiAssistantClient::parseInspection)
             _workspace.value = _workspace.value.copy(
                 isBusy = false,
                 cmsBoard = board,
-                lastInspection = insp ?: _workspace.value.lastInspection
+                lastInspection = insp ?: _workspace.value.lastInspection,
+                isStatusError = false
             )
             json
         }.onFailure { err ->
-            _workspace.value = _workspace.value.copy(isBusy = false, statusMessage = err.message)
+            _workspace.value = _workspace.value.copy(
+                isBusy = false,
+                statusMessage = err.message ?: "Action '$action' failed.",
+                isStatusError = true
+            )
         }
     }
 

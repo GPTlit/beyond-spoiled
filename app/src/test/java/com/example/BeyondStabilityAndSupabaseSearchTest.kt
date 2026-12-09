@@ -484,12 +484,24 @@ class BeyondStabilityAndSupabaseSearchTest {
         assertEquals("https://myproj.supabase.co", bareHost.baseUrl)
         assertEquals("eyJhbGciOiJIUzI1NiJ9.payload.sig", bareHost.cleanAnonKey)
 
+        val prefixedEnv = SupabaseConfig(url = "SUPABASE_URL=https://rhmjiiinlsspwkyfwftb.supabase.co/functions/v1 ", anonKey = "SUPABASE_ANON_KEY=sb_publishable_abc")
+        assertTrue(prefixedEnv.isConfigured)
+        assertEquals("https://rhmjiiinlsspwkyfwftb.supabase.co", prefixedEnv.baseUrl)
+        assertEquals("sb_publishable_abc", prefixedEnv.cleanAnonKey)
+
+        val dashboardUrl = SupabaseConfig(url = "https://supabase.com/dashboard/project/rhmjiiinlsspwkyfwftb/functions", anonKey = "sb_publishable_abc")
+        assertEquals("https://rhmjiiinlsspwkyfwftb.supabase.co", dashboardUrl.baseUrl)
+
+        val bareRef = SupabaseConfig(url = "rhmjiiinlsspwkyfwftb", anonKey = "sb_publishable_abc")
+        assertEquals("https://rhmjiiinlsspwkyfwftb.supabase.co", bareRef.baseUrl)
+
         val publishable = SupabaseConfig(url = "https://myproj.supabase.co", anonKey = "sb_publishable_test_opaque_key")
         assertTrue(publishable.isConfigured)
         assertFalse(publishable.isJwtKey)
 
         assertEquals("", LiveCredentialVault.sanitizeSecretValue("SUPABASE_URL_DEFAULT_VALUE"))
         assertEquals("", LiveCredentialVault.sanitizeSecretValue("YOUR_SUPABASE_ANON_KEY"))
+        assertEquals("https://rhmjiiinlsspwkyfwftb.supabase.co", LiveCredentialVault.sanitizeSecretValue("SUPABASE_URL=https://rhmjiiinlsspwkyfwftb.supabase.co"))
         assertFalse(SupabaseConfig("", "key").isConfigured)
     }
 

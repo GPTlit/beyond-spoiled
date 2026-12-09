@@ -13,8 +13,8 @@
         android:layout_width="70dp"
         android:layout_height="match_parent"
         android:contentDescription="@string/widget_continue_watching_label"
-        android:scaleType="centerCrop"
-        android:src="@drawable/brothers_poster" />
+        android:scaleType="centerInside"
+        android:src="@drawable/beyond_logo_icon" />
 
     <LinearLayout
         android:layout_width="0dp"

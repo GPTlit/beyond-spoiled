@@ -201,12 +201,7 @@ class BeyondMovieWidgetProvider : AppWidgetProvider() {
             if (loadedBitmap != null) {
                 views.setImageViewBitmap(R.id.widget_movie_banner, loadedBitmap)
             } else {
-                val fallbackRes = when (idx % 3) {
-                    0 -> R.drawable.brothers_poster
-                    1 -> R.drawable.i_robot_poster
-                    else -> R.drawable.sixth_sense_poster
-                }
-                views.setImageViewResource(R.id.widget_movie_banner, fallbackRes)
+                views.setImageViewResource(R.id.widget_movie_banner, R.drawable.widget_oled_bg)
             }
 
             val watchIntent = Intent(context, MainActivity::class.java).apply {

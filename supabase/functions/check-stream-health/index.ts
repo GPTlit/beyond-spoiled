@@ -172,10 +172,11 @@ Deno.serve(async (req) => {
         .limit(1);
       if ((managedCountRows ?? []).length > 0) {
         const { data: owners } = await supabase
-          .from("beyond_users")
-          .select("id")
-          .eq("role", "OWNER");
-        const adminIds = (owners ?? []).map((o: any) => String(o.id)).filter(Boolean);
+          .from("beyond_admin_roles")
+          .select("user_id")
+          .eq("is_active", true)
+          .eq("role_name", "OWNER");
+        const adminIds = Array.from(new Set((owners ?? []).map((o: any) => String(o.user_id ?? "")).filter(Boolean)));
         managedMonitor = await runChannelMonitoring(supabase, "SCHEDULED", true, adminIds);
       }
     } catch {

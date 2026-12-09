@@ -33,7 +33,9 @@ import com.example.live.data.repositories.NowNextEpg
 import com.example.live.data.worker.LiveRefreshWorker
 import com.example.live.domain.models.LiveSectionTab
 import com.example.live.domain.models.MatchWithChannels
+import com.example.live.domain.usecases.ChannelCategoryGrouper
 import com.example.live.domain.usecases.GetMatchesWithChannelsUseCase
+import com.example.live.domain.usecases.LiveCategorizedDirectoryState
 import com.example.live.domain.usecases.LiveChannelDirectoryFilter
 import com.example.live.portraits.PlayerIdentityMatcher
 import com.example.live.portraits.PlayerLookupQuery
@@ -263,7 +265,9 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
     private var lastSyncedCmsSignature: String = ""
 
     fun applyCmsChannelsState(cmsState: com.example.beyond.business.CmsLiveChannelsState) {
-        val signature = "${cmsState.channelsMasterEnabled}|${cmsState.channelsCmsVersion}|${cmsState.publishedChannels.size}|${cmsState.categories.size}"
+        val catImageSig = cmsState.categories.joinToString(",") { "${it.id}:${it.displayOrder}:${it.isEnabled}:${it.imageUrl}" }
+        val supSig = "${cmsState.suppressedChannelKeys.size}|${cmsState.suppressedChannelNames.size}"
+        val signature = "${cmsState.channelsMasterEnabled}|${cmsState.channelsCmsVersion}|${cmsState.publishedChannels.size}|$catImageSig|$supSig"
         _cmsChannelsState.value = cmsState
         if (signature == lastSyncedCmsSignature) return
         lastSyncedCmsSignature = signature
@@ -278,13 +282,32 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
         iptvRepository.priorityBroadcastChannels,
         _cmsChannelsState
     ) { channels, cms ->
-        if (cms.channelsMasterEnabled) channels
-        else channels.filter { it.providerId == IptvRepository.CMS_PROVIDER_ID }
-    }.stateIn(
+        ChannelCategoryGrouper.filterVisibleChannels(channels, cms)
+    }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = emptyList()
     )
+
+    val categorizedLiveDirectory: StateFlow<LiveCategorizedDirectoryState> = combine(
+        allChannels,
+        _cmsChannelsState
+    ) { visible, cms ->
+        ChannelCategoryGrouper.buildLiveDirectoryFolders(visible, cms)
+    }.flowOn(Dispatchers.Default).stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = LiveCategorizedDirectoryState()
+    )
+
+    suspend fun searchAllDirectoryChannelsForAdmin(query: String, limit: Int = 80): List<LiveChannel> {
+        val local = iptvRepository.searchAdminAllLocalChannels(query, limit)
+        if (local.isNotEmpty() || query.isBlank()) return local
+        val q = query.trim()
+        return allChannels.value.filter {
+            it.name.contains(q, ignoreCase = true) || it.category.contains(q, ignoreCase = true)
+        }.take(limit)
+    }
 
     private val activeLocalChannelCount: StateFlow<Int> = iptvRepository.activeChannelCountFlow.stateIn(
         scope = viewModelScope,
@@ -351,14 +374,19 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
     val totalChannelCount: StateFlow<Int> = combine(
         activeLocalChannelCount,
         iptvRepository.directoryStats,
-        _remoteFilterTotalCount
-    ) { localCount, stats, remoteTotal ->
-        val statsTotal = if (stats != null && stats.totalActive > 0) {
-            maxOf(localCount + stats.remoteOverflowCount, stats.totalActive)
+        _remoteFilterTotalCount,
+        _cmsChannelsState
+    ) { localCount, stats, remoteTotal, cms ->
+        if (!cms.channelsMasterEnabled) {
+            cms.publishedChannels.size
         } else {
-            localCount
+            val statsTotal = if (stats != null && stats.totalActive > 0) {
+                maxOf(localCount + stats.remoteOverflowCount, stats.totalActive)
+            } else {
+                localCount
+            }
+            maxOf(statsTotal, remoteTotal)
         }
-        maxOf(statsTotal, remoteTotal)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
@@ -398,11 +426,7 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
                 featuredLimit = 60
             )
         }
-        val localFiltered = if (cms.channelsMasterEnabled) {
-            rawLocalFiltered
-        } else {
-            rawLocalFiltered.filter { it.providerId == IptvRepository.CMS_PROVIDER_ID }
-        }
+        val localFiltered = ChannelCategoryGrouper.filterVisibleChannels(rawLocalFiltered, cms)
         if (!cms.channelsMasterEnabled ||
             remoteChannels.isEmpty() ||
             category.equals("Favorites", ignoreCase = true) ||
@@ -410,9 +434,10 @@ class LiveViewModel(application: Application) : AndroidViewModel(application) {
         ) {
             localFiltered.distinctBy { it.id }
         } else {
+            val filteredRemote = ChannelCategoryGrouper.filterVisibleChannels(remoteChannels, cms)
             val seenIds = localFiltered.mapTo(HashSet(localFiltered.size)) { it.id }
             val seenUrls = localFiltered.mapTo(HashSet(localFiltered.size)) { it.streamUrl }
-            val appendedRemote = remoteChannels.filter { ch ->
+            val appendedRemote = filteredRemote.filter { ch ->
                 !seenIds.contains(ch.id) && !seenUrls.contains(ch.streamUrl)
             }
             (localFiltered + appendedRemote).distinctBy { it.id }

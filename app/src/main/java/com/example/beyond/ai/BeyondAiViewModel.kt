@@ -45,7 +45,9 @@ class BeyondAiViewModel(application: Application) : AndroidViewModel(application
     var onCmsChangedCallback: (() -> Unit)? = null
 
     private val safeHandler = CoroutineExceptionHandler { _, t ->
-        repository.updateWorkspace { it.copy(isBusy = false, isSending = false, isLoading = false, statusMessage = t.message) }
+        repository.updateWorkspace {
+            it.copy(isBusy = false, isSending = false, isLoading = false, statusMessage = t.message ?: "Unexpected error", isStatusError = true)
+        }
     }
 
     private fun launchSafely(block: suspend () -> Unit) {
@@ -56,7 +58,7 @@ class BeyondAiViewModel(application: Application) : AndroidViewModel(application
                 throw ce
             } catch (t: Throwable) {
                 repository.updateWorkspace {
-                    it.copy(isBusy = false, isSending = false, isLoading = false, statusMessage = t.message)
+                    it.copy(isBusy = false, isSending = false, isLoading = false, statusMessage = t.message ?: "Action failed", isStatusError = true)
                 }
             }
         }
@@ -192,10 +194,34 @@ class BeyondAiViewModel(application: Application) : AndroidViewModel(application
         )
     }
 
-    // Providers ("Add API")
-    fun saveProvider(draft: AiProviderConfig, rawApiKey: String, onSaved: () -> Unit = {}) {
+    // Providers ("Paste Key & Connect" + Custom API Tools)
+    fun saveQuickApiKey(
+        rawApiKey: String,
+        customName: String = "",
+        onSaved: () -> Unit = {}
+    ) {
+        val trimmed = rawApiKey.trim()
+        if (trimmed.isBlank()) {
+            repository.updateWorkspace { it.copy(statusMessage = "Paste an API key first.", isStatusError = true) }
+            return
+        }
+        val draft = AiProviderAutoDetector.buildUnifiedProviderDraft(trimmed, customName)
+        saveProvider(draft, trimmed, autoTest = true, onSaved = onSaved)
+    }
+
+    fun saveProvider(
+        draft: AiProviderConfig,
+        rawApiKey: String,
+        autoTest: Boolean = !draft.isCustomApiTool,
+        onSaved: () -> Unit = {}
+    ) {
         launchSafely {
-            repository.saveProvider(draft, rawApiKey).onSuccess { onSaved() }
+            repository.saveProvider(draft, rawApiKey).onSuccess { saved ->
+                if (!saved.isCustomApiTool && autoTest) {
+                    repository.testProvider(saved.id)
+                }
+                onSaved()
+            }
         }
     }
 
@@ -238,15 +264,35 @@ class BeyondAiViewModel(application: Application) : AndroidViewModel(application
         launchSafely { repository.runChannelMonitor(notifyAdmin) }
 
     // Channels & Categories CMS Actions
-    fun setMasterChannelsEnabled(enabled: Boolean, unpublishAll: Boolean = false) {
+    fun uploadCmsMedia(
+        uri: Uri,
+        folder: String = "categories",
+        nameHint: String = folder,
+        onUploaded: (String) -> Unit
+    ) {
+        launchSafely {
+            repository.uploadCmsImage(appContext, uri, folder, nameHint)
+                .onSuccess { url -> onUploaded(url) }
+        }
+    }
+
+    fun setMasterChannelsEnabled(enabled: Boolean, unpublishAll: Boolean = false, publishAll: Boolean = false) {
         launchSafely {
             repository.invokeCmsAction(
                 "cms_set_master_switch",
-                JSONObject().put("channelsMasterEnabled", enabled).put("unpublishAll", unpublishAll)
+                JSONObject()
+                    .put("channelsMasterEnabled", enabled)
+                    .put("unpublishAll", unpublishAll)
+                    .put("publishAll", publishAll)
             ).onSuccess {
                 repository.updateWorkspace {
                     it.copy(
-                        statusMessage = if (enabled) "All channels turned ON for users." else "Master Channels OFF: only selectively published CMS channels stay live."
+                        statusMessage = if (enabled) {
+                            "Channels ACTIVATED for all users."
+                        } else {
+                            "Directory channels deactivated — only channels you activate remain visible."
+                        },
+                        isStatusError = false
                     )
                 }
                 onCmsChangedCallback?.invoke()
@@ -254,7 +300,104 @@ class BeyondAiViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun saveCategory(id: String = "", name: String, displayOrder: Int, isEnabled: Boolean, onDone: () -> Unit = {}) {
+    fun setAllChannelsActivation(enabled: Boolean, includeManagedChannels: Boolean = true) {
+        launchSafely {
+            repository.invokeCmsAction(
+                "cms_bulk_channel_state",
+                JSONObject()
+                    .put("mode", "all")
+                    .put("enabled", enabled)
+                    .put("includeManagedChannels", includeManagedChannels)
+            ).onSuccess {
+                repository.updateWorkspace {
+                    it.copy(
+                        statusMessage = if (enabled) {
+                            "All channels activated."
+                        } else {
+                            "All channels deactivated. Activate specific categories or channels anytime."
+                        },
+                        isStatusError = false
+                    )
+                }
+                onCmsChangedCallback?.invoke()
+            }
+        }
+    }
+
+    fun setCategoryAndChannelsActive(categoryId: String, enabled: Boolean) {
+        launchSafely {
+            repository.invokeCmsAction(
+                "cms_bulk_channel_state",
+                JSONObject()
+                    .put("mode", "category")
+                    .put("categoryId", categoryId)
+                    .put("enabled", enabled)
+            ).onSuccess {
+                repository.updateWorkspace {
+                    it.copy(
+                        statusMessage = if (enabled) "Category & its channels activated." else "Category & its channels deactivated.",
+                        isStatusError = false
+                    )
+                }
+                onCmsChangedCallback?.invoke()
+            }
+        }
+    }
+
+    fun setDirectoryChannelActivation(
+        channel: com.example.live.data.models.LiveChannel,
+        activate: Boolean,
+        targetCategoryId: String? = null,
+        onDone: () -> Unit = {}
+    ) {
+        launchSafely {
+            val board = workspace.value.cmsBoard
+            val normKey = com.example.live.data.api.ArabicSportsCatalog.normalizeChannelKey(channel.name, channel.tvgId)
+            val existing = board.channels.firstOrNull {
+                "cms_${it.id}" == channel.id ||
+                    it.channelKey.equals(normKey, ignoreCase = true) ||
+                    it.name.equals(channel.name, ignoreCase = true)
+            }
+            val itemObj = JSONObject().apply {
+                if (existing != null) put("id", existing.id)
+                put("channelKey", existing?.channelKey ?: normKey)
+                put("name", channel.name)
+                put("logoUrl", channel.logoUrl ?: "")
+                put("countryCode", channel.countryCode ?: "")
+                put("language", channel.languageName ?: if (channel.isArabic) "Arabic" else "")
+                put("streamUrl", channel.streamUrl)
+                put("streamType", channel.streamFormat.ifBlank { "HLS" })
+                put("referer", channel.referer ?: "")
+                put("userAgent", channel.userAgent ?: "")
+                if (!targetCategoryId.isNullOrBlank()) put("categoryId", targetCategoryId)
+            }
+            repository.invokeCmsAction(
+                "cms_bulk_channel_state",
+                JSONObject()
+                    .put("mode", "channels")
+                    .put("enabled", activate)
+                    .put("items", org.json.JSONArray().put(itemObj))
+            ).onSuccess {
+                repository.updateWorkspace {
+                    it.copy(
+                        statusMessage = if (activate) "'${channel.name}' activated." else "'${channel.name}' deactivated.",
+                        isStatusError = false
+                    )
+                }
+                onCmsChangedCallback?.invoke()
+                onDone()
+            }
+        }
+    }
+
+    fun saveCategory(
+        id: String = "",
+        name: String,
+        displayOrder: Int,
+        isEnabled: Boolean,
+        imageUrl: String? = null,
+        onDone: () -> Unit = {}
+    ) {
         launchSafely {
             repository.invokeCmsAction(
                 "cms_save_category",
@@ -263,9 +406,10 @@ class BeyondAiViewModel(application: Application) : AndroidViewModel(application
                     put("name", name.trim())
                     put("displayOrder", displayOrder)
                     put("isEnabled", isEnabled)
+                    if (imageUrl != null) put("imageUrl", imageUrl.trim())
                 }
             ).onSuccess {
-                repository.updateWorkspace { it.copy(statusMessage = "Category saved.") }
+                repository.updateWorkspace { it.copy(statusMessage = "Category '${name.trim()}' saved.", isStatusError = false) }
                 onCmsChangedCallback?.invoke()
                 onDone()
             }
@@ -275,7 +419,7 @@ class BeyondAiViewModel(application: Application) : AndroidViewModel(application
     fun deleteCategory(id: String) {
         launchSafely {
             repository.invokeCmsAction("cms_delete_category", JSONObject().put("id", id)).onSuccess {
-                repository.updateWorkspace { it.copy(statusMessage = "Category deleted.") }
+                repository.updateWorkspace { it.copy(statusMessage = "Category deleted.", isStatusError = false) }
                 onCmsChangedCallback?.invoke()
             }
         }
@@ -293,21 +437,45 @@ class BeyondAiViewModel(application: Application) : AndroidViewModel(application
         referer: String = "",
         userAgent: String = "",
         isPublished: Boolean = true,
+        sortOrder: Int = 0,
+        sources: List<CmsChannelSourceItem>? = null,
         onDone: () -> Unit = {}
     ) {
         launchSafely {
+            val resolvedChannelKey = com.example.live.data.api.ArabicSportsCatalog.normalizeChannelKey(name, id.ifBlank { null })
             repository.invokeCmsAction(
                 "cms_save_channel",
                 JSONObject().apply {
                     if (id.isNotBlank()) put("id", id)
+                    else put("channelKey", resolvedChannelKey)
                     put("name", name.trim())
-                    if (!categoryId.isNullOrBlank()) put("categoryId", categoryId)
+                    put("categoryId", categoryId?.trim().orEmpty())
                     put("logoUrl", logoUrl.trim())
                     put("countryCode", countryCode.trim())
                     put("language", language.trim())
                     put("isPublished", isPublished)
                     put("isEnabled", true)
-                    if (streamUrl.isNotBlank()) {
+                    put("sortOrder", sortOrder)
+                    if (!sources.isNullOrEmpty()) {
+                        val arr = org.json.JSONArray()
+                        sources.forEachIndexed { idx, s ->
+                            if (s.streamUrl.isNotBlank()) {
+                                arr.put(
+                                    JSONObject().apply {
+                                        if (s.id.isNotBlank()) put("id", s.id)
+                                        put("label", s.label.ifBlank { "Source ${idx + 1}" })
+                                        put("streamUrl", s.streamUrl.trim())
+                                        put("streamType", s.streamType.ifBlank { "HLS" })
+                                        put("referer", s.referer.trim())
+                                        put("userAgent", s.userAgent.trim())
+                                        put("isEnabled", s.isEnabled)
+                                        put("priorityOrder", idx)
+                                    }
+                                )
+                            }
+                        }
+                        put("sources", arr)
+                    } else if (streamUrl.isNotBlank()) {
                         put("streamUrl", streamUrl.trim())
                         put("sourceLabel", sourceLabel.trim().ifBlank { "Primary Source" })
                         put("referer", referer.trim())
@@ -315,10 +483,192 @@ class BeyondAiViewModel(application: Application) : AndroidViewModel(application
                     }
                 }
             ).onSuccess {
-                repository.updateWorkspace { it.copy(statusMessage = "Channel '$name' saved.") }
+                repository.updateWorkspace { it.copy(statusMessage = "Channel '${name.trim()}' saved.", isStatusError = false) }
                 onCmsChangedCallback?.invoke()
                 onDone()
             }
+        }
+    }
+
+    fun assignChannelToCategory(
+        categoryId: String,
+        cmsChannelId: String? = null,
+        directoryChannel: com.example.live.data.models.LiveChannel? = null,
+        sortOrder: Int = 1,
+        onDone: () -> Unit = {}
+    ) {
+        launchSafely {
+            val itemObj = JSONObject().apply {
+                if (!cmsChannelId.isNullOrBlank()) {
+                    put("channelId", cmsChannelId)
+                } else if (directoryChannel != null) {
+                    val normKey = com.example.live.data.api.ArabicSportsCatalog.normalizeChannelKey(
+                        directoryChannel.name,
+                        directoryChannel.tvgId
+                    )
+                    put("channelKey", normKey)
+                    put("name", directoryChannel.name)
+                    put("logoUrl", directoryChannel.logoUrl ?: "")
+                    put("countryCode", directoryChannel.countryCode ?: "")
+                    put("language", directoryChannel.languageName ?: if (directoryChannel.isArabic) "Arabic" else "")
+                    put("streamUrl", directoryChannel.streamUrl)
+                    put("streamType", directoryChannel.streamFormat.ifBlank { "HLS" })
+                    put("referer", directoryChannel.referer ?: "")
+                    put("userAgent", directoryChannel.userAgent ?: "")
+                    put("isPublished", true)
+                }
+                put("sortOrder", sortOrder.coerceAtLeast(1))
+            }
+            repository.invokeCmsAction(
+                "cms_assign_category_channels",
+                JSONObject()
+                    .put("categoryId", categoryId)
+                    .put("items", org.json.JSONArray().put(itemObj))
+            ).onSuccess {
+                repository.updateWorkspace {
+                    it.copy(statusMessage = "Channel added to category (#$sortOrder).", isStatusError = false)
+                }
+                onCmsChangedCallback?.invoke()
+                onDone()
+            }
+        }
+    }
+
+    fun removeChannelFromCategory(channelId: String, onDone: () -> Unit = {}) {
+        launchSafely {
+            repository.invokeCmsAction(
+                "cms_assign_category_channels",
+                JSONObject()
+                    .put("categoryId", "")
+                    .put("removeChannelIds", org.json.JSONArray().put(channelId))
+            ).onSuccess {
+                repository.updateWorkspace {
+                    it.copy(
+                        statusMessage = "Channel removed from category (stays live outside category if published).",
+                        isStatusError = false
+                    )
+                }
+                onCmsChangedCallback?.invoke()
+                onDone()
+            }
+        }
+    }
+
+    fun reorderCategoryChannels(categoryId: String, orderedChannelIds: List<String>) {
+        if (orderedChannelIds.isEmpty()) return
+        launchSafely {
+            repository.invokeCmsAction(
+                "cms_update_channel_order",
+                JSONObject()
+                    .put("categoryId", categoryId)
+                    .put("orderedChannelIds", org.json.JSONArray(orderedChannelIds))
+            ).onSuccess {
+                repository.updateWorkspace { it.copy(statusMessage = "Category channel order updated.", isStatusError = false) }
+                onCmsChangedCallback?.invoke()
+            }
+        }
+    }
+
+    fun autoGroupSimilarChannels(directoryChannels: List<com.example.live.data.models.LiveChannel>) {
+        launchSafely {
+            val board = workspace.value.cmsBoard
+            val existingByName = board.categories.associateBy { it.name.trim().lowercase() }.toMutableMap()
+            val cmsChannelsByKey = board.channels.associateBy { it.channelKey.lowercase() }
+
+            // Group both CMS channels without a category AND directory channels by brand/name similarity
+            val groups = LinkedHashMap<String, MutableList<Pair<CmsChannelItem?, com.example.live.data.models.LiveChannel?>>>()
+            for (c in board.channels) {
+                if (!c.categoryId.isNullOrBlank()) continue
+                val fam = com.example.live.domain.usecases.ChannelCategoryGrouper.inferSimilarityCategory(c.name, "")
+                if (fam.isNotBlank()) {
+                    groups.getOrPut(fam) { mutableListOf() }.add(c to null)
+                }
+            }
+            for (d in directoryChannels) {
+                if (d.providerId == com.example.live.domain.usecases.ChannelCategoryGrouper.CMS_PROVIDER_ID) continue
+                val normKey = com.example.live.data.api.ArabicSportsCatalog.normalizeChannelKey(d.name, d.tvgId).lowercase()
+                if (normKey in cmsChannelsByKey) continue
+                val fam = com.example.live.domain.usecases.ChannelCategoryGrouper.inferSimilarityCategory(
+                    channelName = d.name,
+                    rawCategory = d.category,
+                    isArabic = d.isArabic,
+                    isSports = d.isSports,
+                    isFootball = d.isFootball
+                )
+                if (fam.isNotBlank()) {
+                    groups.getOrPut(fam) { mutableListOf() }.add(null to d)
+                }
+            }
+
+            if (groups.isEmpty()) {
+                repository.updateWorkspace { it.copy(statusMessage = "No uncategorized similar channels left to group.", isStatusError = false) }
+                return@launchSafely
+            }
+
+            var groupedCount = 0
+            for ((catName, items) in groups) {
+                val cat = existingByName[catName.lowercase()] ?: run {
+                    val saveRes = repository.invokeCmsAction(
+                        "cms_save_category",
+                        JSONObject()
+                            .put("name", catName)
+                            .put("displayOrder", existingByName.size + 1)
+                            .put("isEnabled", true)
+                    )
+                    val savedCatJson = saveRes.getOrNull()?.optJSONObject("category")
+                    val created = if (savedCatJson != null) {
+                        CmsCategoryItem(
+                            id = savedCatJson.optString("id"),
+                            slug = savedCatJson.optString("slug"),
+                            name = savedCatJson.optString("name"),
+                            displayOrder = savedCatJson.optInt("display_order", existingByName.size + 1),
+                            isEnabled = savedCatJson.optBoolean("is_enabled", true),
+                            imageUrl = savedCatJson.optString("image_url").takeIf { it != "null" }.orEmpty()
+                        )
+                    } else null
+                    if (created != null) existingByName[catName.lowercase()] = created
+                    created
+                }
+                val catId = cat?.id?.takeIf { it.isNotBlank() } ?: continue
+                val arr = org.json.JSONArray()
+                items.take(40).forEachIndexed { idx, (cmsCh, dirCh) ->
+                    if (cmsCh != null) {
+                        arr.put(JSONObject().put("channelId", cmsCh.id).put("sortOrder", idx + 1))
+                        groupedCount++
+                    } else if (dirCh != null) {
+                        val normKey = com.example.live.data.api.ArabicSportsCatalog.normalizeChannelKey(dirCh.name, dirCh.tvgId)
+                        arr.put(
+                            JSONObject()
+                                .put("channelKey", normKey)
+                                .put("name", dirCh.name)
+                                .put("logoUrl", dirCh.logoUrl ?: "")
+                                .put("countryCode", dirCh.countryCode ?: "")
+                                .put("language", dirCh.languageName ?: if (dirCh.isArabic) "Arabic" else "")
+                                .put("streamUrl", dirCh.streamUrl)
+                                .put("streamType", dirCh.streamFormat.ifBlank { "HLS" })
+                                .put("referer", dirCh.referer ?: "")
+                                .put("userAgent", dirCh.userAgent ?: "")
+                                .put("isPublished", true)
+                                .put("sortOrder", idx + 1)
+                        )
+                        groupedCount++
+                    }
+                }
+                if (arr.length() > 0) {
+                    repository.invokeCmsAction(
+                        "cms_assign_category_channels",
+                        JSONObject().put("categoryId", catId).put("items", arr)
+                    )
+                }
+            }
+
+            repository.updateWorkspace {
+                it.copy(
+                    statusMessage = "Auto-grouped $groupedCount similar channels into ${groups.size} categories.",
+                    isStatusError = false
+                )
+            }
+            onCmsChangedCallback?.invoke()
         }
     }
 

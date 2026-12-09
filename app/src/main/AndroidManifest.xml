@@ -54,7 +54,7 @@
     <application
         android:name=".BeyondApplication"
         android:allowBackup="true"
-        android:banner="@drawable/img_tv_banner_1796410448834"
+        android:banner="@drawable/beyond_logo_icon"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"

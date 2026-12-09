@@ -913,6 +913,7 @@ fun BeyondApp(
                 isBackendConfigured = businessViewModel.repository.isBackendConfigured,
                 signedInOwnerEmail = currentUser?.email ?: businessState.userEmail,
                 addonManager = viewModel.repository.addonManager,
+                liveViewModel = liveViewModel,
                 onOpenFullAddons = {
                     isAdminDashboardOpen = false
                     viewModel.openAddons()

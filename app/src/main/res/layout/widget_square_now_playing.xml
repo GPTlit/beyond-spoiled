@@ -11,7 +11,7 @@
         android:layout_height="match_parent"
         android:contentDescription="@string/widget_square_now_playing_label"
         android:scaleType="centerCrop"
-        android:src="@drawable/i_robot_poster" />
+        android:src="@drawable/widget_oled_bg" />
 
     <ImageView
         android:layout_width="match_parent"

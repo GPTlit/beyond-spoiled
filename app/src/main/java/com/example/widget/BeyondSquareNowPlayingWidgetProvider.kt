@@ -20,7 +20,7 @@ class BeyondSquareNowPlayingWidgetProvider : BaseBeyondWidgetProvider() {
             if (bmp != null) {
                 views.setImageViewBitmap(R.id.widget_sq_play_img, bmp)
             } else {
-                views.setImageViewResource(R.id.widget_sq_play_img, R.drawable.i_robot_poster)
+                views.setImageViewResource(R.id.widget_sq_play_img, R.drawable.widget_oled_bg)
             }
             views.setOnClickPendingIntent(
                 R.id.widget_sq_play_root,
@@ -38,7 +38,12 @@ class BeyondSquareNowPlayingWidgetProvider : BaseBeyondWidgetProvider() {
             val movie = BeyondMovieWidgetProvider.loadMovieCatalog(context).first()
             views.setTextViewText(R.id.widget_sq_play_label, "FEATURED")
             views.setTextViewText(R.id.widget_sq_play_title, movie.title)
-            views.setImageViewResource(R.id.widget_sq_play_img, R.drawable.i_robot_poster)
+            val bmp = BeyondWidgetHelpers.loadBitmap(context, movie.posterUrl, 240, 240)
+            if (bmp != null) {
+                views.setImageViewBitmap(R.id.widget_sq_play_img, bmp)
+            } else {
+                views.setImageViewResource(R.id.widget_sq_play_img, R.drawable.widget_oled_bg)
+            }
             views.setOnClickPendingIntent(
                 R.id.widget_sq_play_root,
                 BeyondWidgetHelpers.watchMoviePendingIntent(

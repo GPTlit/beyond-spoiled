@@ -610,6 +610,47 @@ class IptvRepository(
         )
     }
 
+    suspend fun searchAdminAllLocalChannels(
+        query: String,
+        limit: Int = 80
+    ): List<LiveChannel> = withContext(Dispatchers.IO) {
+        val q = query.trim().lowercase(Locale.US)
+        val clamped = limit.coerceIn(1, 200)
+        val sql: String
+        val args: Array<Any>
+        if (q.isEmpty()) {
+            sql = """
+                SELECT c.* FROM live_channels c
+                INNER JOIN live_providers p ON c.providerId = p.id
+                WHERE p.isEnabled = 1 AND c.playbackStatus != 'UNSUPPORTED'
+                ORDER BY
+                    CASE WHEN c.providerId = '$CMS_PROVIDER_ID' THEN 0 ELSE 1 END ASC,
+                    c.isArabic DESC,
+                    c.isFootball DESC,
+                    c.isSports DESC,
+                    c.name ASC
+                LIMIT ?
+            """.trimIndent()
+            args = arrayOf(clamped)
+        } else {
+            val like = "%$q%"
+            sql = """
+                SELECT c.* FROM live_channels c
+                INNER JOIN live_providers p ON c.providerId = p.id
+                WHERE p.isEnabled = 1
+                  AND (LOWER(c.name) LIKE ? OR LOWER(COALESCE(c.originalName, '')) LIKE ? OR LOWER(c.category) LIKE ?)
+                ORDER BY
+                    CASE WHEN c.providerId = '$CMS_PROVIDER_ID' THEN 0 ELSE 1 END ASC,
+                    CASE WHEN LOWER(c.name) = ? THEN 0 WHEN LOWER(c.name) LIKE ? THEN 1 ELSE 2 END ASC,
+                    c.isSports DESC,
+                    c.name ASC
+                LIMIT ?
+            """.trimIndent()
+            args = arrayOf(like, like, like, q, "$q%", clamped)
+        }
+        channelDao.queryChannelsRaw(SimpleSQLiteQuery(sql, args)).map { it.toDomain() }
+    }
+
     suspend fun syncSupabasePriorityChannels(forceRefresh: Boolean = false): Result<Int> = withContext(Dispatchers.IO) {
         if (!supabaseClient.isConfigured()) {
             return@withContext Result.failure(IllegalStateException("Supabase is not configured"))
@@ -1245,7 +1286,7 @@ class IptvRepository(
                 logoUrl = ch.logoUrl,
                 streamUrl = primarySource.streamUrl,
                 audioStreamUrl = null,
-                category = ch.categoryName,
+                category = if (ch.categoryId.isNullOrBlank()) "Uncategorized" else ch.categoryName,
                 countryCode = ch.countryCode,
                 countryName = null,
                 languageCode = if (isArabic) "ara" else null,

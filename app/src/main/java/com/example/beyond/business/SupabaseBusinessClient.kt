@@ -652,7 +652,8 @@ class SupabaseBusinessClient(
                                 slug = o.optString("slug"),
                                 iconName = o.optString("icon_name", "tv").ifBlank { "tv" },
                                 displayOrder = o.optInt("display_order", i),
-                                isEnabled = o.optBoolean("is_enabled", true)
+                                isEnabled = o.optBoolean("is_enabled", true),
+                                imageUrl = o.optString("image_url").takeIf { it.isNotBlank() && it != "null" }.orEmpty()
                             )
                         )
                     }
@@ -724,11 +725,32 @@ class SupabaseBusinessClient(
                 }
             }.sortedBy { it.sortOrder }
 
+            val supKeyArr = root.optJSONArray("suppressedChannelKeys")
+            val suppressedKeys = buildList {
+                if (supKeyArr != null) {
+                    for (i in 0 until supKeyArr.length()) {
+                        val k = supKeyArr.optString(i).trim()
+                        if (k.isNotBlank()) add(k)
+                    }
+                }
+            }
+            val supNameArr = root.optJSONArray("suppressedChannelNames")
+            val suppressedNames = buildList {
+                if (supNameArr != null) {
+                    for (i in 0 until supNameArr.length()) {
+                        val n = supNameArr.optString(i).trim()
+                        if (n.isNotBlank()) add(n)
+                    }
+                }
+            }
+
             return CmsLiveChannelsState(
                 channelsMasterEnabled = masterEnabled,
                 channelsCmsVersion = cmsVersion,
                 categories = categories,
-                publishedChannels = channels
+                publishedChannels = channels,
+                suppressedChannelKeys = suppressedKeys,
+                suppressedChannelNames = suppressedNames
             )
         }
 
@@ -743,6 +765,7 @@ class SupabaseBusinessClient(
                             put("icon_name", c.iconName)
                             put("display_order", c.displayOrder)
                             put("is_enabled", c.isEnabled)
+                            put("image_url", c.imageUrl)
                         }
                     )
                 }
@@ -792,6 +815,8 @@ class SupabaseBusinessClient(
                 put("channelsCmsVersion", state.channelsCmsVersion)
                 put("channelCategories", catArr)
                 put("publishedChannels", chArr)
+                put("suppressedChannelKeys", JSONArray(state.suppressedChannelKeys))
+                put("suppressedChannelNames", JSONArray(state.suppressedChannelNames))
             }
         }
     }

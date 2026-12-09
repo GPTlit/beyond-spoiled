@@ -1,7 +1,9 @@
 package com.example
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -251,21 +253,28 @@ class LiveModuleTest {
         composeTestRule.onNodeWithTag("live_filter_button").performClick()
         composeTestRule.onNodeWithTag("live_filter_sheet").assertIsDisplayed()
         composeTestRule.onNodeWithTag("filter_live_only").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText("Arabic Sports").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText("International Sports").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText("Working").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText("Favorites").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText("Recent").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText("Tunisia").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText("Mauritania").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText("Morocco").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText("Algeria").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText("Arabic").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText("English").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText("French").performScrollTo().assertIsDisplayed()
-        composeTestRule.onNodeWithText("Spanish").performScrollTo().assertIsDisplayed()
+        composeRuleFilterNode("Arabic Sports")
+        composeRuleFilterNode("International Sports")
+        composeRuleFilterNode("Working")
+        composeRuleFilterNode("Favorites")
+        composeRuleFilterNode("Recent")
+        composeRuleFilterNode("Tunisia")
+        composeRuleFilterNode("Mauritania")
+        composeRuleFilterNode("Morocco")
+        composeRuleFilterNode("Algeria")
+        composeRuleFilterNode("Arabic")
+        composeRuleFilterNode("English")
+        composeRuleFilterNode("French")
+        composeRuleFilterNode("Spanish")
         composeTestRule.onNodeWithTag("live_filter_reset").performClick()
         composeTestRule.onNodeWithTag("live_filter_apply").performClick()
+    }
+
+    private fun composeRuleFilterNode(label: String) {
+        composeTestRule
+            .onNode(hasText(label) and hasAnyAncestor(hasTestTag("live_filter_sheet")))
+            .performScrollTo()
+            .assertIsDisplayed()
     }
 
     @Test

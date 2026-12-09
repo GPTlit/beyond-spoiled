@@ -3,7 +3,7 @@ package com.example.beyond.ai
 data class AiProviderConfig(
     val id: String = "",
     val name: String = "",
-    val providerKind: String = "AI_LLM", // AI_LLM | AI_IMAGE | AI_VOICE | AI_VIDEO | CUSTOM_API_TOOL
+    val providerKind: String = "AI_LLM", // AI_LLM | CUSTOM_API_TOOL
     val vendor: String = "gemini", // gemini | openai | anthropic | openai_compatible | custom_http
     val baseUrl: String = "",
     val modelId: String = "",
@@ -12,8 +12,8 @@ data class AiProviderConfig(
     val hasApiKey: Boolean = false,
     val keyLast4: String = "",
     val customHeaders: Map<String, String> = emptyMap(),
-    val capabilities: List<String> = listOf("text"),
-    val taskRoles: List<String> = listOf("general"),
+    val capabilities: List<String> = AiProviderAutoDetector.UNIFIED_CAPABILITIES,
+    val taskRoles: List<String> = AiProviderAutoDetector.UNIFIED_TASK_ROLES,
     val isEnabled: Boolean = true,
     val isDefault: Boolean = false,
     val isFallback: Boolean = false,
@@ -22,6 +22,121 @@ data class AiProviderConfig(
     val lastTestMessage: String? = null
 ) {
     val isCustomApiTool: Boolean get() = providerKind.equals("CUSTOM_API_TOOL", ignoreCase = true)
+}
+
+data class DetectedAiProviderPreset(
+    val name: String,
+    val vendor: String,
+    val baseUrl: String,
+    val modelId: String,
+    val authType: String,
+    val authHeaderName: String,
+    val isConfident: Boolean = true
+)
+
+object AiProviderAutoDetector {
+    val UNIFIED_CAPABILITIES = listOf("text", "vision", "tools", "image_gen", "audio", "video")
+    val UNIFIED_TASK_ROLES = listOf("general", "reasoning", "coding", "image_gen", "vision", "audio", "video")
+
+    fun normalizeApiKey(rawKey: String): String {
+        var key = rawKey.trim()
+        if ((key.startsWith("\"") && key.endsWith("\"")) || (key.startsWith("'") && key.endsWith("'"))) {
+            key = key.drop(1).dropLast(1).trim()
+        }
+        val eqIdx = key.indexOf('=')
+        if (eqIdx in 1..30) {
+            val prefix = key.substring(0, eqIdx).trim()
+            if (prefix.equals("GEMINI_API_KEY", ignoreCase = true) ||
+                prefix.equals("OPENAI_API_KEY", ignoreCase = true) ||
+                prefix.equals("ANTHROPIC_API_KEY", ignoreCase = true) ||
+                prefix.equals("API_KEY", ignoreCase = true)
+            ) {
+                key = key.substring(eqIdx + 1).trim().trim('"', '\'')
+            }
+        }
+        if (key.startsWith("Bearer ", ignoreCase = true)) {
+            key = key.substring(7).trim()
+        }
+        return key
+    }
+
+    fun detectFromKey(rawKey: String): DetectedAiProviderPreset {
+        val key = normalizeApiKey(rawKey)
+        return when {
+            key.startsWith("AIza", ignoreCase = true) -> DetectedAiProviderPreset(
+                name = "Google Gemini",
+                vendor = "gemini",
+                baseUrl = "https://generativelanguage.googleapis.com",
+                modelId = "gemini-3.5-flash-lite",
+                authType = "api_key",
+                authHeaderName = "x-goog-api-key",
+                isConfident = true
+            )
+            key.startsWith("sk-ant-") -> DetectedAiProviderPreset(
+                name = "Anthropic Claude",
+                vendor = "anthropic",
+                baseUrl = "https://api.anthropic.com",
+                modelId = "claude-sonnet-4-20250514",
+                authType = "api_key",
+                authHeaderName = "x-api-key",
+                isConfident = true
+            )
+            key.startsWith("gsk_") -> DetectedAiProviderPreset(
+                name = "Groq",
+                vendor = "openai_compatible",
+                baseUrl = "https://api.groq.com/openai/v1",
+                modelId = "llama-3.3-70b-versatile",
+                authType = "bearer",
+                authHeaderName = "Authorization",
+                isConfident = true
+            )
+            key.startsWith("sk-or-") -> DetectedAiProviderPreset(
+                name = "OpenRouter",
+                vendor = "openai_compatible",
+                baseUrl = "https://openrouter.ai/api/v1",
+                modelId = "openai/gpt-4o-mini",
+                authType = "bearer",
+                authHeaderName = "Authorization",
+                isConfident = true
+            )
+            key.startsWith("sk-") -> DetectedAiProviderPreset(
+                name = "OpenAI",
+                vendor = "openai",
+                baseUrl = "https://api.openai.com/v1",
+                modelId = "gpt-4o",
+                authType = "bearer",
+                authHeaderName = "Authorization",
+                isConfident = true
+            )
+            else -> DetectedAiProviderPreset(
+                name = "Google Gemini",
+                vendor = "gemini",
+                baseUrl = "https://generativelanguage.googleapis.com",
+                modelId = "gemini-3.5-flash-lite",
+                authType = "api_key",
+                authHeaderName = "x-goog-api-key",
+                isConfident = false
+            )
+        }
+    }
+
+    fun buildUnifiedProviderDraft(rawKey: String, customName: String = ""): AiProviderConfig {
+        val normalized = normalizeApiKey(rawKey)
+        val detected = detectFromKey(normalized)
+        return AiProviderConfig(
+            name = customName.trim().ifBlank { detected.name },
+            providerKind = "AI_LLM",
+            vendor = detected.vendor,
+            baseUrl = detected.baseUrl,
+            modelId = detected.modelId,
+            authType = detected.authType,
+            authHeaderName = detected.authHeaderName,
+            capabilities = UNIFIED_CAPABILITIES,
+            taskRoles = UNIFIED_TASK_ROLES,
+            isEnabled = true,
+            isDefault = true
+        )
+    }
 }
 
 data class AiConversation(
@@ -136,7 +251,8 @@ data class CmsCategoryItem(
     val name: String = "",
     val displayOrder: Int = 0,
     val isEnabled: Boolean = true,
-    val iconName: String = "tv"
+    val iconName: String = "tv",
+    val imageUrl: String = ""
 )
 
 data class CmsChannelSourceItem(

@@ -257,7 +257,22 @@ fun AdminRolesSection(businessViewModel: BeyondBusinessViewModel) {
     var staffWhatsapp by rememberSaveable { mutableStateOf("") }
     var staffNotes by rememberSaveable { mutableStateOf("") }
     var roleName by rememberSaveable { mutableStateOf("PAYMENT_REVIEWER") }
-    val permKeys = listOf("overview", "users", "subscriptions", "payments", "codes", "notifications", "referrals")
+    val permKeys = listOf(
+        "overview",
+        "users",
+        "subscriptions",
+        "plans",
+        "payments",
+        "referrals",
+        "codes",
+        "features",
+        "notifications",
+        "global_config",
+        "app_versions",
+        "audit_logs",
+        "ai_assistant",
+        "channels_cms"
+    )
     var selectedPerms by remember { mutableStateOf(mapOf("overview" to true, "payments" to true)) }
 
     LazyColumn(
@@ -287,10 +302,18 @@ fun AdminRolesSection(businessViewModel: BeyondBusinessViewModel) {
                         "overview" -> strings.adminTabOverview
                         "users" -> strings.adminTabUsers
                         "subscriptions" -> strings.adminTabSubscriptions
+                        "plans" -> strings.adminTabPlans
                         "payments" -> strings.adminTabPayments
+                        "referrals" -> strings.adminTabReferrals
                         "codes" -> strings.adminTabCodes
+                        "features" -> strings.adminTabPaywall
                         "notifications" -> strings.adminTabAlerts
-                        else -> strings.adminTabReferrals
+                        "global_config" -> strings.adminTabConfig
+                        "app_versions" -> strings.adminTabVersions
+                        "audit_logs" -> strings.adminTabLogs
+                        "ai_assistant" -> "AI Assistant"
+                        "channels_cms" -> "Channels & Categories CMS"
+                        else -> pk
                     }
                     ConfigToggle(permLabel, granted) { next ->
                         selectedPerms = selectedPerms + (pk to next)

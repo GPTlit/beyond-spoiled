@@ -2,7 +2,37 @@ import { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 import { VerifiedUser, writeAuditLog } from "./beyondAuth.ts";
 import { dispatchPushToUsers, grantSubscriptionDuration } from "./beyondBusiness.ts";
 import { computeProposalHash, fenceUntrustedWebText, safePublicFetch, validatePublicHttpUrl } from "./aiSecurity.ts";
-import { executeCustomApiTool, ProviderRecord, ToolDefinition } from "./aiProviders.ts";
+import { executeCustomApiTool, ProviderRecord, resolveCandidateProviders, runImageGeneration, ToolDefinition } from "./aiProviders.ts";
+
+export function makeSafeCategorySlug(name: string, providedSlug?: unknown): string {
+  const rawProvided = typeof providedSlug === "string" ? providedSlug.trim() : "";
+  if (rawProvided.length > 0) {
+    const clean = rawProvided.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-|-$/g, "");
+    if (clean.length > 0) return clean;
+  }
+  const ascii = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  if (ascii.length >= 2) return ascii;
+  let hash = 0;
+  for (let i = 0; i < name.length; i++) {
+    hash = ((hash << 5) - hash + name.charCodeAt(i)) | 0;
+  }
+  return `cat_${Math.abs(hash).toString(36)}_${name.length}`;
+}
+
+export function makeSafeChannelKey(name: string, providedKey?: unknown): string {
+  const rawProvided = typeof providedKey === "string" ? providedKey.trim() : "";
+  if (rawProvided.length > 0) {
+    const clean = rawProvided.toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_+|_+$/g, "");
+    if (clean.length > 0) return clean;
+  }
+  const ascii = name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+  if (ascii.length >= 2) return ascii;
+  let hash = 0;
+  for (let i = 0; i < name.length; i++) {
+    hash = ((hash << 5) - hash + name.charCodeAt(i)) | 0;
+  }
+  return `ch_${Math.abs(hash).toString(36)}_${name.length}`;
+}
 
 export interface ExecutedToolLog {
   id: string;
@@ -20,20 +50,30 @@ export interface CitationItem {
 export async function bumpCmsVersion(supabase: SupabaseClient): Promise<number> {
   const { data: cfg } = await supabase
     .from("beyond_global_config")
-    .select("channels_cms_version")
+    .select("*")
     .eq("id", "default")
     .maybeSingle();
   const nextVer = (Number(cfg?.channels_cms_version ?? 1) || 1) + 1;
-  await supabase
-    .from("beyond_global_config")
-    .upsert(
-      {
-        id: "default",
-        channels_cms_version: nextVer,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: "id" }
-    );
+  const nowIso = new Date().toISOString();
+  if (cfg) {
+    const { error } = await supabase
+      .from("beyond_global_config")
+      .update({ channels_cms_version: nextVer, updated_at: nowIso })
+      .eq("id", "default");
+    if (error) throw error;
+  } else {
+    const { error } = await supabase
+      .from("beyond_global_config")
+      .upsert(
+        {
+          id: "default",
+          channels_cms_version: nextVer,
+          updated_at: nowIso,
+        },
+        { onConflict: "id" }
+      );
+    if (error) throw error;
+  }
   return nextVer;
 }
 
@@ -438,6 +478,17 @@ export const AI_TOOL_DEFINITIONS: ToolDefinition[] = [
     parameters: { type: "object", properties: {} },
   },
   {
+    name: "generate_image",
+    description: "Generate an image (poster, channel logo, banner, sports artwork, illustration) directly inside chat whenever the admin asks to create, draw, or generate a picture/logo/banner.",
+    parameters: {
+      type: "object",
+      properties: {
+        prompt: { type: "string", description: "Detailed visual prompt for the image to generate" },
+      },
+      required: ["prompt"],
+    },
+  },
+  {
     name: "propose_admin_change",
     description: "Propose a structured mutating or administrative change for mandatory admin approval. Never apply production mutations without calling this tool first.",
     parameters: {
@@ -467,14 +518,16 @@ export async function executeAiTool(params: {
   toolName: string;
   args: Record<string, unknown>;
   allProviders: ProviderRecord[];
+  activeProviderId?: string | null;
 }): Promise<{
   outputJson: string;
   logSummary: string;
   isError: boolean;
   createdProposal?: any;
   citations?: CitationItem[];
+  generatedImage?: { dataUrl?: string; remoteUrl?: string; caption: string };
 }> {
-  const { supabase, verified, conversationId, toolName, args, allProviders } = params;
+  const { supabase, verified, conversationId, toolName, args, allProviders, activeProviderId } = params;
 
   try {
     switch (toolName) {
@@ -734,6 +787,45 @@ export async function executeAiTool(params: {
         };
       }
 
+      case "generate_image": {
+        const prompt = String(args.prompt ?? "").trim();
+        if (!prompt) {
+          return { outputJson: JSON.stringify({ error: "prompt is required" }), logSummary: "Missing image prompt", isError: true };
+        }
+        const candidates = resolveCandidateProviders(allProviders, activeProviderId, "image_gen", "image_gen")
+          .filter((p) => p.vendor !== "anthropic");
+        if (candidates.length === 0) {
+          return {
+            outputJson: JSON.stringify({ error: "No image-capable provider configured (connect a Gemini or OpenAI key)." }),
+            logSummary: "No image provider",
+            isError: true,
+          };
+        }
+        let generated: { dataUrl?: string; remoteUrl?: string; caption: string; modelUsed: string; providerName: string } | null = null;
+        let lastErr: string = "Image generation failed";
+        for (const cand of candidates) {
+          try {
+            generated = await runImageGeneration({ provider: cand, prompt });
+            break;
+          } catch (e) {
+            lastErr = e instanceof Error ? e.message : String(e);
+          }
+        }
+        if (!generated) {
+          return { outputJson: JSON.stringify({ error: lastErr }), logSummary: "Image gen failed", isError: true };
+        }
+        return {
+          outputJson: JSON.stringify({ ok: true, modelUsed: generated.modelUsed, caption: generated.caption }),
+          logSummary: `Generated image (${generated.modelUsed})`,
+          isError: false,
+          generatedImage: {
+            dataUrl: generated.dataUrl,
+            remoteUrl: generated.remoteUrl,
+            caption: generated.caption,
+          },
+        };
+      }
+
       case "propose_admin_change": {
         const actionType = String(args.actionType ?? "").trim();
         const title = String(args.title ?? "Proposed Beyond Change").trim();
@@ -809,7 +901,8 @@ export async function executeApprovedProposal(
     case "create_category":
     case "update_category": {
       const name = String(after.name ?? "").trim();
-      const slug = String(after.slug ?? name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")).trim();
+      const slug = makeSafeCategorySlug(name || "category", after.slug);
+      const imageUrl = String(after.image_url ?? after.imageUrl ?? "").trim();
       const { data, error } = await supabase
         .from("beyond_channel_categories")
         .upsert(
@@ -820,9 +913,10 @@ export async function executeApprovedProposal(
             display_order: Number(after.display_order ?? after.displayOrder ?? 10) || 0,
             is_enabled: after.is_enabled !== false && after.isEnabled !== false,
             icon_name: String(after.icon_name ?? after.iconName ?? "tv"),
+            ...(after.image_url !== undefined || after.imageUrl !== undefined ? { image_url: imageUrl } : {}),
             updated_at: nowIso,
           },
-          { onConflict: "slug" }
+          { onConflict: after.id ? "id" : "slug" }
         )
         .select("*")
         .single();
@@ -849,7 +943,8 @@ export async function executeApprovedProposal(
 
     case "delete_category": {
       const catId = String(after.id ?? after.category_id ?? "");
-      await supabase.from("beyond_channel_categories").delete().eq("id", catId);
+      const { error } = await supabase.from("beyond_channel_categories").delete().eq("id", catId);
+      if (error) throw error;
       await bumpCmsVersion(supabase);
       result = { deletedCategoryId: catId };
       break;
@@ -857,11 +952,17 @@ export async function executeApprovedProposal(
 
     case "set_channels_master_switch": {
       const enabled = Boolean(after.channels_master_enabled ?? after.channelsMasterEnabled);
-      await supabase
+      const { error: cfgErr } = await supabase
         .from("beyond_global_config")
-        .upsert({ id: "default", channels_master_enabled: enabled, updated_at: nowIso }, { onConflict: "id" });
+        .update({ channels_master_enabled: enabled, updated_at: nowIso })
+        .eq("id", "default");
+      if (cfgErr) throw cfgErr;
       if (!enabled && after.unpublish_all === true) {
-        await supabase.from("beyond_managed_channels").update({ is_published: false, updated_at: nowIso }).neq("id", "00000000-0000-0000-0000-000000000000");
+        const { error: unpubErr } = await supabase
+          .from("beyond_managed_channels")
+          .update({ is_published: false, updated_at: nowIso })
+          .neq("id", "00000000-0000-0000-0000-000000000000");
+        if (unpubErr) throw unpubErr;
       }
       const ver = await bumpCmsVersion(supabase);
       result = { channelsMasterEnabled: enabled, cmsVersion: ver };
@@ -871,30 +972,27 @@ export async function executeApprovedProposal(
     case "create_channel":
     case "update_channel": {
       const name = String(after.name ?? "").trim();
-      const channelKey = String(after.channel_key ?? after.channelKey ?? name.toLowerCase().replace(/[^a-z0-9]+/g, "_")).trim();
-      const { data: ch, error } = await supabase
-        .from("beyond_managed_channels")
-        .upsert(
-          {
-            ...(after.id ? { id: after.id } : {}),
-            channel_key: channelKey,
-            category_id: after.category_id ?? after.categoryId ?? null,
-            name: name || channelKey,
-            logo_url: String(after.logo_url ?? after.logoUrl ?? ""),
-            country_code: String(after.country_code ?? after.countryCode ?? ""),
-            language: String(after.language ?? ""),
-            is_published: after.is_published !== false && after.isPublished !== false,
-            is_enabled: after.is_enabled !== false && after.isEnabled !== false,
-            sort_order: Number(after.sort_order ?? after.sortOrder ?? 0) || 0,
-            updated_at: nowIso,
-          },
-          { onConflict: "channel_key" }
-        )
-        .select("*")
-        .single();
+      const channelKey = makeSafeChannelKey(name || "channel", after.channel_key ?? after.channelKey);
+      const payload: Record<string, unknown> = {
+        ...(after.id ? { id: after.id } : {}),
+        ...(!after.id || after.channel_key || after.channelKey ? { channel_key: channelKey } : {}),
+        category_id: after.category_id ?? after.categoryId ?? null,
+        name: name || channelKey,
+        logo_url: String(after.logo_url ?? after.logoUrl ?? ""),
+        country_code: String(after.country_code ?? after.countryCode ?? ""),
+        language: String(after.language ?? ""),
+        is_published: after.is_published !== false && after.isPublished !== false,
+        is_enabled: after.is_enabled !== false && after.isEnabled !== false,
+        sort_order: Number(after.sort_order ?? after.sortOrder ?? 0) || 0,
+        updated_at: nowIso,
+      };
+      const chQuery = after.id
+        ? supabase.from("beyond_managed_channels").update(payload).eq("id", after.id).select("*").single()
+        : supabase.from("beyond_managed_channels").upsert(payload, { onConflict: "channel_key" }).select("*").single();
+      const { data: ch, error } = await chQuery;
       if (error) throw error;
       if (typeof after.stream_url === "string" && after.stream_url.trim()) {
-        await supabase.from("beyond_managed_channel_sources").insert({
+        const { error: srcErr } = await supabase.from("beyond_managed_channel_sources").insert({
           channel_id: ch.id,
           label: String(after.source_label ?? "Primary Source"),
           stream_url: after.stream_url.trim(),
@@ -905,6 +1003,7 @@ export async function executeApprovedProposal(
           audio_url: String(after.audio_url ?? ""),
           is_enabled: true,
         });
+        if (srcErr) throw srcErr;
       }
       await recordChannelVersionSnapshot(supabase, ch.id, actor.email, proposal.title);
       await bumpCmsVersion(supabase);
@@ -933,7 +1032,8 @@ export async function executeApprovedProposal(
 
     case "delete_channel": {
       const channelId = String(after.channel_id ?? after.id ?? "");
-      await supabase.from("beyond_managed_channels").delete().eq("id", channelId);
+      const { error } = await supabase.from("beyond_managed_channels").delete().eq("id", channelId);
+      if (error) throw error;
       await bumpCmsVersion(supabase);
       result = { deletedChannelId: channelId };
       break;

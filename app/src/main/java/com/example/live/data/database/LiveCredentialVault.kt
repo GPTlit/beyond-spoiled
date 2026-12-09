@@ -41,7 +41,12 @@ data class SupabaseConfig(
     val anonKey: String = ""
 ) {
     val cleanAnonKey: String
-        get() = anonKey.trim().trim('"', '\'')
+        get() = anonKey
+            .trim()
+            .replace(Regex("^(?:SUPABASE_ANON_KEY|ANON_KEY)\\s*=\\s*", RegexOption.IGNORE_CASE), "")
+            .trim()
+            .trim('"', '\'')
+            .replace(Regex("\\s+"), "")
 
     val isJwtKey: Boolean
         get() {
@@ -51,16 +56,38 @@ data class SupabaseConfig(
 
     val baseUrl: String
         get() {
-            var cleaned = url.trim().trim('"', '\'').trimEnd('/')
-            if (cleaned.endsWith("/rest/v1", ignoreCase = true)) {
-                cleaned = cleaned.dropLast("/rest/v1".length).trimEnd('/')
+            var cleaned = url
+                .trim()
+                .replace(Regex("^(?:SUPABASE_URL|NEXT_PUBLIC_SUPABASE_URL)\\s*=\\s*", RegexOption.IGNORE_CASE), "")
+                .trim()
+                .trim('"', '\'')
+                .replace(Regex("\\s+"), "")
+                .trimEnd('/')
+
+            // Handle accidental paste of Supabase dashboard URL: https://supabase.com/dashboard/project/<ref>
+            val dashMatch = Regex("^https?://(?:app\\.)?supabase\\.com/dashboard/project/([a-z0-9]{20})(?:/.*)?$", RegexOption.IGNORE_CASE)
+                .find(cleaned)
+            if (dashMatch != null) {
+                cleaned = "https://${dashMatch.groupValues[1].lowercase()}.supabase.co"
             }
+
+            // Handle bare 20-char project ref
+            if (Regex("^[a-z0-9]{20}$").matches(cleaned)) {
+                cleaned = "https://$cleaned.supabase.co"
+            }
+
             if (cleaned.isNotBlank() &&
                 !cleaned.startsWith("http://", ignoreCase = true) &&
                 !cleaned.startsWith("https://", ignoreCase = true) &&
                 cleaned.contains('.')
             ) {
                 cleaned = "https://$cleaned"
+            }
+
+            // Strip any accidental /rest/v1, /functions/v1, or trailing path back to scheme://authority
+            val uri = runCatching { java.net.URI(cleaned) }.getOrNull()
+            if (uri != null && !uri.scheme.isNullOrBlank() && !uri.authority.isNullOrBlank()) {
+                return "${uri.scheme.lowercase()}://${uri.authority}"
             }
             return cleaned
         }
@@ -104,7 +131,11 @@ class LiveCredentialVault(private val context: Context) {
         private fun headerSecretKey(providerId: String) = stringPreferencesKey("enc_headers_$providerId")
 
         internal fun sanitizeSecretValue(raw: String?): String {
-            val trimmed = raw?.trim()?.trim('"', '\'').orEmpty()
+            var trimmed = raw?.trim()?.trim('"', '\'').orEmpty()
+            trimmed = trimmed.replace(
+                Regex("^(?:SUPABASE_URL|SUPABASE_ANON_KEY|NEXT_PUBLIC_SUPABASE_URL)\\s*=\\s*", RegexOption.IGNORE_CASE),
+                ""
+            ).trim().trim('"', '\'')
             return if (
                 trimmed.isEmpty() ||
                 trimmed.endsWith("_DEFAULT_VALUE") ||
